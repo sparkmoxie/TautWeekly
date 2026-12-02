@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       freebsd_only:
-        description: Test the workflow commit’s FreeBSD service against the published v0.29.0 archive and image.
+        description: Test only the FreeBSD Podman archive and image for the selected release.
         type: boolean
         default: false
 
@@ -65,8 +65,8 @@ jobs:
           commit="$(verify_tag "$RELEASE_TAG")"
           version="${RELEASE_TAG#v}"
           if [[ "$FREEBSD_ONLY" == true ]]; then
-            if [[ "$RELEASE_TAG" != v0.29.0 || -n "$PREVIOUS_TAG" ]]; then
-              echo 'The focused FreeBSD check requires v0.29.0 without an upgrade baseline.' >&2
+            if [[ -n "$PREVIOUS_TAG" ]]; then
+              echo 'The focused FreeBSD check does not accept a Windows upgrade baseline.' >&2
               exit 64
             fi
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published" \
@@ -457,8 +457,9 @@ jobs:
             trap diagnostics_and_cleanup EXIT
             tar -xzf dist/TautWeekly-freebsd-podman.tar.gz
             cd TautWeekly-freebsd-podman
+            # The VM action streams this script on stdin. The installer uses podman exec -i.
             if [ "$RELEASE_VERSION" = '0.29.0' ]; then
-              if ./install-freebsd.sh >v0.29.0-install.log 2>&1; then
+              if ./install-freebsd.sh </dev/null >v0.29.0-install.log 2>&1; then
                 echo 'Expected the historical v0.29.0 service-start failure.' >&2
                 exit 1
               else
@@ -488,7 +489,7 @@ jobs:
               install -m 0555 candidate-rc /usr/local/etc/rc.d/tautweekly
               service tautweekly start
             else
-              ./install-freebsd.sh
+              ./install-freebsd.sh </dev/null
             fi
             /usr/local/sbin/tautweekly status
             test "$(stat -f '%Lp %u' /usr/local/etc/tautweekly/tautweekly.env)" = '600 0'
