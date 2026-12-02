@@ -6,7 +6,7 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.30.0] - 2026-12-02
+## [0.30.1] - 2026-12-02
 
 ### Added
 
@@ -15,6 +15,7 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Preserve executable permissions on the macOS ZIP install launcher and the Tailscale Funnel helper in Unix ZIP packages.
+- Start the FreeBSD Podman service without treating its settings-file path as an environment assignment.
 
 ## [0.29.0] - 2026-12-02
 

@@ -11,6 +11,10 @@ on:
         description: Optional earlier published tag for Windows upgrade and portable migration.
         required: false
         type: string
+      freebsd_only:
+        description: Test the workflow commit’s FreeBSD service against the published v0.29.0 archive and image.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +24,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: published-release-smoke-${{ inputs.release_tag }}
+  group: published-release-smoke-${{ inputs.release_tag }}-${{ inputs.freebsd_only }}
   cancel-in-progress: false
 
 jobs:
@@ -41,12 +45,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Resolve the exact stable release and download every asset
+      - name: Resolve the exact stable release and download selected assets
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+          FREEBSD_ONLY: ${{ inputs.freebsd_only }}
         run: |
           verify_tag() {
             local tag="$1" revision
@@ -59,7 +64,23 @@ jobs:
           }
           commit="$(verify_tag "$RELEASE_TAG")"
           version="${RELEASE_TAG#v}"
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+          if [[ "$FREEBSD_ONLY" == true ]]; then
+            if [[ "$RELEASE_TAG" != v0.29.0 || -n "$PREVIOUS_TAG" ]]; then
+              echo 'The focused FreeBSD check requires v0.29.0 without an upgrade baseline.' >&2
+              exit 64
+            fi
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published" \
+              --pattern SHA256SUMS.txt --pattern TautWeekly-freebsd-podman.tar.gz
+            (
+              cd "$RUNNER_TEMP/published" || exit
+              [[ "$(grep -cE '  TautWeekly-freebsd-podman\.tar\.gz$' SHA256SUMS.txt)" == 1 ]]
+              grep -E '  TautWeekly-freebsd-podman\.tar\.gz$' SHA256SUMS.txt | sha256sum --strict -c -
+              tar -xOzf TautWeekly-freebsd-podman.tar.gz TautWeekly-freebsd-podman/RELEASE-METADATA.txt |
+                grep -Fx "Repository version: $version"
+            )
+          else
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+          fi
           printf 'commit=%s\nversion=%s\n' "$commit" "$version" >>"$GITHUB_OUTPUT"
           printf 'Release %s from commit %s.\n' "$RELEASE_TAG" "$commit" >>"$GITHUB_STEP_SUMMARY"
           if [[ -n "$PREVIOUS_TAG" ]]; then
@@ -79,10 +100,12 @@ jobs:
             printf 'previous_version=%s\n' "${PREVIOUS_TAG#v}" >>"$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v6
+        if: "!inputs.freebsd_only"
         with:
           ref: ${{ steps.release.outputs.commit }}
           persist-credentials: false
       - name: Check the tagged release contract and all published checksums
+        if: "!inputs.freebsd_only"
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
         shell: pwsh
@@ -90,6 +113,7 @@ jobs:
           ./scripts/validate-release-history.ps1 -Version $env:RELEASE_VERSION
           ./scripts/test-release-artifacts.ps1 -DistPath (Join-Path $env:RUNNER_TEMP 'published')
       - name: Test integrity, version identity, and packaged Compose variants
+        if: "!inputs.freebsd_only"
         id: packages
         env:
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
@@ -130,6 +154,7 @@ jobs:
           printf 'index=%s\n' "$index" >>"$GITHUB_OUTPUT"
           printf -- '- Published index %s@%s\n' "$repository" "$index" >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: "!inputs.freebsd_only"
         with:
           name: verified-published-release
           path: |
@@ -140,6 +165,14 @@ jobs:
             ${{ runner.temp }}/published/TautWeekly-mac-docker.tar.gz
             ${{ runner.temp }}/published/TautWeekly-mac-docker.zip
             ${{ runner.temp }}/published/TautWeekly-freebsd-podman.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: inputs.freebsd_only
+        with:
+          name: verified-published-release
+          path: ${{ runner.temp }}/published/TautWeekly-freebsd-podman.tar.gz
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -156,6 +189,7 @@ jobs:
 
   windows:
     name: Windows published Setup and portable migration
+    if: "!inputs.freebsd_only"
     needs: verify
     runs-on: windows-2025
     timeout-minutes: 15
@@ -201,6 +235,7 @@ jobs:
 
   native-and-oci:
     name: Native Linux and OCI boot · ${{ matrix.architecture }}
+    if: "!inputs.freebsd_only"
     needs: verify
     strategy:
       fail-fast: false
@@ -282,6 +317,7 @@ jobs:
 
   mac-host:
     name: macOS host wrappers · ${{ matrix.runner }}
+    if: "!inputs.freebsd_only"
     needs: verify
     strategy:
       fail-fast: false
@@ -338,6 +374,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v6
+        if: needs.verify.outputs.version == '0.29.0'
+        with:
+          ref: ${{ github.sha }}
+          path: smoke-harness
+          persist-credentials: false
+          sparse-checkout: platforms/freebsd-podman/rc.d/tautweekly
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           name: verified-published-release
@@ -376,13 +420,49 @@ jobs:
             service pf onestatus >/dev/null 2>&1 || service pf onestart
             pfctl -f /etc/pf.conf
             sysctl net.pf.filter_local=1 net.inet.ip.forwarding=1
+            diagnostics_and_cleanup() {
+              result=$?
+              if [ "$result" -ne 0 ]; then
+                service tautweekly onestatus || true
+                podman ps -a --filter name=tautweekly || true
+                podman port tautweekly || true
+                podman logs --tail 60 tautweekly || true
+                podman exec tautweekly curl -fsS --max-time 2 http://127.0.0.1:8080/health/live || true
+                pfctl -a 'cni-rdr/*' -sn || true
+              fi
+              service tautweekly onestop >/dev/null 2>&1 || true
+              exit "$result"
+            }
+            trap diagnostics_and_cleanup EXIT
             tar -xzf dist/TautWeekly-freebsd-podman.tar.gz
             cd TautWeekly-freebsd-podman
-            trap 'service tautweekly onestop >/dev/null 2>&1 || true' EXIT
-            ./install-freebsd.sh
+            if [ "$RELEASE_VERSION" = '0.29.0' ]; then
+              if ./install-freebsd.sh >v0.29.0-install.log 2>&1; then
+                echo 'Expected the historical v0.29.0 service-start failure.' >&2
+                exit 1
+              else
+                installer_status=$?
+              fi
+              tail -n 12 v0.29.0-install.log
+              test "$installer_status" -eq 70
+              grep -Fx 'export: /usr/local/etc/tautweekly/tautweekly.env: bad variable name' v0.29.0-install.log
+              echo '::notice::v0.29.0 installer defect reproduced. Testing only this VM with the corrected service from the workflow commit and the same published image.'
+              sed "s/__TAUTWEEKLY_RELEASE_VERSION__/$RELEASE_VERSION/g" ../smoke-harness/platforms/freebsd-podman/rc.d/tautweekly >candidate-rc
+              install -m 0555 candidate-rc /usr/local/etc/rc.d/tautweekly
+              service tautweekly start
+            else
+              ./install-freebsd.sh
+            fi
             /usr/local/sbin/tautweekly status
-            status="$(curl -fsS --max-time 10 http://127.0.0.1:8787/health/live)"
-            test -n "$status"
+            test "$(stat -f '%Lp %u' /usr/local/etc/tautweekly/tautweekly.env)" = '600 0'
+            test "$(stat -f '%Lp %u %g' /var/db/tautweekly)" = '700 8787 8787'
+            test "$(podman port tautweekly 8080/tcp)" = '127.0.0.1:8787'
+            attempts=0
+            until curl -fsS --max-time 2 http://127.0.0.1:8787/health/live | grep -Eq '"status":[[:space:]]*"alive"'; do
+              attempts=$((attempts + 1))
+              test "$attempts" -lt 45
+              sleep 1
+            done
             test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/v1/capabilities)" = 401
             running_image="$(podman inspect --format '{{.Image}}' tautweekly)"
             running_digest="$(podman image inspect --format '{{.Digest}}' "$running_image")"
@@ -391,3 +471,8 @@ jobs:
             test ! -e /var/db/tautweekly/config.json
             service tautweekly stop
             test "$(podman inspect --format '{{.State.Running}}' tautweekly)" = false
+      - name: Report historical FreeBSD installer result
+        if: needs.verify.outputs.version == '0.29.0'
+        run: |
+          printf '%s\n' 'The untouched v0.29.0 FreeBSD installer failed with its known rc.d error.' >>"$GITHUB_STEP_SUMMARY"
+          printf 'The corrected service from commit %s booted the exact published image inside the test VM.\n' "$GITHUB_SHA" >>"$GITHUB_STEP_SUMMARY"
