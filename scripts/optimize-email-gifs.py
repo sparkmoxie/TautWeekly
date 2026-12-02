@@ -23,6 +23,9 @@ MIRRORS = [
 RESIZE_FLAGS = ["--unoptimize", "--resize-method=lanczos3", "--resize-colors=256",
                 "--careful", "--no-comments", "--no-names", "-O0"]
 OPTIMIZE_FLAGS = ["-O3", "-Okeep-empty", "--careful", "--no-comments", "--no-names"]
+# These owner-approved lossless encodings retain the complete supplied
+# animation. Preserve their exact bytes, including on historical rebuilds.
+APPROVED_GIFS = {"pick-clapper.gif", "pick-star.gif"}
 # Largest rendered EMAIL size across all maintained renderer variants.
 DISPLAY = {
     "action.gif": (18, "Welcome feature icon"),
@@ -112,7 +115,7 @@ def check():
         assert item["gif"]["width"] >= 2 * item["maxDisplayPx"], name
         for directory in MIRRORS:
             path = ROOT / directory / name
-            if path.exists():
+            if path.exists() or (name in APPROVED_GIFS and directory in MIRRORS[:4]):
                 assert path.read_bytes() == data, str(path)
     for directory in MIRRORS[:2]:
         assert {p.name for p in (ROOT / directory).glob("*.gif")} == set(expected)
@@ -188,6 +191,14 @@ def rebuild(executable, diff_executable, output, apply, resize_for_email):
                 "sourceBytes": len(original), "sourceSha256": digest,
                 "bytes": len(optimized), "sha256": sha(optimized), "gif": after,
             })
+    approved = json.loads(MANIFEST.read_text())["assets"]
+    for item in approved:
+        if item["name"] in APPROVED_GIFS:
+            data = (ASSETS / item["name"]).read_bytes()
+            assert sha(data) == item["sha256"], item["name"]
+            (output / item["name"]).write_bytes(data)
+            records.append(item)
+    records.sort(key=lambda item: item["name"])
     pngs = [{"name": p.name, "sha256": sha(subprocess.check_output(
         ["git", "show", f"{SOURCE_REF}:platforms/windows/assets/{p.name}"], cwd=ROOT))}
         for p in sorted(ASSETS.glob("*.png"))]

@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "78f850366f169550bdba32c67c75b349ce48f1b59a797167fa161696319e928f",
-      "bytes": 87272,
+      "sha256": "e76fd11734c4e208d99efd7bfb0940e1ff7278b92547aa1b2249ebbfb4e95914",
+      "bytes": 92337,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 15721,
-        "sha256": "54a8c6e810a3b3ae5cdd08c96de9abae265c62397e426ad26737aa8e5ca244bc"
+        "bytes": 16933,
+        "sha256": "a2a9fd29b22d127385b420ec76b5fdcd3352e3df5b61fbf68c107c04a74290da"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 13327,
-        "sha256": "ee7db8cc79f44a320e82a3802b2c294e6c9a4e2d0e826b5cba4575e3dc6806c4"
+        "bytes": 14443,
+        "sha256": "fd1ef4f0d643248fbcd28ca0cb1a7e0d83a14f8d426d913350f6731c6a2e4e9c"
       }
     },
     "app.js": {
-      "sha256": "9584af47fd24ea06a00ffe88259e9dcd0680728442fdcd9b696e5091e70de341",
-      "bytes": 255327,
+      "sha256": "81eed8692af4d175804fcc1f31b41c1f4f6da59c8cf51e9883608158b6dd3012",
+      "bytes": 268296,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 55272,
-        "sha256": "066d0540780efc4904aeffcda83b2dadf0386787d8c744c848d87518ed467f72"
+        "bytes": 58726,
+        "sha256": "ce55ca61515a584a1e7e9e012707762f41c4298532e3823e76aa625afa12ebb8"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 44958,
-        "sha256": "7352c1a4486af249137782257ba4a0b8aedf544f825bd653439d3908cf11dea7"
+        "bytes": 47701,
+        "sha256": "97224d8da47222edb337cba8aa50f3d6cc9ae977aa2eec30c7f0b83e247aac64"
       }
     },
     "favicon.ico": {
@@ -49,9 +49,37 @@
       "sha256": "08b3b20c4240e4eea16f3e72645b0d49a705314b8396bf2d7b8d853926855638",
       "bytes": 5552
     },
+    "media/imdb.png": {
+      "sha256": "861b938278f4e9cafc3c8a3f2d81cbe5d98956abeb0f8bbcdfdae83bffb8a373",
+      "bytes": 5255
+    },
+    "media/pick-clapper.gif": {
+      "sha256": "5a3bd5a78d512e4dff7526649c1265b75d6ad04bc5a5a57575a5d816e9d1c3a5",
+      "bytes": 354512
+    },
+    "media/pick-star.gif": {
+      "sha256": "96c83285a1b4f1bdc1b61cab8f1a26b33fe820392d32f4dfce76f06923a012b5",
+      "bytes": 276736
+    },
     "media/rocket.gif": {
       "sha256": "38fc98792f107c94eccb9de2b4561af9837644978e8fd35aa9950b4598d4522a",
       "bytes": 14490
+    },
+    "media/rt_ripe.png": {
+      "sha256": "588782868359be28f8791ce98b5dfeba051e8e5e2f242136b7a2249ec584d526",
+      "bytes": 3089
+    },
+    "media/rt_rotten.png": {
+      "sha256": "52b2a14b36c73cedf7755a1a1ae103ab9b7e31a72b5bf9068068d800c7a3c54a",
+      "bytes": 3702
+    },
+    "media/rt_spilled.png": {
+      "sha256": "382f26d77e756e822ce2b6a0bf16b1022e03a8eb0172d044ba1bb99229ae4b67",
+      "bytes": 4269
+    },
+    "media/rt_upright.png": {
+      "sha256": "e36b28521d8e8402dc2ae02f8f837511f76fd2fbaea08faff3b70f0651d963f7",
+      "bytes": 4014
     },
     "media/tickets.gif": {
       "sha256": "332193167c44d5b73de43db86b8ad11064eef61744df043a26a768e020eaf669",

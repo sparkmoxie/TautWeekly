@@ -36,14 +36,14 @@
       <div class="labbrand"><div class="labmark">TW</div><div><strong>TautWeekly for Plex</strong><span>Production-faithful preview gallery</span></div></div>
       <div class="labactions">
         <button class="labaction" id="rotate" type="button" aria-label="Rotate real release titles"><span>Rotate releases</span> ↻</button>
-        <button class="labaction" id="show-all" type="button" aria-pressed="false"><span>Show all</span> 9</button>
+        <button class="labaction" id="show-all" type="button" aria-pressed="false"><span>Show all</span></button>
         <button class="labaction primary" type="button" onclick="window.print()"><span>Print / Save</span> ↓</button>
       </div>
     </div>
   </header>
 
   <section class="intro">
-    <div class="eyebrow">RENDERER REFERENCE &bull; v0.21.4 LAYOUT &bull; AUGUST 7, 2026 ARTWORK SNAPSHOT</div>
+    <div class="eyebrow">TAUTWEEKLY EMAIL STATES &bull; v0.29.0 PICK OF THE WEEK</div>
     <h1>The real email layout, across every state.</h1>
     <p>Go ahead, shrink my window.</p>
     <div class="privacy">DEMO VIEWER · DEMO SERVER · NO PLEX TOKEN · SYNTHETIC WATCH COUNTS</div>
@@ -60,6 +60,7 @@
     <p class="notice">Posters and title art load from public Plex Discover image hosts and remain property of their respective owners. Rotten Tomatoes and IMDb scores are dated visual-fixture snapshots and may change. Watch counts are synthetic. Plex, Tautulli, Rotten Tomatoes, and IMDb are names or marks of their respective owners; no affiliation or endorsement is implied.</p>
   </main>
 
+  <script src="pick-feature-samples.js"></script>
   <script>
   (()=>{"use strict";
     const asset=name=>`../gui-preview/media/${name}`;
@@ -90,7 +91,14 @@
       {id:"established-normal",n:"06",name:"Established · normal",description:"Movie-only watch recap; the empty TV card is omitted.",recent:false,welcomeOnly:false,activity:"itemized",mode:"new",volume:"normal",winner:false,noTv:true},
       {id:"established-quiet",n:"07",name:"Quiet · recent releases",description:"No personal activity; Trending hero and recent additions.",recent:false,welcomeOnly:false,activity:"quiet",mode:"latest",volume:"normal",winner:false},
       {id:"established-warmup",n:"08",name:"Stats warming up",description:"Collection-window warmup with the shared anonymous award.",recent:false,welcomeOnly:false,activity:"warmup",mode:"new",volume:"normal",winner:false},
-      {id:"tv-only-releases",n:"09",name:"TV-only releases",description:"Trending movie hero with up to four recent movies plus every current TV release.",recent:false,welcomeOnly:false,activity:"itemized",mode:"tv-only",volume:"normal",winner:false}
+      {id:"tv-only-releases",n:"09",name:"TV-only releases",description:"Trending movie hero with up to four recent movies plus every current TV release.",recent:false,welcomeOnly:false,activity:"itemized",mode:"tv-only",volume:"normal",winner:false},
+      {id:"pick-stacked",n:"10",name:"Pick · stacked",description:"Movie pick above Hot New Release, with the blue stacked border.",activity:"itemized",mode:"new",pickSample:"stacked"},
+      {id:"pick-custom-border",n:"11",name:"Pick · custom border",description:"A stacked pick uses the color and opacity saved in Manager.",activity:"itemized",mode:"new",pickSample:"custom-border"},
+      {id:"pick-with-trending",n:"12",name:"Pick · with Trending",description:"Both features appear. The pick’s stacked border is set to 0% opacity.",activity:"quiet",mode:"latest",pickSample:"quiet-stacked"},
+      {id:"pick-replacement",n:"13",name:"Pick · main feature",description:"A TV recommendation takes the feature slot and uses the gold border.",activity:"itemized",mode:"new",pickSample:"replacement"},
+      {id:"pick-quiet",n:"14",name:"Pick · quiet week",description:"The pick keeps its gold border when no automatic feature is available.",activity:"quiet",mode:"latest",pickSample:"quiet-no-automatic"},
+      {id:"pick-disabled",n:"15",name:"Pick · disabled",description:"The newsletter shows its automatic feature.",activity:"itemized",mode:"new",pickSample:"disabled"},
+      {id:"pick-unavailable",n:"16",name:"Pick · unavailable",description:"When Plex can no longer verify the pick, the automatic feature appears.",activity:"itemized",mode:"new",pickSample:"disabled"}
     ];
     let active=0,offset=0,showAll=false;
     const esc=value=>String(value).replace(/[&<>\"]/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'\"':"&quot;"})[char]);
@@ -230,7 +238,7 @@
       const releaseTv=showPool.slice(0,trendingHero?4:(many?4:3));
       const movieCount=releaseMovies.length+(!trendingHero&&hero?1:0),tvCount=releaseTv.length;
       const counts=[];
-      if(quiet&&hero)counts.push("1 TRENDING MOVIE");
+      if(quiet&&hero&&state.pickSample!=="quiet-no-automatic")counts.push("1 TRENDING MOVIE");
       if(!tvOnly&&movieCount>0){
         const movieLabel=quiet?plural(movieCount,"RECENT MOVIE RELEASE","RECENT MOVIE RELEASES"):plural(movieCount,"NEW MOVIE","NEW MOVIES");
         counts.push(`${movieCount} ${movieLabel}`);
@@ -246,7 +254,9 @@
       const headerMeta=(!state.recent&&!state.welcomeOnly)?releaseMeta("padding-top:10px;"):"";
       const movedMeta=(state.recent||state.welcomeOnly)?`<tr><td class="pad" style="padding:0 20px 18px">${releaseMeta("")}</td></tr>`:"";
       const footer=(state.recent||state.welcomeOnly)?"":`<tr><td class="pad" align="center" style="padding:12px 20px 26px;color:#5f5f5f;font-size:11px;line-height:1.5">Your watch recap is generated privately from DEMO SERVER history.<br>Your viewing recap can also go to any eligible household copy addresses your server admin set up for you.<br>The server-wide Binge Champion summary shares watch time, total plays, and nonzero counts of unique movies and TV shows. The episode total appears when more than one episode qualifies. The champion remains anonymous.</td></tr>`;
-      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${movedMeta}${heroBlock(state,hero)}${releaseBlocks(state,releaseMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
+      const featureRows=state.pickSample?window.tautWeeklyPickSamples[state.pickSample]:heroBlock(state,hero);
+      const shownMovies=state.pickSample==="replacement"?[hero,...releaseMovies]:releaseMovies;
+      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${movedMeta}${featureRows}${releaseBlocks(state,shownMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
     }
 
     function nav(){document.getElementById("states").innerHTML=states.map((state,index)=>`<button class="state" type="button" data-index="${index}" aria-selected="${index===active&&!showAll}"><b>${state.n}</b>${state.name}</button>`).join("")}

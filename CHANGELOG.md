@@ -6,6 +6,13 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-02
+
+### Added
+
+- Feature a Plex movie or show in an optional **Pick of the Week** card. Find a title by name, rating key, or Plex link, add a personal review and a five-star rating, and place the pick above the automatic feature or use it as the main feature.
+- Set a separate border color and opacity for a stacked pick. Manager previews show how the card looks with current Plex artwork and ratings.
+
 ## [0.28.2] - 2026-11-21
 
 ### Fixed

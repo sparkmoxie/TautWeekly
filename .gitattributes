@@ -43,3 +43,6 @@ Dockerfile text eol=lf
 /assets/branding/build-assets.py binary
 /assets/platforms/*.svg binary
 /docs/assets/platforms/*.svg binary
+
+# Keep the signed-off issue #208 HTML example byte-identical.
+/docs/examples/pick-of-the-week-mockup.html -text whitespace=cr-at-eol

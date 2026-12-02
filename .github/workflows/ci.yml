@@ -267,6 +267,8 @@ jobs:
           ./scripts/test-sendall-recipient-policy.ps1 -PythonPath python3
       - name: Test SMTP authentication protocol on PowerShell 7
         run: python3 scripts/test-smtp-transport.py --helper platforms/nas-docker/app/Smtp-Transport.ps1
+      - name: Test Pick of the Week on the Linux renderer
+        run: python3 -B scripts/test-pick-newsletter.py --engine nas
 
   renderer-windows:
     name: Full active/quiet renderer and privacy matrix
@@ -292,6 +294,13 @@ jobs:
           .\scripts\test-library-selection.ps1
           .\scripts\test-newsletter-integration.ps1
           .\scripts\test-sendall-recipient-policy.ps1
+      - name: Render and verify Pick of the Week across maintained payloads
+        shell: pwsh
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'tautweekly-pick-fixtures'
+          python -B scripts/test-pick-newsletter.py --engine windows --engine nas --engine mac --keep $fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/build-pick-of-the-week-gallery.py (Join-Path $fixtures 'windows') --check
       - name: Test SMTP authentication protocol on Windows PowerShell
         run: python scripts/test-smtp-transport.py --helper platforms/windows/Smtp-Transport.ps1
 
@@ -316,6 +325,16 @@ jobs:
       - name: Vet the Manager
         working-directory: manager
         run: go vet ./...
+      - name: Test Pick of the Week through Manager and the Windows renderer
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $testServer = Join-Path $env:RUNNER_TEMP 'tautweekly-pick-test.exe'
+          Push-Location manager
+          try { go test -c -o $testServer ./internal/manager }
+          finally { Pop-Location }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/test-manager-pick-of-the-week.py $testServer
       - name: Race-test shared probes and rotating log concurrency
         if: matrix.os == 'ubuntu-latest'
         working-directory: manager

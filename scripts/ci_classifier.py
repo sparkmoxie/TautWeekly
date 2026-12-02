@@ -59,6 +59,8 @@ RENDERER_TEST_MARKERS = (
     "library-selection",
     "newsletter-integration",
     "recipient-watched",
+    "pick-of-the-week",
+    "pick-newsletter",
     "renderer-collection",
     "sendall-recipient",
     "smtp-transport",
@@ -72,6 +74,7 @@ RENDERER_RUNTIME_NAMES = {
     "deleteditemcache.ps1",
     "library-selection.ps1",
     "operation-lock.ps1",
+    "pick-of-the-week.ps1",
     "smtp-transport.ps1",
     "tautweekly.ps1",
 }
@@ -153,6 +156,9 @@ def classify_path(raw_path: str) -> dict[str, bool]:
     if path == "ca_profile.xml" or path.startswith("templates/"):
         enable(result, "renderer", "package", "container")
         return result
+    if path == "assets/email-gifs.json":
+        enable(result, "renderer", "package", "installer")
+        return result
 
     if path.startswith("manager/"):
         enable(result, "manager", "package", "installer", "container", "container_arm64")
@@ -167,8 +173,10 @@ def classify_path(raw_path: str) -> dict[str, bool]:
 
         if suffix == ".ps1":
             enable(result, "powershell")
-        if name in RENDERER_RUNTIME_NAMES or "/assets-default/" in path:
+        if name in RENDERER_RUNTIME_NAMES or name == "config.example.json" or "/assets-default/" in path or path.startswith("platforms/windows/assets/"):
             enable(result, "renderer")
+        if path.startswith("platforms/windows/"):
+            enable(result, "installer")
 
         if (
             "/compose" in path

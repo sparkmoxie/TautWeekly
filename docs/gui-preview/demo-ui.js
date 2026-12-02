@@ -10,7 +10,7 @@
   renderCapabilities = wrap(renderCapabilities, () => {
     setText("mode-pill-label", "GUI Preview v" + window.TautWeeklyDemoControls.version);
     setText("sidebar-connection-label", "Static preview");
-    setText("preview-runner-copy", "Renders fictional local newsletter states only. No Plex, Tautulli, SMTP, or host process is contacted.");
+    setText("preview-runner-copy", "Create six fictional newsletter states for the user you select here. No Plex, Tautulli, SMTP, or host process is contacted.");
     setText("about-secret-copy", "All displayed credentials are fictional. Entered values exist only in this page and reset on reload.");
     setText("access-recovery-copy", "Reload this page to reset the fictional access settings. No host credential is changed.");
     byId("access-recovery-guide").hidden = true;
@@ -53,10 +53,22 @@
     await loadAll();
     selectView("dashboard");
   });
+  function reloadNewsletter() {
+    const button = byId("preview-list").querySelector(`[data-preview-id="${CSS.escape(state.selectedPreviewID)}"]`);
+    if (button) openPreview(state.selectedPreviewID, button);
+  }
+  openPreview = wrap(openPreview, () => {
+    setText("demo-preview-viewer", window.TautWeeklyDemoControls.previewViewer()?.name || "Demo Viewer");
+  });
   byId("demo-release-scenario").addEventListener("change", (event) => {
     window.TautWeeklyPreviewDemo.setReleaseScenario(event.target.value);
-    const button = byId("preview-list").querySelector(`[data-preview-id="${CSS.escape(state.selectedPreviewID)}"]`);
-    if (button) openPreview(state.selectedPreviewID, button, { reloadKey: "scenario-" + Date.now() });
+    reloadNewsletter();
+  });
+  byId("demo-pick-availability").addEventListener("change", async (event) => {
+    window.TautWeeklyDemoControls.setPickAvailability(event.target.value === "available");
+    const currentView = document.querySelector("[data-view][aria-current=page]")?.dataset.view || "configuration";
+    await loadAll();
+    if (currentView === "previews") reloadNewsletter();
   });
   byId("demo-update-scenario").addEventListener("click", async () => {
     window.TautWeeklyDemoControls.offerUpdate();

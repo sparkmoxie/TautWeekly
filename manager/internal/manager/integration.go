@@ -26,6 +26,7 @@ var (
 	errLANOnlyDestination    = errors.New("destination is outside the private LAN boundary")
 	errIntegrationConnection = errors.New("connection failed or timed out")
 	errIntegrationResponse   = errors.New("service returned an invalid response")
+	errPlexNotFound          = errors.New("unexpected HTTP status: 404")
 )
 
 type RealIntegrationCheckRequest struct {
@@ -317,9 +318,16 @@ func discoveryTableParams() url.Values {
 // rows, so a single non-deleted name can mask a deleted current library. Use
 // the complete table for archive-aware servers and repeated legacy names.
 func discoverTautulliLibraries(ctx context.Context, client *http.Client, base *url.URL, apiKey string) ([]DiscoveredLibrary, error) {
+	return discoverTautulliLibrariesForServer(ctx, client, base, apiKey, "")
+}
+
+func discoverTautulliLibrariesForServer(ctx context.Context, client *http.Client, base *url.URL, apiKey, expectedMachine string) ([]DiscoveredLibrary, error) {
 	var live, names []map[string]any
 	liveErr := tautulliCommand(ctx, client, base, apiKey, "get_libraries", &live)
 	namesErr := tautulliCommandWithParams(ctx, client, base, apiKey, "get_library_names", url.Values{"include_archived": {"1"}}, &names)
+	if expectedMachine != "" && (liveErr != nil || len(live) == 0) {
+		return nil, errIntegrationResponse
+	}
 	if liveErr != nil {
 		live = nil
 	}
@@ -357,13 +365,16 @@ func discoverTautulliLibraries(ctx context.Context, client *http.Client, base *u
 		}
 		if err == nil {
 			detailsByID = groupLibraryRows(table.Data)
-			if len(live) != 0 {
-				// Missing identity leaves affected rows unavailable. Never expose it
-				// in the discovery result or the retained Manager cache.
-				if err := tautulliCommand(ctx, client, base, apiKey, "get_server_identity", &identity); err != nil {
-					identity.Machine = ""
-				}
-			}
+		}
+	}
+	if expectedMachine != "" || detailsByID != nil && len(live) != 0 {
+		// Missing identity leaves affected rows unavailable. Never expose it
+		// in the discovery result or the retained Manager cache.
+		if err := tautulliCommand(ctx, client, base, apiKey, "get_server_identity", &identity); err != nil {
+			identity.Machine = ""
+		}
+		if expectedMachine != "" && strings.TrimSpace(identity.Machine) != expectedMachine {
+			return nil, errIntegrationResponse
 		}
 	}
 
@@ -976,12 +987,17 @@ func tautulliCommandWithParams(ctx context.Context, client *http.Client, base *u
 }
 
 func plexRequest(ctx context.Context, client *http.Client, endpoint *url.URL, token string) ([]byte, error) {
+	return requestPlexResource(ctx, client, endpoint, token, "application/json, application/xml;q=0.9")
+}
+
+func requestPlexResource(ctx context.Context, client *http.Client, endpoint *url.URL, token, accept string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return nil, errIntegrationResponse
 	}
-	request.Header.Set("Accept", "application/json, application/xml;q=0.9")
+	request.Header.Set("Accept", accept)
 	request.Header.Set("X-Plex-Token", token)
+	request.Header.Set("X-Plex-Client-Identifier", "TautWeekly-Manager")
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, classifyIntegrationTransportError(err)
@@ -990,6 +1006,9 @@ func plexRequest(ctx context.Context, client *http.Client, endpoint *url.URL, to
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 			return nil, fmt.Errorf("authentication rejected: HTTP %d", response.StatusCode)
+		}
+		if response.StatusCode == http.StatusNotFound {
+			return nil, errPlexNotFound
 		}
 		return nil, fmt.Errorf("unexpected HTTP status: %d", response.StatusCode)
 	}

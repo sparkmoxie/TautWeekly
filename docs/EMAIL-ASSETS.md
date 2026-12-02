@@ -105,6 +105,15 @@ Classic Outlook remains structurally tested, not natively certified.
 | `watchlist.gif` | 42 | 84 | 148,541 | 43,136 |
 | `welcome.gif` | 18 | 36 | 264,584 | 15,392 |
 
+## Pick of the Week animations
+
+The approved lossless copies of `pick-clapper.gif` (354,512 bytes, 43 frames)
+and `pick-star.gif` (276,736 bytes, 73 frames) retain their 512×512 source
+dimensions, frame timing, transparency, and looping. All platform, Manager,
+and GUI preview copies use identical bytes. SMTP delivery attaches the clapper
+when a pick appears and attaches one shared copy of the star when it is used
+in the rating.
+
 ## Development and verification
 
 `AGENTS.md` requires automatic **lossless** optimization of new/changed local
@@ -113,7 +122,7 @@ savings. Keep originals when a candidate is not smaller. Any resizing or other
 lossy operation requires explicit authorization for that delivery.
 
 The development-only generator uses [Gifsicle 1.95](https://www.lcdf.org/gifsicle/)
-and its `gifdiff` verifier. The original inputs are pinned to commit
+and its `gifdiff` verifier. The v0.21.4 inputs are pinned to commit
 `9ff8f7253d2fba3b40abb76610adffd2386291ad`; no runtime installation downloads or
 optimizes images. The Windows archive linked by the upstream site has SHA-256
 `7e47dd0bfd5ee47f911464c57faeed89a8709a7625dd1c449b16579889539ee8`.
@@ -134,7 +143,7 @@ python3 -B scripts/test-asset-refresh.py
 
 Linux and FreeBSD packages derive their application assets and refresh helper
 from the NAS source through the existing release builder. Release validation
-checks all 32 GIF hashes in every archive. Existing Windows update and container
+checks the manifest's GIF hashes in every archive. Existing Windows update and container
 smoke tests also cover stock-file replacement and custom-only preservation.
 The migration tests additionally cover the marker, restart/rollback transitions,
 preview copies, path safety, hard links, and retry after a copy failure.

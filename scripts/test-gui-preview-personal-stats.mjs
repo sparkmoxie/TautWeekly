@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rendererPath = path.join(root, "docs", "gui-preview", "rich-preview.js");
 const source = fs.readFileSync(rendererPath, "utf8");
+const inputs = new Map();
 const context = vm.createContext({
   window: {},
-  document: { getElementById: () => null },
+  document: { getElementById: (name) => inputs.get(name) || null },
 });
 vm.runInContext(source.replace("  window.TautWeeklyPreviewDemo = {", "  window.fixture = { showCard, movies, shows };\n  window.TautWeeklyPreviewDemo = {"), context, { filename: rendererPath });
 
@@ -192,3 +193,112 @@ for (const name of ["windows", "nas", "mac", "linux", "freebsd"]) {
 assert.equal((await api("/api/v1/updates/install", "POST")).status, 409, "service profile offered browser-owned installation");
 assert.equal((await api("https://unrelated.demo.invalid/no-route")).status, 404, "unmatched request escaped the mock boundary");
 console.log("[PASS] Current release/package simulations, watched markers, type scale, weekly scenarios, and gallery parity.");
+
+mockContext.window.TautWeeklyPreviewDemo = preview;
+context.window.TautWeeklyDemoControls = controls;
+const pickField = (name) => `config-PickOfTheWeek${name}`;
+const setPickField = (name, value) => inputs.set(pickField(name), value);
+const pickSearch = (q) => api("/api/v1/pick/search", "POST", { q });
+const pickSelection = (item) => Object.fromEntries(["ratingKey", "serverId", "sectionId", "type", "guid"].map((key) => [key, item[key]]));
+const newsletterPick = (html) => html.match(/<section class="panel hero pick-of-the-week"[\s\S]*?<\/section>/)?.[0];
+const previewIds = ["demo-welcome", "demo-new", "demo-history", "demo-normal", "demo-quiet", "demo-warnings"];
+
+const editor = (await api("/api/v1/config/editor")).data;
+const startPreview = (userId, options = {}) => api("/api/v1/operations", "POST", {
+  type: "preview-all", userId, expectedRevision: editor.revision, confirmNoSend: true, ...options,
+});
+const finishPreview = async () => {
+  clock += 1000;
+  return (await api("/api/v1/operations/current")).data.current;
+};
+assert.equal(editor.fields.find(({ name }) => name === "PickOfTheWeekEnabled").value, false);
+assert.equal(editor.fields.find(({ name }) => name === "PickOfTheWeekStack").value, true);
+assert.equal(newsletterPick(normal), undefined);
+assert.equal((await pickSearch("9007199254740993")).data.items[0]?.ratingKey, "9007199254740993");
+assert.equal((await pickSearch("https://other.example.org/library/metadata/1042")).data.items.length, 0);
+assert.equal((await pickSearch("https://app.plex.tv/desktop/#!/server/elsewhere/details?ratingKey=1042")).data.items.length, 0);
+assert.equal((await pickSearch("https://app.plex.tv/desktop/#!/server/fictional-plex-server/details?key=%2Flibrary%2Fmetadata%2F3110")).data.items[0]?.type, "show");
+
+const [movie] = (await pickSearch("the odyssey")).data.items;
+const [show] = (await pickSearch("house of the dragon")).data.items;
+const savePick = (selection) => api("/api/v1/config", "PUT", { values: { PickOfTheWeekEnabled: true, PickOfTheWeekSelection: selection } });
+assert.equal((await savePick({ ...pickSelection(movie), serverId: "wrong-server" })).status, 400);
+assert.ok((await savePick(pickSelection(movie))).data.postSave.generatePreviews);
+assert.equal((await api("/api/v1/pick/selection")).data.item.ratingKey, movie.ratingKey);
+
+setPickField("Enabled", { checked: true });
+setPickField("Stack", { checked: true });
+setPickField("Heading", { value: "Viewer’s pick" });
+setPickField("Selection", { value: JSON.stringify(pickSelection(movie)) });
+setPickField("Review", { value: "Keep this <plain>.\nAnother line." });
+setPickField("Stars", { value: "4" });
+assert.ok(!newsletterPick(preview.html("demo-new")).includes('alt="Watched"'));
+
+for (const userId of ["0", "41005", "41018", "81001"]) {
+  assert.equal((await startPreview(userId)).status, 400, `refused preview user ${userId} was accepted`);
+}
+assert.equal((await startPreview("41001", { expectedRevision: "outdated" })).status, 409);
+assert.equal((await startPreview("41001", { confirmNoSend: false })).status, 400);
+assert.equal((await startPreview("41001")).status, 202);
+assert.equal((await startPreview("41002")).status, 409);
+assert.equal(controls.previewViewer(), null, "pending generation replaced the completed preview recipient");
+const firstPreview = await finishPreview();
+assert.equal(firstPreview.state, "succeeded");
+assert.equal(firstPreview.generatedPreviewIds.length, 7);
+assert.ok(preview.html("demo-index").includes("Generated for Morgan Vale."));
+for (const id of previewIds) {
+  const generated = preview.html(id);
+  assert.ok(generated.includes("Hey Morgan Vale,"), `${id} ignored the generated recipient`);
+  assert.ok(newsletterPick(generated)?.includes('alt="Watched"'), `${id} ignored the selected recipient's completed movie`);
+}
+
+let html = preview.html("demo-normal");
+let pick = newsletterPick(html);
+assert.ok(pick?.includes('border-color:rgba(114,174,247,0.34)'));
+assert.ok(pick.includes("Viewer’s pick") && pick.includes("Keep this &lt;plain&gt;.<br>Another line."));
+assert.ok(pick.includes("Rotten Tomatoes critic score") && pick.includes("Rotten Tomatoes audience score"));
+assert.equal(occurrences(pick, 'src="media/pick-star.gif"'), 4);
+assert.ok(pick.includes('aria-label="Personal rating, 4 out of 5 stars"'));
+assert.ok(pick.includes("recipient-watched-title-tail") && pick.includes("recipient-watched-desktop-badge"));
+assert.ok(html.includes('<section class="panel hero" style="border-color:#e5a00d">'));
+assert.ok(preview.html("demo-welcome").includes('<section class="panel hero" style="border-color:#2b2b2b">'));
+
+const cancelledPreview = await startPreview("41002");
+await api(`/api/v1/operations/${cancelledPreview.data.id}/cancel`, "POST");
+assert.equal((await finishPreview()).state, "cancelled");
+assert.equal(controls.previewViewer().name, "Morgan Vale", "cancelled generation replaced the completed previews");
+assert.equal((await startPreview("41002")).status, 202);
+assert.equal((await finishPreview()).state, "succeeded");
+assert.ok(preview.html("demo-index").includes("Generated for Avery Stone."));
+for (const id of previewIds) {
+  const generated = preview.html(id);
+  assert.ok(generated.includes("Hey Avery Stone,"), `${id} retained the previous recipient`);
+  assert.ok(!newsletterPick(generated)?.includes('alt="Watched"'), `${id} transferred the previous recipient's watched evidence`);
+}
+setPickField("StackedBorderColor", { value: "#bfa1fb" });
+setPickField("StackedBorderOpacity", { value: "61" });
+assert.ok(newsletterPick(preview.html("demo-normal")).includes("border-color:rgba(191,161,251,0.61)"));
+setPickField("StackedBorderOpacity", { value: "0" });
+assert.ok(newsletterPick(preview.html("demo-normal")).includes("border-color:transparent"));
+setPickField("Stack", { checked: false });
+html = preview.html("demo-normal");
+assert.ok(newsletterPick(html).includes("border-color:#e5a00d") && !html.includes('<section class="panel hero"'));
+setPickField("Stack", { checked: true });
+preview.setReleaseScenario("empty");
+html = preview.html("demo-normal");
+assert.ok(newsletterPick(html).includes("border-color:#e5a00d") && !html.includes('<section class="panel hero"'));
+
+preview.setReleaseScenario("new");
+setPickField("Selection", { value: JSON.stringify(pickSelection(show)) });
+setPickField("Stars", { value: "0" });
+setPickField("Review", { value: "" });
+pick = newsletterPick(preview.html("demo-normal"));
+assert.ok(pick.includes('alt="IMDb">8.3') && !pick.includes("title-logo") && !pick.includes("pick-reading"));
+controls.setPickAvailability(false);
+html = preview.html("demo-normal");
+assert.equal(newsletterPick(html), undefined);
+assert.ok(html.includes('<section class="panel hero"'));
+assert.equal((await api("/api/v1/pick/selection")).data.item, null);
+assert.equal((await savePick(null)).data.editor.fields.find(({ name }) => name === "PickOfTheWeekSelection").value, null);
+
+console.log("[PASS] GUI demo lookup, exact identity, saved and cleared picks, layered and solo borders, per-viewer watched marks, both rating providers, and unavailable fallback.");
