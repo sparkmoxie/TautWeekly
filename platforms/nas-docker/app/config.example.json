@@ -38,6 +38,16 @@
   "CustomTextCardTitleGif": "none",
   "CustomTextCardSubheading": "",
   "CustomTextCardBody": "",
+  "PickOfTheWeek": {
+    "Enabled": false,
+    "Selection": null,
+    "Heading": "Pick of the Week",
+    "Review": "",
+    "Stars": 0,
+    "ShowAutomatic": true,
+    "StackedBorderColor": "#72aef7",
+    "StackedBorderOpacity": 34
+  },
   "IncludedLibraryIds": [],
   "ExcludedUserIds": [],
   "UserEmailOverrides": {},

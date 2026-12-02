@@ -312,6 +312,39 @@ body blocks validation, save, and verification in both the browser and Manager
 API. Existing configurations remain disabled by default and do not need to add
 these keys; a missing title-GIF key means `none`.
 
+## Pick of the Week
+
+In Manager, open **Config → Pick of the Week**, turn it on, and choose a
+movie or show from the results. Search by title, an exact Plex rating key, or
+a Plex item link. An eligible season or episode link resolves to its series.
+Results show the year, media type, library, and available poster so you can
+distinguish titles with the same name. Save and generate a local preview.
+
+Add a card heading, an optional personal review, and up to five stars. By
+default, **Also show Hot New Release or Trending below my pick** keeps the
+automatic feature. When both cards appear, the pick uses its own border color
+and opacity. Set opacity to zero to hide that border. A pick that appears alone
+uses the standard gold border, including on a quiet week. Turn off the checkbox
+to use the pick as the main feature.
+
+Manager saves these settings under `PickOfTheWeek` in `config.json`.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `Enabled` | `false` | Shows the pick when its title is available |
+| `Selection` | `null` | Saved by Manager after validating the title on the configured Plex server |
+| `Heading` | `Pick of the Week` | Card heading, up to 120 characters |
+| `Review` | empty | Optional plain text, up to 2,000 characters |
+| `Stars` | `0` | Whole stars from 1 to 5, with 0 clearing the rating |
+| `ShowAutomatic` | `true` | Keeps the automatic feature below the pick when available |
+| `StackedBorderColor` | `#72aef7` | Six-digit hex color used when both features appear |
+| `StackedBorderOpacity` | `34` | Border opacity from 0 to 100 for the stacked layout |
+
+The selected item must still be available in an active library included in
+the newsletter at render time. If Plex cannot verify it, the newsletter
+continues with its usual feature or fallback. The Custom Text Card has its own
+settings and can be used independently.
+
 ## Branding and mail
 
 | Key | Purpose |

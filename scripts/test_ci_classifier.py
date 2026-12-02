@@ -30,7 +30,7 @@ class ClassifierTests(unittest.TestCase):
         self.assert_gates(["docs/windows/README.md"], {"package", "pages"})
 
     def test_renderer_runtime_selects_platform_package_and_image_gates(self):
-        for name in ["TautWeekly.ps1", "Library-Selection.ps1"]:
+        for name in ["TautWeekly.ps1", "Library-Selection.ps1", "Pick-of-the-Week.ps1"]:
             self.assert_gates(
                 [f"platforms/nas-docker/app/{name}"],
                 {"powershell", "renderer", "package", "container"},
@@ -40,6 +40,14 @@ class ClassifierTests(unittest.TestCase):
             ["platforms/nas-docker/app/Manage-Library-Selection.ps1"],
             {"powershell", "package", "container"},
         )
+
+    def test_pick_bundled_asset_and_configuration_validation(self):
+        for path in ["platforms/windows/assets/pick-clapper.gif", "platforms/windows/config.example.json", "assets/email-gifs.json"]:
+            self.assert_gates([path], {"renderer", "package", "installer"})
+        self.assert_gates(["platforms/nas-docker/app/assets-default/pick-star.gif"], {"renderer", "package", "container"})
+        self.assert_gates(["docs/examples/pick-of-the-week-mockup.html"], {"pages"})
+        self.assert_gates(["scripts/test-pick-newsletter.py"], {"powershell", "renderer"})
+        self.assert_gates(["scripts/test-manager-pick-of-the-week.py"], {"powershell", "renderer", "manager"})
 
     def test_scheduler_does_not_select_full_renderer(self):
         self.assert_gates(

@@ -312,6 +312,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/config/editor", s.protected(s.handleConfigEditor, false))
 	mux.HandleFunc("GET /api/v1/config/status", s.protected(s.handleConfigurationStatus, false))
 	mux.HandleFunc("PUT /api/v1/config", s.protected(s.handleSaveConfig, true))
+	mux.HandleFunc("POST /api/v1/pick/search", s.protected(s.handlePickSearch, true))
+	mux.HandleFunc("GET /api/v1/pick/selection", s.protected(s.handlePickSelection, false))
+	mux.HandleFunc("GET /api/v1/pick/poster/{ratingKey}", s.protected(s.handlePickPoster, false))
 	mux.HandleFunc("POST /api/v1/config/status/previews/skipped", s.protected(s.handleSkipConfigurationPreviews, true))
 	mux.HandleFunc("POST /api/v1/config/secrets/{name}/reveal", s.protected(s.handleRevealConfigSecret, true))
 	mux.HandleFunc("GET /api/v1/config/backups", s.protected(s.handleConfigBackups, false))
@@ -1033,7 +1036,7 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
-	result, fieldErrors, err := SaveConfig(s.options.RuntimeRoot, request, s.options.Now)
+	result, fieldErrors, err := saveConfig(r.Context(), s.options.RuntimeRoot, request, s.options.Now)
 	if errors.Is(err, ErrConfigConflict) {
 		s.recordDiagnostic("configuration", "warning", "config-conflict")
 		writeAPIError(w, http.StatusConflict, "config-conflict", "Configuration changed after this form was loaded. Refresh and review the latest values.")

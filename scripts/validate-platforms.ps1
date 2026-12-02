@@ -881,6 +881,14 @@ foreach ($relative in @(
 }
 Write-Host '[PASS] Every directly shipped runtime contains library-selection management source.'
 
+$pickReference = Read-RepoFile 'platforms/windows/Pick-Of-The-Week.ps1'
+foreach ($platform in @('nas-docker', 'mac-docker')) {
+    if ((Read-RepoFile "platforms/$platform/app/Pick-Of-The-Week.ps1") -cne $pickReference) {
+        throw "Pick of the Week rendering differs between Windows and $platform."
+    }
+}
+Write-Host '[PASS] All maintained renderers share identical Pick of the Week logic.'
+
 foreach ($relative in @(
     'app/bin/run-as-user.sh',
     'app/bin/run-script.sh',

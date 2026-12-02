@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Production-faithful TautWeekly for Plex newsletter state showcase using real public Plex artwork and a dated ratings snapshot.">
+  <meta name="description" content="TautWeekly for Plex newsletter examples with bundled public artwork and dated rating snapshots.">
   <title>TautWeekly for Plex — Email States Preview</title>
   <style>
     :root{color-scheme:dark;--gold:#e5a00d;--ink:#0f0f0f;--panel:#181818;--line:#2b2b2b;--muted:#969696}
@@ -22,6 +22,11 @@
     .allstack{display:grid;gap:34px}.allitem{overflow:hidden;border:1px solid #242424;border-radius:12px}.allhead{padding:14px 17px;border-bottom:1px solid #242424;background:#121212}.allhead b{display:block;font-size:12px}.allhead span{display:block;padding-top:4px;color:#777;font-size:10px}
     .notice{max-width:760px;margin:25px auto 0;color:#666;font-size:10px;line-height:1.6;text-align:center}
     .design-hot-mobile{display:none}
+    /* The bundled fixture art also supplies wide banners. Crop it to the renderer's poster slot on desktop. */
+    .design-hot-desktop img[width="180"][alt$=" poster"]{height:270px!important;object-fit:cover}
+    .design-hot-desktop img[width="180"][src$="/the-odyssey.jpg"]{object-position:34% center}
+    .design-hot-desktop img[width="180"][src$="/hadestown.jpg"]{object-position:14% center}
+    .design-hot-desktop img[width="180"][src$="/house-of-the-dragon.jpg"]{object-position:28% center}
     @media only screen and (max-width:620px){
       .labbar{position:static}.labbrand span,.labaction span{display:none}.intro{padding-top:26px}.workspace{padding-inline:0}.previewmeta{padding-inline:12px}.email-stage,.allitem{border-inline:0;border-radius:0}.container{width:100%!important}.pad{padding-left:12px!important;padding-right:12px!important}.design-hot-desktop{display:none!important}.design-hot-mobile{display:table-row!important}.design-mobile-banner{width:100%!important;height:150px!important;object-fit:cover!important}.stats-title-cell,.stats-summary-cell{display:block!important;width:100%!important;padding:7px 0!important}.stats-title-spacer{display:none!important}.stats-title-cell.stats-tv-title-cell{display:table-cell!important;width:50%!important}.stats-title-cell.stats-tv-title-left{padding:7px 6px 7px 0!important}.stats-title-cell.stats-tv-title-right{padding:7px 0 7px 6px!important}.stats-title-spacer.stats-tv-title-spacer{display:table-cell!important;width:50%!important}.stats-summary-cell{padding:0 0 10px!important}.labbar-inner,.intro,.states{padding-inline:12px}.statebar{position:sticky;z-index:12;top:0}.notice{padding-inline:18px}
     }
@@ -36,14 +41,14 @@
       <div class="labbrand"><div class="labmark">TW</div><div><strong>TautWeekly for Plex</strong><span>Production-faithful preview gallery</span></div></div>
       <div class="labactions">
         <button class="labaction" id="rotate" type="button" aria-label="Rotate real release titles"><span>Rotate releases</span> ↻</button>
-        <button class="labaction" id="show-all" type="button" aria-pressed="false"><span>Show all</span> 9</button>
+        <button class="labaction" id="show-all" type="button" aria-pressed="false"><span>Show all</span></button>
         <button class="labaction primary" type="button" onclick="window.print()"><span>Print / Save</span> ↓</button>
       </div>
     </div>
   </header>
 
   <section class="intro">
-    <div class="eyebrow">RENDERER REFERENCE &bull; v0.21.4 LAYOUT &bull; AUGUST 7, 2026 ARTWORK SNAPSHOT</div>
+    <div class="eyebrow">TAUTWEEKLY EMAIL STATES &bull; v0.29.0 PICK OF THE WEEK</div>
     <h1>The real email layout, across every state.</h1>
     <p>Go ahead, shrink my window.</p>
     <div class="privacy">DEMO VIEWER · DEMO SERVER · NO PLEX TOKEN · SYNTHETIC WATCH COUNTS</div>
@@ -57,29 +62,26 @@
       <div class="arrows"><button class="arrow" id="previous" type="button" aria-label="Previous preview">←</button><button class="arrow" id="next" type="button" aria-label="Next preview">→</button></div>
     </div>
     <div id="preview"></div>
-    <p class="notice">Posters and title art load from public Plex Discover image hosts and remain property of their respective owners. Rotten Tomatoes and IMDb scores are dated visual-fixture snapshots and may change. Watch counts are synthetic. Plex, Tautulli, Rotten Tomatoes, and IMDb are names or marks of their respective owners; no affiliation or endorsement is implied.</p>
+    <p class="notice">Public posters and title art are bundled with this gallery and remain property of their respective owners. Rotten Tomatoes and IMDb scores are dated snapshots. Watch counts are synthetic. Plex, Tautulli, Rotten Tomatoes, and IMDb are names or marks of their respective owners. No affiliation or endorsement is implied.</p>
   </main>
 
+  <script src="pick-feature-samples.js"></script>
   <script>
   (()=>{"use strict";
     const asset=name=>`../gui-preview/media/${name}`;
     const fictionalWatchedMovies=new Set(["Spider-Man: Brand New Day","Hadestown: The Musical"]);
     const hasWatchedMovie=(item,state)=>!state.welcomeOnly&&!["none","warmup"].includes(state.activity)&&fictionalWatchedMovies.has(item.title);
     const movies=[
-      {title:"Spider-Man: Brand New Day",year:2026,genre:"Action, Adventure, and more",critic:89,audience:98,page:"https://watch.plex.tv/en-GB/movie/spider-man-brand-new-day-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F2%2Fgracenote%2F2133a25098d005ea0977d902ba9d540d.jpg",logo:"https://metadata-static.plex.tv/3/683a142553/3bad437b599b2da6db72cd0e4c015d20.png",summary:"Peter Parker begins a new chapter in this latest big-screen adventure."},
-      {title:"The Odyssey",year:2026,genre:"Adventure, Action, and Fantasy",critic:94,audience:97,page:"https://watch.plex.tv/movie/the-odyssey-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2Fc%2Fgracenote%2Fcb1dd1409ea8ef188be9c04e8d1faad6.jpg",logo:"https://metadata-static.plex.tv/3/683a142553/321ea14806ea389a6e77027ec870ce49.png",summary:"A sweeping journey home unfolds across mythic seas and impossible trials."},
-      {title:"Hadestown: The Musical",year:2026,genre:"Music, Musical, and Drama",critic:97,audience:99,page:"https://watch.plex.tv/en-GB/movie/hadestown-the-musical-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F2%2Fgracenote%2F26774a44c97892de55843819348f33db.jpg",logo:"https://metadata-static.plex.tv/3/683a142553/3cf15af64a8ee101215762cfe1a77eb9.png",summary:"The acclaimed stage musical brings its underworld love story to the screen."},
-      {title:"Motor City",year:2026,genre:"Action, Crime, and Drama",critic:62,audience:66,page:"https://watch.plex.tv/en-GB/movie/motor-city",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2Ff%2Fgracenote%2Ff25321dcfbe6eb638742b445ea5fbeb0.jpg",logo:"https://metadata-static.plex.tv/a/683a142553/a8642e7ca570d7117e35fd2d9ff2a94a.png",summary:"A hard-edged crime story races through the streets of Detroit."},
-      {title:"The Invite",year:2026,genre:"Drama and Thriller",critic:97,audience:89,page:"https://watch.plex.tv/movie/the-invite-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2Fd%2Fgracenote%2Fd3df9d69cadaa122a54fec29ef73a949.jpg",logo:"https://metadata-static.plex.tv/e/683a142553/ebd98116997dd1d6dc7027e1fd5a872b.png",summary:"An intimate gathering takes a tense and unexpected turn."},
-      {title:"Supergirl",year:2026,genre:"Action, Adventure, and Science Fiction",critic:52,audience:73,page:"https://watch.plex.tv/movie/supergirl-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F0%2Fplex%2F04c6c613-c4ef-4543-a7c1-49d5d775e7b1.jpg",logo:"https://metadata-static.plex.tv/f/683a142553/f683e7e2d3183515699e0d2dc0035ebd.png",summary:"Kara Zor-El takes flight in a new interstellar adventure."},
-      {title:"Moana",year:2026,genre:"Adventure, Family, and Fantasy",critic:31,audience:88,page:"https://watch.plex.tv/movie/moana-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2Ff%2Fgracenote%2Ff2749180e11773f79345eb6d6875584b.jpg",logo:"https://metadata-static.plex.tv/0/683a142553/051f94ee09ce1366fc8029ec6694372d.png",summary:"A wayfinder answers the ocean's call in this live-action voyage."},
-      {title:"Couture",year:2026,genre:"Drama",critic:51,audience:46,page:"https://watch.plex.tv/movie/couture-2026",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2Fc%2Fgracenote%2Fcb86b21295468900a103a63296991667.jpg",logo:"https://metadata-static.plex.tv/e/683a142553/e08eda1dd256f2545e00b36076cd2efd.png",summary:"Lives intersect behind the runway during a transformative fashion week."}
+      {title:"Spider-Man: Brand New Day",year:2026,genre:"Action, Adventure, and more",critic:89,audience:98,poster:asset("spider-man-brand-new-day.jpg"),logo:asset("spider-man-brand-new-day-logo.png"),summary:"Peter Parker begins a new chapter in this latest big-screen adventure."},
+      {title:"The Odyssey",year:2026,genre:"Adventure, Action, and Fantasy",critic:94,audience:97,poster:asset("the-odyssey.jpg"),logo:asset("the-odyssey-logo.png"),summary:"A sweeping journey home unfolds across mythic seas and impossible trials."},
+      {title:"Hadestown: The Musical",year:2026,genre:"Music, Musical, and Drama",critic:97,audience:99,poster:asset("hadestown.jpg"),logo:asset("hadestown-logo.png"),summary:"The acclaimed stage musical brings its underworld love story to the screen."},
+      {title:"Motor City",year:2026,genre:"Action, Crime, and Drama",critic:62,audience:66,poster:asset("motor-city.jpg"),logo:asset("motor-city-logo.png"),summary:"A hard-edged crime story races through the streets of Detroit."}
     ];
     const shows=[
-      {title:"Lioness",genre:"Drama and Thriller",imdb:"8.2",page:"https://watch.plex.tv/show/lioness",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F8%2Fgracenote%2F8d3a03035e1022986d7004ed1684ea8e.jpg",episodes:[["S02 EP08","The Compass Points Home","8.2"],["S02 EP07","The Devil Has Aces","7.7"]],extra:0},
-      {title:"House of the Dragon",genre:"Drama and Fantasy",imdb:"8.3",page:"https://watch.plex.tv/show/house-of-the-dragon",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F2%2Fgracenote%2F2d650eaa545bf768f438604a7291fe6e.jpg",episodes:[["S02 EP04","The Red Dragon and the Gold","9.4"],["S02 EP07","The Red Sowing","8.8"],["S02 EP08","The Queen Who Ever Was","6.5"]],extra:2},
-      {title:"Ted Lasso",genre:"Comedy and Drama",imdb:"8.8",page:"https://watch.plex.tv/show/ted-lasso",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F2%2Fgracenote%2F2f0b1d2133dc5b47908e9f2c90273c8a.jpg",episodes:[["S03 EP06","Sunflowers","8.9"],["S03 EP11","Mom City","9.3"],["S03 EP12","So Long, Farewell","9.4"]],extra:0},
-      {title:"Star Trek: Strange New Worlds",genre:"Science Fiction and Drama",imdb:"8.3",page:"https://watch.plex.tv/show/star-trek-strange-new-worlds",poster:"https://images.plex.tv/photo?size=large-1280&url=https%3A%2F%2Fmetadata-static.plex.tv%2F6%2Fgracenote%2F6caeccc8f78714e6a3712d02a6c95ae7.jpg",episodes:[["S04 EP02","The Griffin Incident","7.1"],["S02 EP09","Subspace Rhapsody","6.8"],["S02 EP10","Hegemony (1)","8.6"]],extra:11}
+      {title:"Lioness",genre:"Drama and Thriller",imdb:"8.2",poster:asset("lioness.jpg"),episodes:[["S02 EP08","The Compass Points Home","8.2"],["S02 EP07","The Devil Has Aces","7.7"]],extra:0},
+      {title:"House of the Dragon",genre:"Drama and Fantasy",imdb:"8.3",poster:asset("house-of-the-dragon.jpg"),episodes:[["S02 EP04","The Red Dragon and the Gold","9.4"],["S02 EP07","The Red Sowing","8.8"],["S02 EP08","The Queen Who Ever Was","6.5"]],extra:2},
+      {title:"Ted Lasso",genre:"Comedy and Drama",imdb:"8.8",poster:asset("ted-lasso.jpg"),episodes:[["S03 EP06","Sunflowers","8.9"],["S03 EP11","Mom City","9.3"],["S03 EP12","So Long, Farewell","9.4"]],extra:0},
+      {title:"Star Trek: Strange New Worlds",genre:"Science Fiction and Drama",imdb:"8.3",poster:asset("star-trek-strange-new-worlds.jpg"),episodes:[["S04 EP02","The Griffin Incident","7.1"],["S02 EP09","Subspace Rhapsody","6.8"],["S02 EP10","Hegemony (1)","8.6"]],extra:11}
     ];
     const states=[
       {id:"manual-welcome",n:"01",name:"Manual welcome",description:"One-off onboarding; no weekly recap or award.",recent:true,welcomeOnly:true,activity:"none",mode:"new",volume:"normal",winner:false},
@@ -90,7 +92,14 @@
       {id:"established-normal",n:"06",name:"Established · normal",description:"Movie-only watch recap; the empty TV card is omitted.",recent:false,welcomeOnly:false,activity:"itemized",mode:"new",volume:"normal",winner:false,noTv:true},
       {id:"established-quiet",n:"07",name:"Quiet · recent releases",description:"No personal activity; Trending hero and recent additions.",recent:false,welcomeOnly:false,activity:"quiet",mode:"latest",volume:"normal",winner:false},
       {id:"established-warmup",n:"08",name:"Stats warming up",description:"Collection-window warmup with the shared anonymous award.",recent:false,welcomeOnly:false,activity:"warmup",mode:"new",volume:"normal",winner:false},
-      {id:"tv-only-releases",n:"09",name:"TV-only releases",description:"Trending movie hero with up to four recent movies plus every current TV release.",recent:false,welcomeOnly:false,activity:"itemized",mode:"tv-only",volume:"normal",winner:false}
+      {id:"tv-only-releases",n:"09",name:"TV-only releases",description:"Trending movie hero and recent movie additions alongside current TV releases.",recent:false,welcomeOnly:false,activity:"itemized",mode:"tv-only",volume:"normal",winner:false},
+      {id:"pick-stacked",n:"10",name:"Pick · stacked",description:"Movie pick above Hot New Release, with the blue stacked border.",activity:"itemized",mode:"new",pickSample:"stacked"},
+      {id:"pick-custom-border",n:"11",name:"Pick · custom border",description:"A stacked pick uses the color and opacity saved in Manager.",activity:"itemized",mode:"new",pickSample:"custom-border"},
+      {id:"pick-with-trending",n:"12",name:"Pick · with Trending",description:"Both features appear. The pick’s stacked border is set to 0% opacity.",activity:"quiet",mode:"latest",pickSample:"quiet-stacked"},
+      {id:"pick-replacement",n:"13",name:"Pick · main feature",description:"A TV recommendation takes the feature slot and uses the gold border.",activity:"itemized",mode:"new",pickSample:"replacement"},
+      {id:"pick-quiet",n:"14",name:"Pick · quiet week",description:"The pick keeps its gold border when no automatic feature is available.",activity:"quiet",mode:"latest",pickSample:"quiet-no-automatic"},
+      {id:"pick-disabled",n:"15",name:"Pick · disabled",description:"The newsletter shows its automatic feature.",activity:"itemized",mode:"new",pickSample:"disabled"},
+      {id:"pick-unavailable",n:"16",name:"Pick · unavailable",description:"When Plex can no longer verify the pick, the automatic feature appears.",activity:"itemized",mode:"new",pickSample:"disabled"}
     ];
     let active=0,offset=0,showAll=false;
     const esc=value=>String(value).replace(/[&<>\"]/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'\"':"&quot;"})[char]);
@@ -230,7 +239,7 @@
       const releaseTv=showPool.slice(0,trendingHero?4:(many?4:3));
       const movieCount=releaseMovies.length+(!trendingHero&&hero?1:0),tvCount=releaseTv.length;
       const counts=[];
-      if(quiet&&hero)counts.push("1 TRENDING MOVIE");
+      if(quiet&&hero&&state.pickSample!=="quiet-no-automatic")counts.push("1 TRENDING MOVIE");
       if(!tvOnly&&movieCount>0){
         const movieLabel=quiet?plural(movieCount,"RECENT MOVIE RELEASE","RECENT MOVIE RELEASES"):plural(movieCount,"NEW MOVIE","NEW MOVIES");
         counts.push(`${movieCount} ${movieLabel}`);
@@ -246,7 +255,9 @@
       const headerMeta=(!state.recent&&!state.welcomeOnly)?releaseMeta("padding-top:10px;"):"";
       const movedMeta=(state.recent||state.welcomeOnly)?`<tr><td class="pad" style="padding:0 20px 18px">${releaseMeta("")}</td></tr>`:"";
       const footer=(state.recent||state.welcomeOnly)?"":`<tr><td class="pad" align="center" style="padding:12px 20px 26px;color:#5f5f5f;font-size:11px;line-height:1.5">Your watch recap is generated privately from DEMO SERVER history.<br>Your viewing recap can also go to any eligible household copy addresses your server admin set up for you.<br>The server-wide Binge Champion summary shares watch time, total plays, and nonzero counts of unique movies and TV shows. The episode total appears when more than one episode qualifies. The champion remains anonymous.</td></tr>`;
-      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${movedMeta}${heroBlock(state,hero)}${releaseBlocks(state,releaseMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
+      const featureRows=state.pickSample?window.tautWeeklyPickSamples[state.pickSample]:heroBlock(state,hero);
+      const shownMovies=state.pickSample==="replacement"?[hero,...releaseMovies]:releaseMovies;
+      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${movedMeta}${featureRows}${releaseBlocks(state,shownMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
     }
 
     function nav(){document.getElementById("states").innerHTML=states.map((state,index)=>`<button class="state" type="button" data-index="${index}" aria-selected="${index===active&&!showAll}"><b>${state.n}</b>${state.name}</button>`).join("")}

@@ -2,6 +2,7 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -140,6 +141,7 @@ func configDefinitions() []configDefinition {
 	itemsMin, itemsMax := integerBounds(1, 10000)
 	bytesMin, bytesMax := integerBounds(16, 2048)
 	delayMin, delayMax := integerBounds(0, 3600)
+	starsMin, starsMax := integerBounds(0, 5)
 	return []configDefinition{
 		{Name: "TautulliUrl", Label: "Tautulli URL", Group: "Connections", Type: "url", Required: true, Help: "Enter a private address that TautWeekly can reach.", Default: "http://127.0.0.1:8181"},
 		{Name: "ApiKey", Label: "Tautulli API key", Group: "Connections", Type: "secret", Required: true, Help: "Leave blank to preserve the stored key. Revealing it requires your Manager password and clears automatically."},
@@ -183,6 +185,14 @@ func configDefinitions() []configDefinition {
 		{Name: "CustomTextCardTitleGif", Label: "Optional title GIF", Group: "Custom text card", Type: "asset-id", Default: "none", Options: []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert"}, Help: "Optional allowlisted GIF displayed beside the uppercase title."},
 		{Name: "CustomTextCardSubheading", Label: "Optional subheading", Group: "Custom text card", Type: "text", Default: "", Max: customSubheadingMax, Help: "Large white heading using the Welcome Aboard heading size."},
 		{Name: "CustomTextCardBody", Label: "Card body (required when enabled)", Group: "Custom text card", Type: "textarea", Default: "", Max: customBodyMax, Help: "Plain text only. Line breaks are preserved and HTML is always escaped."},
+		{Name: "PickOfTheWeekEnabled", Label: "Enable Pick of the Week", Group: "Pick of the Week", Type: "boolean", Default: false},
+		{Name: "PickOfTheWeekStack", Label: "Also show Hot New Release or Trending below my pick", Group: "Pick of the Week", Type: "boolean", Default: true},
+		{Name: "PickOfTheWeekSelection", Label: "Plex movie or TV show", Group: "Pick of the Week", Type: "pick-selection"},
+		{Name: "PickOfTheWeekHeading", Label: "Section heading", Group: "Pick of the Week", Type: "text", Default: "Pick of the Week", Max: customTitleMax},
+		{Name: "PickOfTheWeekReview", Label: "Personal review", Group: "Pick of the Week", Type: "textarea", Default: "", Max: customBodyMax},
+		{Name: "PickOfTheWeekStars", Label: "Personal rating", Group: "Pick of the Week", Type: "pick-stars", Default: int64(0), Min: starsMin, Max: starsMax},
+		{Name: "PickOfTheWeekStackedBorderColor", Label: "Stacked pick border color", Group: "Pick of the Week", Type: "color", Default: "#72aef7"},
+		{Name: "PickOfTheWeekStackedBorderOpacity", Label: "Stacked pick border opacity", Group: "Pick of the Week", Type: "range", Default: int64(34), Min: opacityMin, Max: opacityMax},
 		{Name: "IncludedLibraryIds", Label: "Included library IDs", Group: "Advanced", Type: "string-list", Help: "Comma-separated Tautulli section IDs. Empty retains legacy all-library scope.", Default: []string{}},
 		{Name: "ExcludedUserIds", Label: "Excluded user IDs", Group: "Advanced", Type: "string-list", Help: "Comma-separated Tautulli user IDs.", Default: []string{}},
 		{Name: "UserBccAddresses", Label: "Household copies (BCC)", Group: "Advanced", Type: "user-bcc-map", Help: "Private household copy addresses keyed by source Tautulli user ID.", Default: map[string][]string{}},
@@ -202,7 +212,7 @@ func ReadConfigEditor(root string) ConfigEditorView {
 		TokenConfigured:       configValueConfigured(values["PlexToken"]),
 		RuntimeTokenAvailable: runtimePlexToken(values) != "" && !configValueConfigured(values["PlexToken"]),
 	}
-	view.Groups = []string{"Connections", "Identity", "Email", "SMTP", "Schedule", "Newsletter", "Cache", "Custom text card", "Advanced"}
+	view.Groups = []string{"Connections", "Identity", "Email", "SMTP", "Schedule", "Newsletter", "Cache", "Custom text card", "Pick of the Week", "Advanced"}
 	if !view.Valid {
 		view.Fields = []ConfigEditorField{}
 		return view
@@ -217,6 +227,8 @@ func ReadConfigEditor(root string) ConfigEditorView {
 			if definition.Name == "PlexToken" {
 				field.Secret.AvailableFromRuntime = view.DirectPlex.RuntimeTokenAvailable
 			}
+		} else if pickConfigField(definition.Name) {
+			field.Value = editorPickValue(values, definition)
 		} else if value, ok := values[definition.Name]; ok {
 			field.Value = editorValue(value, definition)
 		} else {
@@ -232,6 +244,10 @@ func ReadConfigEditor(root string) ConfigEditorView {
 }
 
 func SaveConfig(root string, request ConfigSaveRequest, now func() time.Time) (ConfigSaveResult, map[string]string, error) {
+	return saveConfig(context.Background(), root, request, now)
+}
+
+func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now func() time.Time) (ConfigSaveResult, map[string]string, error) {
 	current, raw, exists, state := readConfigDocument(root)
 	if state != "ready" && state != "unconfigured" {
 		return ConfigSaveResult{}, nil, ErrConfigInvalid
@@ -286,9 +302,14 @@ func SaveConfig(root string, request ConfigSaveRequest, now func() time.Time) (C
 	}
 
 	next := cloneConfigMap(current)
+	storedPick, _ := current[pickConfigKey].(map[string]any)
+	nextPick := cloneConfigMap(storedPick)
 	for name, definition := range knownValues {
 		rawValue, ok := request.Values[name]
 		if !ok {
+			if pickConfigField(name) {
+				continue
+			}
 			fieldErrors[name] = "A value is required in the submitted configuration."
 			continue
 		}
@@ -297,7 +318,11 @@ func SaveConfig(root string, request ConfigSaveRequest, now func() time.Time) (C
 			fieldErrors[name] = message
 			continue
 		}
-		next[name] = value
+		if pickConfigField(name) {
+			nextPick[pickStorageName(name)] = storedPickValue(value)
+		} else {
+			next[name] = value
+		}
 	}
 
 	for name, definition := range knownSecrets {
@@ -336,6 +361,20 @@ func SaveConfig(root string, request ConfigSaveRequest, now func() time.Time) (C
 	if len(fieldErrors) > 0 {
 		return ConfigSaveResult{}, fieldErrors, nil
 	}
+	if len(nextPick) > 0 {
+		next[pickConfigKey] = nextPick
+	}
+	selected := pickSelectionFromDisk(nextPick["Selection"])
+	if selected != nil && !pickSelectionMatches(selected, pickSelectionFromDisk(storedPick["Selection"])) {
+		if !verifyPickConfigSelection(ctx, next, *selected) {
+			fieldErrors["PickOfTheWeekSelection"] = "Choose a currently available title in the saved Plex server and newsletter libraries."
+			return ConfigSaveResult{}, fieldErrors, nil
+		}
+		_, latestRaw, latestExists, _ := readConfigDocument(root)
+		if configRevision(latestRaw, latestExists) != request.ExpectedRevision {
+			return ConfigSaveResult{}, nil, ErrConfigConflict
+		}
+	}
 	previousRevision := configRevision(raw, exists)
 	postSave := classifyConfigPostSave(normalizedConfigValues(current), normalizedConfigValues(next), exists)
 
@@ -365,6 +404,10 @@ func SaveConfig(root string, request ConfigSaveRequest, now func() time.Time) (C
 func normalizedConfigValues(values map[string]any) map[string]any {
 	normalized := make(map[string]any)
 	for _, definition := range configDefinitions() {
+		if pickConfigField(definition.Name) {
+			normalized[definition.Name] = editorPickValue(values, definition)
+			continue
+		}
 		if definition.Type == "secret" {
 			value := values[definition.Name]
 			if definition.Name == "SmtpPassword" && !configValueConfigured(value) {
@@ -441,6 +484,9 @@ func classifyConfigPostSave(current, next map[string]any, existed bool) ConfigPo
 		case strings.HasPrefix(name, "CustomTextCard"):
 			category["custom-text-card"] = true
 			plan.GeneratePreviews = true
+		case pickConfigField(name):
+			category["pick-of-the-week"] = true
+			plan.GeneratePreviews = true
 		case name == "IncludedLibraryIds":
 			category["libraries"] = true
 			cacheCoverageChanged = true
@@ -476,7 +522,7 @@ func classifyConfigPostSave(current, next map[string]any, existed bool) ConfigPo
 	plan.WarmCache = cacheEnabled && cacheCoverageChanged
 	plan.VerifyCache = cacheEnabled
 	plan.MaterialChange = len(changed) > 0
-	for _, name := range []string{"tautulli", "plex", "smtp", "identity", "email", "schedule", "newsletter", "cache", "custom-text-card", "libraries", "recipients", "delivery"} {
+	for _, name := range []string{"tautulli", "plex", "smtp", "identity", "email", "schedule", "newsletter", "cache", "custom-text-card", "pick-of-the-week", "libraries", "recipients", "delivery"} {
 		if category[name] {
 			plan.ChangedCategories = append(plan.ChangedCategories, name)
 		}
@@ -675,7 +721,9 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 			return nil, "Choose enabled or disabled."
 		}
 		return parsed, ""
-	case "integer", "range":
+	case "pick-selection":
+		return validatePickSelectionValue(value)
+	case "integer", "range", "pick-stars":
 		number, ok := value.(json.Number)
 		if !ok {
 			return nil, "Enter a whole number."
@@ -787,7 +835,7 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 		if definition.Type == "color" && text != "" && !validHexColor(text) {
 			return nil, "Choose a six-digit hexadecimal color."
 		}
-		if strings.HasPrefix(definition.Name, "CustomTextCard") {
+		if strings.HasPrefix(definition.Name, "CustomTextCard") || pickConfigField(definition.Name) {
 			if definition.Type == "textarea" {
 				if strings.IndexFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\r' && r != '\n' && r != '\t' }) >= 0 {
 					return nil, "Use plain text with line breaks only."
@@ -873,7 +921,7 @@ func existingConfigIssues(values map[string]any) map[string]string {
 	issues := make(map[string]string)
 	normalized := cloneConfigMap(values)
 	for _, definition := range configDefinitions() {
-		if definition.Type == "secret" || managerPreservesConfigValue(definition.Name) {
+		if definition.Type == "secret" || managerPreservesConfigValue(definition.Name) || pickConfigField(definition.Name) {
 			continue
 		}
 		value, exists := values[definition.Name]

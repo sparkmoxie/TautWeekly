@@ -29,14 +29,23 @@ service. No host process, file, scheduler, container, email, or account changes.
 
 The six lifecycle states retain separate fictional activity scenarios.
 **Release activity** switches their shared library payload between new movies
-plus TV, TV-only additions, and no new additions. Trending heroes, recent
-shelves, matching preheaders, and complementary Top Genre/Trending summaries
-follow the current newsletter behavior.
+plus TV, TV-only additions, a quiet week with Trending, and an empty library
+week without an automatic feature. In Previews, select a fictional user and
+click **Generate all previews** to change the recipient across all six states.
+Morgan Vale and Avery Stone have distinct completed movies. Their watched
+marks follow the selected recipient across all six states.
+
+In Config, enable **Pick of the Week** and search for The Odyssey, Hadestown,
+or House of the Dragon. Choose a title, add an optional rating or review,
+and open Previews to see it alongside the automatic feature or in its place.
+The stacked border settings take effect when both cards appear. **Pick title
+access** can simulate a saved selection becoming unavailable, so you can
+see the editor message and the newsletter’s automatic fallback.
 
 Examples include recipient-specific movie watched marks, white platform glyphs,
 uncapped personal recaps, the current 12px footer/rating text and 27px summary
 values, and the accepted mobile TV pairing. Watched marks remain absent from
-footer recaps; no-history fixtures do not invent watched marks.
+footer recaps. The initial no-history fixture shows no watched marks.
 
 The custom text card retains its toggle, headings, plain-text body, border
 controls, and six local title GIF choices. The optimized GIF bytes are mirrored

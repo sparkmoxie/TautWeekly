@@ -12,6 +12,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from xml.etree.ElementTree import Element, SubElement, tostring
 
 
 DELETED_HISTORY_SCENARIOS = (
@@ -21,6 +22,56 @@ DELETED_HISTORY_SCENARIOS = (
 )
 
 REPOINTED_LIBRARY_SCENARIOS = {"active", "cache-prime", "cache-deleted", "quiet-no-history", "library-conflict"}
+
+PICK_MOVIE = "9007199254740993"
+PICK_SHOW = "9007199254740995"
+PICK_SEASON = "9007199254740996"
+PICK_EPISODE = "9007199254740997"
+PICK_MEDIA = {
+    PICK_MOVIE: ("10", "movie", "The Odyssey", 2026, "the-odyssey.jpg"),
+    PICK_SHOW: ("20", "show", "House of the Dragon", 2022, "house-of-the-dragon.jpg"),
+    "1984": ("10", "movie", "The Long Way Home", 2024, "motor-city.jpg"),
+    "1985": ("10", "movie", "1984", 1984, "motor-city.jpg"),
+    "9800": ("98", "movie", "Archived Pick Fixture", 2020, "hadestown.jpg"),
+    "9900": ("99", "movie", "Private Pick Fixture", 2020, "hadestown.jpg"),
+}
+
+
+def pick_metadata(key: str) -> dict[str, object] | None:
+    if key in (PICK_SEASON, PICK_EPISODE):
+        return {
+            "librarySectionID": "20", "ratingKey": key,
+            "type": "season" if key == PICK_SEASON else "episode",
+            "parentRatingKey": PICK_SHOW if key == PICK_SEASON else PICK_SEASON,
+            "grandparentRatingKey": PICK_SHOW if key == PICK_EPISODE else "",
+        }
+    movie = PICK_MEDIA.get(key)
+    if movie is None:
+        return None
+    section, kind, title, year, _ = movie
+    item = {
+        "librarySectionID": section, "type": kind, "ratingKey": key,
+        "key": f"/library/metadata/{key}", "guid": f"plex://{kind}/pick-{key}",
+        "title": title, "year": year,
+        "thumb": f"/library/metadata/{key}/thumb/1000",
+        "art": f"/library/metadata/{key}/art/1000",
+    }
+    if key == PICK_MOVIE:
+        item.update(
+            summary="A sweeping journey home unfolds across mythic seas and impossible trials.",
+            Genre=[{"tag": "Adventure"}, {"tag": "Fantasy"}],
+            Rating=[
+                {"image": "rottentomatoes://image.rating.ripe", "type": "critic", "value": "9.4"},
+                {"image": "rottentomatoes://image.rating.upright", "type": "audience", "value": "9.7"},
+            ],
+        )
+    if key == PICK_SHOW:
+        item.update(
+            summary="A dynasty faces a struggle for the Iron Throne.",
+            Genre=[{"tag": "Drama"}, {"tag": "Fantasy"}],
+            Rating=[{"image": "imdb://image.rating", "type": "audience", "value": "8.3"}],
+        )
+    return item
 
 
 def library_response(command: str, scenario: str, query: dict[str, str]) -> object:
@@ -1091,6 +1142,7 @@ class Handler(BaseHTTPRequestHandler):
                         "body": body,
                         "has_plex_token": bool(self.headers.get("X-Plex-Token")),
                         "has_api_key": bool(self.headers.get("X-Api-Key")),
+                        "host": self.headers.get("Host", ""),
                         "accept": self.headers.get("Accept", ""),
                     }
                 )
@@ -1260,6 +1312,108 @@ class Handler(BaseHTTPRequestHandler):
 
         self.handle_request(parsed, query)
 
+    def write_pick_image(self, name: str) -> None:
+        art_root = Path(__file__).resolve().parents[2] / "docs/gui-preview/media"
+        payload = (art_root / name).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png" if name.endswith(".png") else "image/jpeg")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def write_pick_metadata(self, items: list[dict[str, object]], section: str = "") -> None:
+        container = {"size": len(items), "librarySectionID": section}
+        if "application/xml" not in self.headers.get("Accept", ""):
+            self.write_json({"MediaContainer": {**container, "Metadata": items}})
+            return
+        document = Element("MediaContainer", {key: str(value) for key, value in container.items()})
+        for item in items:
+            row = SubElement(
+                document, "Directory" if item["type"] in ("season", "show") else "Video",
+                {key: str(value) for key, value in item.items() if not isinstance(value, list)},
+            )
+            for key in ("Genre", "Rating"):
+                for element in item.get(key, []):
+                    SubElement(row, key, element)
+        self.write_xml(tostring(document, encoding="unicode"))
+
+    def handle_pick_plex(self, path: str, query: dict[str, str]) -> bool:
+        parts = path.strip("/").split("/")
+        if path == "/photo/:/transcode":
+            parts = urlparse(query.get("url", "")).path.strip("/").split("/")
+        is_section_query = len(parts) == 4 and parts[:2] == ["library", "sections"] and parts[3] == "all"
+        is_pick_item = len(parts) >= 3 and parts[:2] == ["library", "metadata"] and parts[2].isdigit()
+        if path not in ("/identity", "/library/sections", "/virtual/pick-clear-logo.png") and not is_section_query and not is_pick_item:
+            return False
+        if self.headers.get("X-Plex-Token") != "virtual-plex-token" or "X-Plex-Token" in query:
+            self.write_json({"error": "invalid virtual Plex credential"}, status=401)
+            return True
+        wants_xml = "application/xml" in self.headers.get("Accept", "")
+        missing_file = self.server.pick_missing_file
+        missing_mode = (
+            missing_file.read_text(encoding="ascii")
+            if missing_file is not None and missing_file.exists() else None
+        )
+        missing_movie = missing_mode == ""
+        if path == "/identity":
+            attrs = {"machineIdentifier": "fixture-current", "size": "0"}
+            if wants_xml:
+                self.write_xml(tostring(Element("MediaContainer", attrs), encoding="unicode"))
+            else:
+                self.write_json({"MediaContainer": attrs})
+        elif path == "/library/sections":
+            rows = [
+                {"key": row["section_id"], "title": row["section_name"], "type": row["section_type"]}
+                for row in library_response("get_libraries", self.current_scenario(), {})
+            ]
+            if wants_xml:
+                container = Element("MediaContainer", {"size": str(len(rows))})
+                for row in rows:
+                    SubElement(container, "Directory", row)
+                self.write_xml(tostring(container, encoding="unicode"))
+            else:
+                self.write_json({"MediaContainer": {"size": len(rows), "Directory": rows}})
+        elif path == "/virtual/pick-clear-logo.png":
+            self.write_pick_image("the-odyssey-logo.png")
+        elif is_section_query:
+            section, title = parts[2], query.get("title", "").casefold()
+            items = []
+            for key, (library, _, name, _, _) in PICK_MEDIA.items():
+                if library == section and title in name.casefold() and not (key == PICK_MOVIE and missing_movie):
+                    items.append(pick_metadata(key))
+            self.write_pick_metadata(items, section)
+        else:
+            key = parts[2]
+            item = pick_metadata(key)
+            if item is None or (key == PICK_MOVIE and missing_movie):
+                self.write_json({"error": "virtual item unavailable"}, status=404)
+            elif len(parts) == 3:
+                if key == PICK_MOVIE:
+                    if missing_mode == "after-second-read":
+                        missing_file.write_text("after-first-read", encoding="ascii")
+                    if missing_mode == "after-first-read":
+                        missing_file.write_text("after-first-read-consumed", encoding="ascii")
+                    if missing_mode == "after-first-read-consumed":
+                        self.write_json({"error": "virtual item was removed during rendering"}, status=404)
+                        return True
+                    if missing_mode == "cross-item-art":
+                        item["thumb"] = "/library/metadata/9800/thumb/1000"
+                        item["art"] = "/library/metadata/9800/art/1000"
+                self.write_pick_metadata([item], item["librarySectionID"])
+            elif parts[3] == "clearLogos":
+                if key == PICK_MOVIE:
+                    self.write_xml(
+                        '<MediaContainer size="1"><Photo selected="1" key="/virtual/pick-clear-logo.png" '
+                        'thumb="/virtual/pick-clear-logo.png" /></MediaContainer>'
+                    )
+                else:
+                    self.write_xml('<MediaContainer size="0" />')
+            elif key in PICK_MEDIA and parts[3] in ("art", "thumb"):
+                self.write_pick_image(PICK_MEDIA[key][-1])
+            else:
+                self.write_json({"error": "virtual artwork unavailable"}, status=404)
+        return True
+
     def handle_request(self, parsed, query: dict[str, str]) -> None:
 
         # All maintained requests use the header supported since Tautulli 2.18;
@@ -1269,6 +1423,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path != "/api/v2" and self.headers.get("X-Api-Key"):
             self.write_json({"error": "virtual API credential escaped the API endpoint"}, status=400)
+            return
+
+        if self.server.pick_fixtures and self.handle_pick_plex(parsed.path, query):
             return
 
         if parsed.path in {"/identity", "/library/sections"}:
@@ -1558,6 +1715,15 @@ class Handler(BaseHTTPRequestHandler):
 
         if command == "pms_image_proxy":
             rating_key = query.get("rating_key", "")
+            if self.server.pick_fixtures:
+                images = {
+                    "selected-movie": "hadestown.jpg",
+                    "quiet-trending-movie": "hadestown.jpg",
+                    "selected-show": "lioness.jpg",
+                    **{key: item[-1] for key, item in PICK_MEDIA.items()},
+                }
+                self.write_pick_image(images.get(rating_key, "motor-city.jpg"))
+                return
             is_generic_probe = not rating_key or rating_key.startswith("tautulli-default-poster-")
             marker = (
                 b"GENERIC-POSTER"
@@ -1649,6 +1815,12 @@ class Handler(BaseHTTPRequestHandler):
             )
             if historical_movie_query:
                 rows = watched_history_rows(section_id, self.current_scenario())
+                if self.server.pick_fixtures and section_id == "10":
+                    rows.append({
+                        "section_id": "10", "media_type": "movie", "rating_key": PICK_MOVIE,
+                        "guid": f"plex://movie/pick-{PICK_MOVIE}", "title": "The Odyssey",
+                        "user_id": "1", "watched_status": 1, "percent_complete": 100, "started": 10,
+                    })
             elif self.current_scenario() == "quiet-no-history" and not section_id:
                 rows = history_rows("10", self.current_scenario()) + history_rows("20", self.current_scenario())
             else:
@@ -1997,6 +2169,8 @@ def main() -> None:
     parser.add_argument("--users-file", type=Path)
     parser.add_argument("--refresh-users-file", type=Path)
     parser.add_argument("--fail-refresh-file", type=Path)
+    parser.add_argument("--pick-fixtures", action="store_true")
+    parser.add_argument("--pick-missing-file", type=Path)
     parser.add_argument("--call-log", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path, required=True)
     args = parser.parse_args()
@@ -2008,8 +2182,10 @@ def main() -> None:
     server.users_file = args.users_file  # type: ignore[attr-defined]
     server.refresh_users_file = args.refresh_users_file  # type: ignore[attr-defined]
     server.fail_refresh_file = args.fail_refresh_file  # type: ignore[attr-defined]
+    server.pick_fixtures = args.pick_fixtures  # type: ignore[attr-defined]
+    server.pick_missing_file = args.pick_missing_file  # type: ignore[attr-defined]
     server.call_log = args.call_log  # type: ignore[attr-defined]
-    server.base_url = f"http://127.0.0.1:{args.port}"  # type: ignore[attr-defined]
+    server.base_url = f"http://127.0.0.1:{server.server_port}"  # type: ignore[attr-defined]
     args.call_log.write_text("", encoding="utf-8")
     ready_temporary = args.ready_file.with_name(args.ready_file.name + ".tmp")
     ready_temporary.write_text(server.base_url, encoding="utf-8")

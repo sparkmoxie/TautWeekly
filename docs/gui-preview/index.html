@@ -94,13 +94,15 @@
     </aside>
 
     <main class="content" id="main-content" tabindex="-1">
-      <aside class="demo-banner" role="note" aria-label="GUI preview boundary" data-preview-release="v0.28.2">
-        <strong>Interactive GUI Preview · v0.28.2</strong>
+      <aside class="demo-banner" role="note" aria-label="GUI preview boundary" data-preview-release="v0.29.0">
+        <strong>Interactive GUI Preview · v0.29.0</strong>
         <span>Fictional data · temporary in-memory changes. Do not enter real credentials.</span>
         <span>No services, email, files, credentials, or schedulers are contacted</span>
         <label>Package example <select id="demo-profile"><option value="windows">Windows</option><option value="nas">NAS / Docker</option><option value="mac">macOS Docker</option><option value="linux">Native Linux</option><option value="freebsd">FreeBSD / Podman</option></select></label>
         <label>Funnel status <select id="demo-funnel-scenario"><option value="off">Passed · Off</option><option value="active">Passed · Active</option><option value="pending">Attention · Publication pending</option><option value="blocked">Failed · Blocked</option><option value="not-configured">Neutral · Not configured</option><option value="unsupported">Neutral · Unsupported</option></select></label>
-        <label>Release activity <select id="demo-release-scenario"><option value="new">New movies + TV</option><option value="tv-only">New TV only</option><option value="quiet">No new additions</option></select></label>
+        <label>Release activity <select id="demo-release-scenario"><option value="new">New movies + TV</option><option value="tv-only">New TV only</option><option value="quiet">No new additions</option><option value="empty">No automatic feature</option></select></label>
+        <label>Pick title access <select id="demo-pick-availability"><option value="available">Available</option><option value="unavailable">Saved title unavailable</option></select></label>
+        <span>Generated previews for <strong id="demo-preview-viewer">Demo Viewer</strong></span>
         <button class="button button-secondary" id="demo-update-scenario" type="button">Simulate an available update</button>
         <a href="../">Back to Quickstart</a>
       </aside>
@@ -180,6 +182,48 @@
         <div class="config-blocked" id="config-blocked" hidden><h2>Automatic editing is unavailable</h2><p>The current config.json is invalid or unreadable. The Manager will not overwrite it or guess at its contents.</p></div>
         <form class="config-form" id="config-form" novalidate>
           <div class="config-sections" id="config-sections"></div>
+          <template id="pick-editor-template">
+            <section class="config-section pick-editor" id="pick-editor" aria-labelledby="pick-heading">
+              <div class="config-section-heading pick-editor-heading" data-config-field="PickOfTheWeekEnabled">
+                <div class="pick-editor-title"><img src="media/pick-clapper.gif" width="38" height="38" alt="" loading="lazy"><h2 id="pick-heading">Pick of the Week</h2></div>
+                <label class="config-toggle pick-toggle" for="config-PickOfTheWeekEnabled"><input id="config-PickOfTheWeekEnabled" type="checkbox" aria-label="Enable Pick of the Week"><span></span><em>Disabled</em></label>
+              </div>
+              <fieldset class="pick-fields" aria-label="Pick of the Week settings">
+                <div class="pick-media">
+                  <div class="pick-art" hidden><img alt="" width="120" height="180"></div>
+                  <div class="pick-controls">
+                    <div class="config-control pick-search" data-config-field="PickOfTheWeekSelection">
+                      <label for="pick-search-text">Plex title</label>
+                      <div class="pick-search-box"><input id="pick-search-text" type="text" role="combobox" autocomplete="off" maxlength="2048" aria-autocomplete="list" aria-expanded="false" aria-controls="pick-results" aria-describedby="config-error-PickOfTheWeekSelection" placeholder="Search by title, ratingKey, or Plex link"><div id="pick-results" role="listbox" aria-label="Plex titles" hidden></div></div>
+                      <span class="config-field-error" id="config-error-PickOfTheWeekSelection"></span>
+                      <input id="config-PickOfTheWeekSelection" type="hidden">
+                    </div>
+                    <div class="pick-selection">
+                      <div><strong class="pick-title" hidden></strong><div class="pick-details"><span class="pick-metadata" hidden></span><span class="pick-providers"></span></div></div>
+                      <button class="pick-text-button pick-clear-selection" type="button" hidden>Clear selection</button>
+                    </div>
+                    <p class="pick-status" id="pick-status" role="status"></p>
+                    <div class="pick-card-heading"></div>
+                  </div>
+                </div>
+                <div class="pick-author">
+                  <div class="pick-rating" data-config-field="PickOfTheWeekStars">
+                    <div class="pick-rating-label"><strong id="pick-rating-label">Your rating</strong><button class="pick-text-button pick-clear-rating" type="button" hidden>Clear rating</button></div>
+                    <div class="pick-stars" role="radiogroup" aria-labelledby="pick-rating-label" aria-describedby="config-error-PickOfTheWeekStars"></div>
+                    <span class="pick-announce" role="status"></span>
+                    <span class="config-field-error" id="config-error-PickOfTheWeekStars"></span>
+                    <input id="config-PickOfTheWeekStars" type="hidden">
+                  </div>
+                  <div class="pick-review"></div>
+                </div>
+                <div class="pick-placement" data-config-field="PickOfTheWeekStack">
+                  <label for="config-PickOfTheWeekStack"><input id="config-PickOfTheWeekStack" type="checkbox" aria-describedby="pick-stack-help"><strong>Also show Hot New Release or Trending below my pick</strong></label>
+                  <p class="config-help" id="pick-stack-help">Uncheck to use your pick as the main feature.</p>
+                  <fieldset class="config-editor-grid pick-border" aria-label="Stacked card border"></fieldset>
+                </div>
+              </fieldset>
+            </section>
+          </template>
           <div class="config-actions"><div><strong>Save configuration</strong><small id="config-save-copy">The Manager checks your settings before saving them.</small></div><div class="config-action-buttons"><button class="button button-secondary" id="config-reset-button" type="button">Discard edits</button><button class="button button-primary" id="config-save-button" type="submit">Validate, save, and verify</button></div></div>
         </form>
         <div class="section-heading"><div><span class="eyebrow">Recovery</span><h2>Configuration backups</h2></div><p>Backups expose metadata only. Rolling retention keeps the newest 10 and removes the oldest on overflow. Restoring validates the selected file and first saves the current configuration. Deletion is manual, confirmed, and permanent.</p></div>
@@ -353,7 +397,7 @@
             <a class="update-docs-link" id="update-docs-link" href="../" target="_blank" rel="noopener noreferrer">Open platform update guide</a>
           </div>
           <label class="update-install-confirm" id="update-install-confirm-row" for="update-install-confirm" hidden><input id="update-install-confirm" type="checkbox"><span><strong>Install the verified Windows update</strong><small>Approve the administrator prompt on the Windows host.</small></span></label>
-          <div class="update-settings-actions"><button class="button button-secondary" id="update-check-button" type="button">Check now</button><button class="button button-primary" id="update-install-button" type="button" hidden disabled>Install update</button><a id="update-release-notes" href="../releases/v0.28.2.md" target="_blank" rel="noopener noreferrer" hidden>Read stable release notes</a></div>
+          <div class="update-settings-actions"><button class="button button-secondary" id="update-check-button" type="button">Check now</button><button class="button button-primary" id="update-install-button" type="button" hidden disabled>Install update</button><a id="update-release-notes" href="../releases/v0.29.0.md" target="_blank" rel="noopener noreferrer" hidden>Read stable release notes</a></div>
           <p class="verification-message" id="update-settings-message" role="status" aria-live="polite">Check now contacts GitHub. Header Refresh also checks for updates when eligible.</p>
           <p class="update-security-boundary" id="update-image-pinning-policy" hidden></p>
         </section>

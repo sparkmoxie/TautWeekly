@@ -1,0 +1,358 @@
+"""Exercise the real Pick of the Week renderer with virtual Plex and SMTP."""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+from email import policy
+from email.parser import BytesParser
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "scripts" / "test-support"
+WINDOWS = os.name == "nt"
+ENGINES = {
+    "windows": ("platforms/windows", "powershell", False),
+    "nas": ("platforms/nas-docker/app", "pwsh", True),
+    "mac": ("platforms/mac-docker/app", "pwsh", True),
+}
+MOVIE = "9007199254740993"
+SHOW = "9007199254740995"
+
+
+@contextmanager
+def service(script, ready, *flags):
+    stderr = ready.with_suffix(".stderr")
+    with stderr.open("wb") as errors:
+        process = subprocess.Popen(
+            [sys.executable, "-u", str(FIXTURES / script), "--port", "0",
+             "--ready-file", str(ready), "--call-log", str(ready.with_suffix(".jsonl")), *flags],
+            stderr=errors,
+            stdout=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
+        )
+        try:
+            for _ in range(600):
+                if ready.is_file():
+                    yield ready.read_text(encoding="utf-8").strip()
+                    return
+                if process.poll() is not None:
+                    break
+                time.sleep(0.05)
+            raise RuntimeError(f"fixture did not start: {stderr.read_text()}")
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+class Features(HTMLParser):
+    def __init__(self, source):
+        super().__init__(convert_charrefs=True)
+        self.tables = []
+        self.depth = 0
+        self.current = None
+        self.feed(source)
+
+    def handle_starttag(self, tag, values):
+        attr = dict(values)
+        if tag == "table":
+            if "pick-of-the-week" in attr.get("class", "").split():
+                self.depth = 1
+                self.current = {"table": attr, "elements": [], "text": []}
+                self.tables.append(self.current)
+            elif self.current is not None:
+                self.depth += 1
+        if self.current is not None:
+            self.current["elements"].append((tag, attr))
+
+    def handle_endtag(self, tag):
+        if tag == "table" and self.current is not None:
+            self.depth -= 1
+            if self.depth == 0:
+                self.current = None
+
+    def handle_data(self, data):
+        if self.current is not None:
+            self.current["text"].append(data)
+
+
+def choice(key, media_type, section, **fields):
+    config = {
+        "Enabled": True, "Heading": "Beverly’s Pick of the Week",
+        "ShowAutomatic": True, "Stars": 4, "Review": "Watch <this> & enjoy.\nSecond line.",
+        "Selection": {"RatingKey": key, "Type": media_type, "SectionId": section,
+                      "ServerId": "fixture-current", "Guid": f"plex://{media_type}/pick-{key}"},
+    }
+    config.update(fields)
+    return config
+
+
+def get_media_parts(path):
+    message = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
+    return {part["Content-ID"].strip("<>"): part for part in message.walk() if part["Content-ID"]}, {
+        part.get_content_type(): part.get_content() for part in message.walk()
+        if part.get_content_type() in ("text/html", "text/plain")
+    }
+
+
+def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive, smoke=False):
+    relative, program, container = ENGINES[engine]
+    executable = shutil.which(program)
+    if executable is None:
+        raise RuntimeError(f"{program} is required to test the {engine} payload")
+    source = ROOT / relative
+    app = work / engine / "app"
+    shutil.copytree(source, app)
+    data = work / engine / "data" if container else app
+    if container:
+        shutil.copytree(app / "assets-default", data / "assets")
+    output = data / "output"
+    base = json.loads((app / "config.example.json").read_text(encoding="utf-8-sig"))
+    # Dial the local fixture by DNS so the numeric pin must preserve the
+    # original Host header. The fixture listens on IPv4 only.
+    plex_url = taur_url.replace("127.0.0.1", "localhost")
+    base.update({
+        "TautulliUrl": taur_url, "ApiKey": "virtual-api-key",
+        "PlexServerUrl": plex_url, "PlexToken": "virtual-plex-token",
+        "IncludedLibraryIds": ["10", "20"], "ExcludedUserIds": [], "ExcludedEmails": [],
+        "DaysBack": 7, "MaxMovies": 4, "MaxTv": 4, "SendDelaySeconds": 0,
+        "CustomTextCardEnabled": True, "CustomTextCardBody": "Independent custom card.",
+        "TestEmail": "recipient@example.com", "FromEmail": "sender@example.com",
+        "FromName": "TautWeekly Integration", "SmtpHost": "127.0.0.1", "SmtpPort": smtp_port,
+        "SmtpEnableSsl": False, "SmtpUseAuthentication": False, "SmtpTimeoutSeconds": 5,
+        "TestSendDelaySeconds": 0,
+    })
+
+    def render(name, pick, *, user="1", scenario="active", mode="PreviewAll", libraries=None):
+        state.write_text(scenario, encoding="ascii")
+        case = work / engine / name
+        case.mkdir()
+        call_log = work / "tautulli.jsonl"
+        call_start = call_log.stat().st_size
+        config = dict(base, PickOfTheWeek=pick)
+        if libraries is not None:
+            config["IncludedLibraryIds"] = libraries
+        config_path = data / "config.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        env = dict(os.environ, TAUTWEEKLY_DATA_DIR=str(data), TAUTWEEKLY_CONFIG=str(config_path))
+        args = [executable, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-File", str(app / "TautWeekly.ps1"), "-ConfigPath", str(config_path),
+                "-Mode", mode, "-UserId", user, "-NoOpen"]
+        if mode == "SendWelcome":
+            args.append("-ConfirmWelcome")
+        if mode != "PreviewAll":
+            email_path.unlink(missing_ok=True)
+        prior_mail = set(mail_archive.glob("*.eml"))
+        result = subprocess.run(args, env=env, capture_output=True, timeout=240)
+        (case / "stdout.txt").write_bytes(result.stdout)
+        (case / "stderr.txt").write_bytes(result.stderr)
+        assert result.returncode == 0, f"{engine}/{name} failed.\n{result.stdout.decode(errors='replace')}\n{result.stderr.decode(errors='replace')}"
+        with call_log.open("rb") as requests:
+            requests.seek(call_start)
+            calls = [json.loads(line) for line in requests]
+        assert all("x-plex-token" not in str(call["query"]).lower() for call in calls)
+        pick_requests = [
+            call for call in calls if call["path"] in {
+                "/library/metadata/" + MOVIE, "/library/metadata/" + SHOW,
+                "/library/metadata/9800",
+            }
+        ]
+        if name in {"disabled", "blank", "excluded", "archived", "mismatched-server"}:
+            assert not pick_requests, f"{engine}/{name}: selected item was queried out of scope"
+        for call in pick_requests:
+            assert call["has_plex_token"] and call["host"].startswith("localhost:")
+        if name == "late-unavailable":
+            assert len(pick_requests) == 2, "The renderer did not recheck the pick before output"
+        if name == "batch-invalidation":
+            assert len(pick_requests) == 3, "The renderer did not recheck the pick before the second delivery"
+        if name == "cross-item-art":
+            assert not any("9800" in call["request_target"] for call in calls), "Plex gave artwork for a different item"
+        if mode == "SendTestAll":
+            captured = []
+            for path in sorted(set(mail_archive.glob("*.eml")) - prior_mail):
+                destination = case / path.name
+                shutil.copy2(path, destination)
+                captured.append(get_media_parts(destination))
+            return captured
+        if mode != "PreviewAll":
+            destination = case / "message.eml"
+            shutil.copy2(email_path, destination)
+            return get_media_parts(destination)
+        for artifact in output.glob("preview-*.html"):
+            shutil.copy2(artifact, case / artifact.name)
+        if (output / "media").is_dir():
+            for asset in (output / "media").glob("pick_*"):
+                shutil.copy2(asset, case / asset.name)
+        return (case / "preview-all-04-normal-newsletter.html").read_text(encoding="utf-8-sig")
+
+    def automatic_border(html, clapper_mode=False):
+        source = 'src="cid:icon_hot"' if clapper_mode else "hot.gif"
+        hot_icon = html.index(source)
+        start = html.rindex('<table class="email-card"', 0, hot_icon)
+        return html[start:html.index(">", start)]
+
+    def assert_welcome(movie):
+        cids, parts = render("welcome-mime", movie, mode="SendWelcome")
+        assert "icon_pick_clapper" in cids and "icon_hot" in cids
+        assert "WELCOME ABOARD" in parts["text/plain"] and "The Odyssey" in parts["text/plain"]
+        assert "border:1px solid #2b2b2b;" in automatic_border(parts["text/html"], clapper_mode=True)
+
+    movie = choice(MOVIE, "movie", "10")
+    show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
+    stacked = render("stacked", movie)
+    assert "Independent custom card." in stacked
+    tables = Features(stacked).tables
+    assert len(tables) == 2, f"{engine}: both Pick variants are required (see {work})"
+    for table in tables:
+        assert "rgba(114,174,247,0.34)" in table["table"]["style"]
+        assert "94%" in table["text"] and "97%" in table["text"]
+        assert "Watch <this> & enjoy." in table["text"] and "Second line." in table["text"]
+        assert any(attr.get("class") == "pick-review" and "font-size:12px" in attr["style"]
+                   for _, attr in table["elements"])
+        assert sum(attr.get("src", "").endswith("pick-star.gif") for _, attr in table["elements"]) == 4
+        assert "4 out of 5" not in "".join(table["text"])
+    assert any(attr.get("class") == "recipient-watched-desktop-icon" or attr.get("src", "").endswith("watched-desktop.png")
+               for _, attr in tables[0]["elements"])
+    assert any(attr.get("class") == "recipient-watched-title-tail" for _, attr in tables[1]["elements"])
+    assert not any(attr.get("class") == "design-desktop-logo" for _, attr in tables[1]["elements"])
+    assert "HOT NEW RELEASE" in stacked
+    assert "border:1px solid #e5a00d;" in automatic_border(stacked)
+    if smoke:
+        assert_welcome(movie)
+        return
+
+    if engine == "windows" or shutil.which("magick") or shutil.which("identify"):
+        assert any(attr.get("src", "").endswith(f"pick_logo_{MOVIE}.png") for _, attr in tables[0]["elements"]), "readable PNG logo missing"
+    assert any(attr.get("class") == "design-mobile-banner" for _, attr in tables[1]["elements"])
+    for path in (work / engine / "stacked").glob("preview-all-0[1-6]-*.html"):
+        assert len(Features(path.read_text(encoding="utf-8-sig")).tables) == 2
+
+    other_user = render("other-recipient", movie, user="2")
+    assert "recipient-watched" not in str(Features(other_user).tables)
+
+    replacement = render("replacement", show)
+    assert "HOT NEW RELEASE" not in replacement
+    for table in Features(replacement).tables:
+        assert "solid #e5a00d" in table["table"]["style"]
+        assert "House of the Dragon" in table["text"] and "8.3" in table["text"]
+        assert all("watched" not in attr.get("class", "") for _, attr in table["elements"])
+        assert all(attr.get("class") not in ("design-desktop-logo", "pick-stars", "pick-review")
+                   for _, attr in table["elements"])
+
+    quiet = render("quiet-no-automatic", movie, scenario="quiet-no-global-history")
+    assert "HOT NEW RELEASE" not in quiet and "popcorn.gif" not in quiet
+    quiet_tables = Features(quiet).tables
+    assert len(quiet_tables) == 2 and all("solid #e5a00d" in table["table"]["style"] for table in quiet_tables)
+    quiet_stacked = render("quiet-stacked", dict(movie, StackedBorderOpacity=0), scenario="quiet")
+    assert "popcorn.gif" in quiet_stacked
+    transparent = Features(quiet_stacked).tables
+    assert len(transparent) == 2 and all("solid transparent" in table["table"]["style"] for table in transparent)
+    custom_border = render("custom-border", dict(movie, StackedBorderColor="#B36DF1", StackedBorderOpacity=60))
+    custom_tables = Features(custom_border).tables
+    assert len(custom_tables) == 2 and all("rgba(179,109,241,0.6)" in table["table"]["style"] for table in custom_tables)
+
+    unavailable_states = [
+        ("disabled", dict(movie, Enabled=False), None),
+        ("blank", dict(movie, Selection=None), None),
+        ("excluded", movie, ["20"]),
+        ("archived", choice("9800", "movie", "98"), ["10", "20", "98"]),
+        ("mismatched-server", dict(movie, Selection=dict(movie["Selection"], ServerId="other-server")), None),
+        ("wrong-identity", dict(movie, Selection=dict(movie["Selection"], Guid="plex://movie/new-movie")), None),
+    ]
+    for name, config, libraries in unavailable_states:
+        previous = render(name, config, libraries=libraries)
+        assert not Features(previous).tables and "pick-clapper.gif" not in previous
+        if libraries is None:
+            assert "HOT NEW RELEASE" in previous
+    missing.touch()
+    try:
+        previous = render("unavailable", dict(movie, ShowAutomatic=False))
+        assert not Features(previous).tables and "HOT NEW RELEASE" in previous
+    finally:
+        missing.unlink()
+    missing.write_text("after-first-read", encoding="ascii")
+    try:
+        previous = render("late-unavailable", dict(movie, ShowAutomatic=False))
+        assert not Features(previous).tables and "HOT NEW RELEASE" in previous
+    finally:
+        missing.unlink()
+    missing.write_text("cross-item-art", encoding="ascii")
+    try:
+        limited = Features(render("cross-item-art", movie)).tables
+        assert len(limited) == 2
+        assert not any(
+            "pick_poster_" in attr.get("src", "") or "pick_banner_" in attr.get("src", "")
+            for table in limited for _, attr in table["elements"]
+        )
+    finally:
+        missing.unlink()
+
+    cids, text_parts = render("stacked-mime", movie, mode="SendTest")
+    assert cids["icon_pick_clapper"].get_content_type() == "image/gif"
+    assert cids["icon_pick_star"].get_content_type() == "image/gif"
+    assert "pick_poster" in cids and "pick_banner" in cids and "icon_hot" in cids
+    assert cids["pick_poster"].get_content_type() == "image/jpeg"
+    if "pick_logo" in cids:
+        assert cids["pick_logo"].get_content_type() == "image/png"
+    assert text_parts["text/html"].count('src="cid:icon_pick_star"') == 8
+    assert "Beverly’s Pick of the Week" in text_parts["text/plain"]
+    assert "94%" in text_parts["text/plain"] and "97%" in text_parts["text/plain"]
+    assert "★★★★☆" in text_parts["text/plain"] and "4 out of 5" not in text_parts["text/plain"]
+    assert text_parts["text/plain"].index("The Odyssey") < text_parts["text/plain"].index("HOT NEW RELEASE")
+
+    cids, text_parts = render("replacement-mime", show, mode="SendTest")
+    assert "icon_pick_clapper" in cids and "icon_pick_star" not in cids and "pick_logo" not in cids
+    assert "hero_banner" not in cids and "HOT NEW RELEASE" not in text_parts["text/plain"]
+    assert "IMDb: 8.3" in text_parts["text/plain"]
+    assert_welcome(movie)
+    missing.write_text("after-second-read", encoding="ascii")
+    try:
+        batch = render("batch-invalidation", dict(movie, ShowAutomatic=False), mode="SendTestAll")
+        assert len(batch) == 6
+        for index, (cids, text_parts) in enumerate(batch):
+            if index == 0:
+                assert "icon_pick_clapper" in cids and "The Odyssey" in text_parts["text/plain"]
+            else:
+                assert not any("pick_" in cid for cid in cids)
+                assert "The Odyssey" not in text_parts["text/plain"] and "HOT NEW RELEASE" in text_parts["text/plain"]
+    finally:
+        missing.unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", action="append", choices=ENGINES, required=True)
+    parser.add_argument("--keep", type=Path, help="Retain virtual renderer artifacts for inspection")
+    parser.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    with ExitStack() as stack:
+        work = args.keep or Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="tautweekly-pick-")))
+        work.mkdir(parents=True, exist_ok=True)
+        missing = work / "pick-unavailable"
+        state = work / "scenario.txt"
+        email_path = work / "picked.eml"
+        mail_archive = work / "smtp-messages"
+        tautulli = stack.enter_context(service(
+            "fake-tautulli.py", work / "tautulli.ready", "--scenario", "active",
+            "--state-file", str(state), "--pick-fixtures", "--pick-missing-file", str(missing)
+        ))
+        smtp = stack.enter_context(service(
+            "fake-smtp.py", work / "smtp.ready", "--data-file", str(email_path), "--data-directory", str(mail_archive)
+        ))
+        smtp_port = int(smtp.rsplit(":", 1)[-1])
+        for engine in args.engine:
+            run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive, args.smoke)
+            print(f"[PASS] Pick of the Week: {engine}", flush=True)
+        if args.keep:
+            print(f"Fixture artifacts: {work}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

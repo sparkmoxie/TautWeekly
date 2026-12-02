@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.28.2";
-  const PREVIOUS_VERSION = "0.28.1";
+  const DEMO_VERSION = "0.29.0";
+  const PREVIOUS_VERSION = "0.28.2";
   const PROFILES = {
     windows: { runtimeMode: "windows", runtimeProfile: "native-windows", packageKind: "windows-installer", label: "Windows", packageLabel: "Windows package" },
     nas: { runtimeMode: "nas", runtimeProfile: "server", packageKind: "container-compose", label: "NAS / Docker", packageLabel: "Server Docker Compose" },
@@ -59,6 +59,10 @@
     ...(index === 2 ? { needsDeliveryAddress: true } : {}),
     ...(index === 0 ? { role: "administrator" } : {}),
   }));
+  const previewWatchedMovies = {
+    "41001": ["The Odyssey", "Spider-Man: Brand New Day"],
+    "41002": ["Hadestown: The Musical"],
+  };
   const libraries = [
     { id: "11", name: "Cinema", mediaType: "movie", itemCount: "642" },
     { id: "12", name: "Series", mediaType: "show", itemCount: "118" },
@@ -66,12 +70,16 @@
     { id: "14", name: "Archived Cinema", mediaType: "movie", itemCount: "50", availability: "archived" },
   ];
   const field = (name, label, group, type, value, extras = {}) => ({ name, label, group, type, value, required: false, ...extras });
+  const pickGroup = "Pick of the Week";
+  let pickAvailable = true;
+  const pickIdentity = ({ ratingKey, serverId, sectionId, type, guid }) => ({ ratingKey, serverId, sectionId, type, guid });
   const editorFields = [
     field("TautulliUrl", "Tautulli URL", "Connections", "url", "http://tautulli.demo.invalid:8181", { required: true, help: "Fictional demonstration endpoint. No request leaves this page." }),
     field("ApiKey", "Tautulli API key", "Connections", "secret", undefined, { required: true, secret: { configured: true }, help: "A synthetic write-only value is represented here." }),
     field("PlexServerUrl", "Direct Plex server URL", "Connections", "url", "http://plex.demo.invalid:32400", { help: "Fictional demonstration endpoint." }),
     field("PlexToken", "Plex token", "Connections", "secret", undefined, { secret: { configured: true }, help: "A synthetic write-only value is represented here." }),
     field("PlexWebUrl", "Open Plex button URL", "Identity", "url", "https://plex-web.demo.invalid/", { required: true, help: "Fictional demonstration link. It is never opened by this preview." }),
+    field("PlexButtonLabel", "Button label", "Identity", "text", "Open Plex", { required: true, max: 64 }),
     field("ServerLabel", "Header label", "Identity", "text", "STARLIGHT CINEMA", { required: true }),
     field("FooterServerName", "Server display name", "Identity", "text", "Starlight Cinema", { required: true }),
     field("FromName", "From display name", "Email", "text", "Starlight Weekly", { required: true }),
@@ -85,6 +93,7 @@
     field("SmtpUsername", "SMTP username", "SMTP", "text", "newsletter@example.com"),
     field("SmtpPassword", "SMTP password", "SMTP", "secret", undefined, { secret: { configured: true }, help: "A synthetic write-only value is represented here." }),
     field("SmtpAuthenticationMethod", "Authentication method", "SMTP", "select", "Auto", { required: true, options: ["Auto"] }),
+    field("SmtpStripPasswordSpaces", "Strip password spaces", "SMTP", "boolean", false),
     field("SmtpTimeoutSeconds", "SMTP timeout (seconds)", "SMTP", "integer", 30, { required: true, min: 1, max: 300 }),
     field("ScheduleDay", "Weekly send day", "Schedule", "select", "Friday", { required: true, options: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] }),
     field("ScheduleTime", "Weekly local send time", "Schedule", "time", "09:30", { required: true }),
@@ -94,6 +103,8 @@
     field("WatchedPercent", "Watched threshold (%)", "Newsletter", "integer", 85, { required: true, min: 1, max: 100 }),
     field("MaxMovies", "Maximum movies", "Newsletter", "integer", 8, { required: true, min: 0, max: 100 }),
     field("MaxTv", "Maximum TV entries", "Newsletter", "integer", 8, { required: true, min: 0, max: 100 }),
+    field("SendDelaySeconds", "Send delay (seconds)", "Newsletter", "integer", 30, { required: true, min: 0, max: 3600 }),
+    field("TestSendDelaySeconds", "Test-send delay (seconds)", "Newsletter", "integer", 10, { required: true, min: 0, max: 3600 }),
     field("DeletedItemCacheEnabled", "Enable deleted-item cache", "Cache", "boolean", true),
     field("DeletedItemCacheRetentionDays", "Cache retention days", "Cache", "integer", 365, { required: true, min: 1, max: 3650 }),
     field("DeletedItemCacheMaxItems", "Maximum cached items", "Cache", "integer", 1000, { required: true, min: 1, max: 10000 }),
@@ -105,6 +116,14 @@
     field("CustomTextCardTitleGif", "Optional title GIF", "Custom text card", "asset-id", "none", { help: "A safe local asset ID stored separately from the title text." }),
     field("CustomTextCardSubheading", "Optional subheading", "Custom text card", "text", "Custom subheading", { max: 200, help: "Large white heading using the Welcome Aboard heading size." }),
     field("CustomTextCardBody", "Card body (required when enabled)", "Custom text card", "textarea", "A synthetic announcement for local assessment.\nLine breaks remain plain text and no service is contacted.", { max: 2000, help: "Plain text only. Line breaks are preserved and HTML is always escaped." }),
+    field("PickOfTheWeekEnabled", "Enable Pick of the Week", pickGroup, "boolean", false),
+    field("PickOfTheWeekStack", "Also show Hot New Release or Trending below my pick", pickGroup, "boolean", true),
+    field("PickOfTheWeekSelection", "Plex movie or TV show", pickGroup, "pick-selection", null),
+    field("PickOfTheWeekHeading", "Section heading", pickGroup, "text", "Pick of the Week", { max: 120 }),
+    field("PickOfTheWeekReview", "Personal review", pickGroup, "textarea", "", { max: 2000 }),
+    field("PickOfTheWeekStars", "Personal rating", pickGroup, "pick-stars", 0),
+    field("PickOfTheWeekStackedBorderColor", "Stacked pick border color", pickGroup, "color", "#72aef7"),
+    field("PickOfTheWeekStackedBorderOpacity", "Stacked pick border opacity", pickGroup, "range", 34, { min: 0, max: 100 }),
     field("IncludedLibraryIds", "Included library IDs", "Advanced", "string-list", ["11", "12", "13"]),
     field("ExcludedUserIds", "Excluded user IDs", "Advanced", "string-list", ["41005", "41012"]),
     field("ExcludedEmails", "Excluded email addresses", "Advanced", "email-list", []),
@@ -245,6 +264,8 @@
     schedule: { installed: true, enabled: true, owned: true, ownership: "verified", state: "ready" },
     operation: completedPreview,
     operationStartedMS: 0,
+    previewViewer: null,
+    pendingPreviewViewer: null,
     history: retainNewest([completedPreview, ...archivedOperations], OPERATION_HISTORY_LIMIT),
     scheduleOperation: null,
     scheduleStartedMS: 0,
@@ -289,6 +310,19 @@
 
   window.TautWeeklyDemoControls = Object.freeze({
     version: DEMO_VERSION,
+    previewViewer() {
+      const viewer = model.previewViewer;
+      return viewer ? { name: viewer.name, movies: [...viewer.movies] } : null;
+    },
+    setPickAvailability(available) {
+      pickAvailable = available;
+      const selection = editorFields.find(({ name }) => name === "PickOfTheWeekSelection");
+      if (!available && !selection.value) {
+        selection.value = pickIdentity(window.TautWeeklyPreviewDemo.picks[0]);
+        editorFields.find(({ name }) => name === "PickOfTheWeekEnabled").value = true;
+      }
+    },
+    pickItem,
     setProfile(name) {
       if (!Object.hasOwn(PROFILES, name)) throw new Error("Unknown fictional package profile.");
       profileName = name;
@@ -350,7 +384,7 @@
       valid: true,
       state: "ready",
       revision,
-      groups: ["Connections", "Identity", "Email", "SMTP", "Schedule", "Newsletter", "Cache", "Custom text card", "Advanced"],
+      groups: ["Connections", "Identity", "Email", "SMTP", "Schedule", "Newsletter", "Cache", "Custom text card", pickGroup, "Advanced"],
       fields: editorFields,
       issues: {},
       directPlex: { legacyFieldsMissing: false, urlConfigured: true, tokenConfigured: true, runtimeTokenAvailable: false },
@@ -460,6 +494,11 @@
     operation.cancellable = false;
     if (operation.type === "preview-all") {
       operation.generatedPreviewIds = operation.state === "succeeded" ? previews.map((item) => item.id) : [];
+      if (operation.state === "succeeded") {
+        model.previewViewer = model.pendingPreviewViewer;
+        for (const preview of previews) preview.modifiedUtc = operation.finishedAtUtc;
+      }
+      model.pendingPreviewViewer = null;
       setupStatus.steps.previews = operation.state === "succeeded"
         ? { state: "passed", summary: "Six production-faithful newsletter states are available for review.", updatedAtUtc: now() }
         : { state: "skipped", summary: "The fictional local preview operation was cancelled.", updatedAtUtc: now() };
@@ -482,7 +521,7 @@
     recordDiagnostic("manager-operation", operation.outcome, "operation-completed", "A fictional Manager operation completed in memory.");
   }
 
-  function startOperation(body) {
+  function startOperation(body, previewViewer = null) {
     const id = `demo-operation-${Date.now()}`;
     model.operationStartedMS = Date.now();
     model.operation = {
@@ -498,6 +537,7 @@
       cancellable: ["preview-all", "cache-warm"].includes(body.type),
     };
     if (body.type === "preview-all") {
+      model.pendingPreviewViewer = previewViewer;
       setupStatus.running = true;
       setupStatus.steps.previews = { state: "running", summary: "Generating six fictional local preview states without sending.", updatedAtUtc: now() };
       setupStatus.updatedAtUtc = now();
@@ -555,6 +595,43 @@
     try { return JSON.parse(init.body); } catch (_) { return {}; }
   }
 
+  function previewRecipient(id) {
+    const user = users.find((entry) => entry.id === id);
+    if (!user || user.archived || user.deleted || user.eligibility === "skipped" || user.legacyRuleExcluded) return null;
+    const value = (name) => editorFields.find((field) => field.name === name)?.value;
+    if (value("ExcludedUserIds").includes(id)) return null;
+    const address = user.needsDeliveryAddress ? String(value("UserEmailOverrides")?.[id] || "").trim().toLowerCase() : "";
+    if (address && value("ExcludedEmails").some((entry) => entry.toLowerCase() === address)) return null;
+    return { name: user.name, movies: previewWatchedMovies[id] || [] };
+  }
+
+  function eligiblePicks(included = editorFields.find(({ name }) => name === "IncludedLibraryIds")?.value || []) {
+    return pickAvailable ? (window.TautWeeklyPreviewDemo?.picks || []).filter(({ sectionId }) => included.includes(sectionId)) : [];
+  }
+
+  function pickItem(selection, included) {
+    if (!selection) return null;
+    return eligiblePicks(included).find((item) => Object.entries(pickIdentity(item)).every(([name, value]) => selection[name] === value)) || null;
+  }
+
+  function pickLinkKey(query) {
+    const base = "http://plex.demo.invalid:32400";
+    const metadataKey = (pathname) => pathname.match(/^\/library\/metadata\/(\d+)$/)?.[1];
+    try {
+      const link = new URL(query, base);
+      const web = link.protocol === "https:" && link.hostname === "app.plex.tv" && !link.port;
+      if (link.username || link.password || link.origin !== base && !web) return null;
+      if (!link.hash) return link.origin === base ? metadataKey(link.pathname) : null;
+      const detail = new URL(link.hash.replace(/^#!?/, ""), base);
+      if (detail.origin !== base || detail.pathname !== "/server/fictional-plex-server/details") return null;
+      const keys = detail.searchParams.getAll("key");
+      const ids = detail.searchParams.getAll("ratingKey");
+      if (keys.length === 1 && !ids.length) return metadataKey(keys[0]);
+      if (ids.length === 1 && !keys.length && /^\d+$/.test(ids[0])) return ids[0];
+    } catch (_) { return null; }
+    return null;
+  }
+
   function postSavePlan(changed, values) {
     const cacheEnabled = "DeletedItemCacheEnabled" in values
       ? Boolean(values.DeletedItemCacheEnabled)
@@ -574,12 +651,14 @@
         plan.warmCache = plan.cacheEnabled;
       }
       else if (name.startsWith("CustomTextCard")) { categories.add("custom-text-card"); plan.generatePreviews = true; }
+      else if (name.startsWith("PickOfTheWeek")) { categories.add("pick-of-the-week"); plan.generatePreviews = true; }
       else if (name === "IncludedLibraryIds") { categories.add("libraries"); plan.generatePreviews = true; plan.warmCache = plan.cacheEnabled; }
       else if (["ExcludedUserIds", "ExcludedEmails", "UserEmailOverrides"].includes(name)) { categories.add("recipients"); plan.generatePreviews = true; plan.warmCache = plan.cacheEnabled; }
       else if (["DaysBack", "RecentAccessDays", "WatchedPercent", "MaxMovies", "MaxTv"].includes(name)) { categories.add("newsletter"); plan.generatePreviews = true; plan.warmCache = plan.cacheEnabled; }
+      else if (["SendDelaySeconds", "TestSendDelaySeconds"].includes(name)) categories.add("delivery");
       else categories.add("newsletter");
     }
-    plan.changedCategories = ["tautulli", "plex", "smtp", "identity", "email", "schedule", "newsletter", "cache", "custom-text-card", "libraries", "recipients"].filter((name) => categories.has(name));
+    plan.changedCategories = ["tautulli", "plex", "smtp", "identity", "email", "schedule", "newsletter", "cache", "custom-text-card", "pick-of-the-week", "libraries", "recipients", "delivery"].filter((name) => categories.has(name));
     plan.retainedDiscovery = !plan.runDiscovery;
     plan.retainedIntegration = !plan.runIntegration;
     plan.retainedSmtp = !plan.runSmtp;
@@ -645,6 +724,18 @@
     if (/^\/api\/v1\/config\/secrets\/[^/]+\/reveal$/.test(path) && method === "POST")
       return json({ value: "synthetic-not-a-credential" });
     if (path === "/api/v1/status") return json(status());
+    if (path === "/api/v1/pick/search" && method === "POST") {
+      const query = String(body.q || "").trim();
+      if (!query) return json({ items: [] });
+      const isLink = query.includes("://") || query.startsWith("/");
+      const key = isLink ? pickLinkKey(query) : query;
+      const ratingKey = key === "3110" ? "3108" : key;
+      const items = eligiblePicks().filter((item) => item.ratingKey === ratingKey || !isLink && item.title.toLowerCase().includes(query.toLowerCase()));
+      return json({ items });
+    }
+    if (path === "/api/v1/pick/selection" && method === "GET") {
+      return json({ item: pickItem(editorFields.find(({ name }) => name === "PickOfTheWeekSelection")?.value) });
+    }
     if (path === "/api/v1/config") {
       if (method === "PUT") {
         const values = body.values || {};
@@ -662,6 +753,11 @@
         }
         if (!TITLE_GIF_IDS.has(String(currentValue("CustomTextCardTitleGif") || "none"))) {
           fields.CustomTextCardTitleGif = "Choose one of the bundled synthetic title GIFs.";
+        }
+        const selection = values.PickOfTheWeekSelection;
+        const savedSelection = editorFields.find(({ name }) => name === "PickOfTheWeekSelection")?.value;
+        if (selection && JSON.stringify(selection) !== JSON.stringify(savedSelection) && !pickItem(selection, currentValue("IncludedLibraryIds"))) {
+          fields.PickOfTheWeekSelection = "Choose a currently available title in the saved Plex server and newsletter libraries.";
         }
         if (Object.keys(fields).length) {
           return json({ error: { code: "configuration-invalid", message: "The fictional configuration needs attention.", fields } }, 400);
@@ -725,7 +821,20 @@
       return json(method === "POST" ? discovery : { last: discovery });
     }
     if (path === "/api/v1/previews") return json({ previews });
-    if (path === "/api/v1/operations" && method === "POST") return json(startOperation(body), 202);
+    if (path === "/api/v1/operations" && method === "POST") {
+      if (body.type !== "preview-all") return json(startOperation(body), 202);
+      if (body.expectedRevision !== revision) {
+        return json({ error: { code: "configuration-conflict", message: "Refresh the saved configuration before generating previews." } }, 409);
+      }
+      if (["queued", "running", "cancelling"].includes(model.operation?.state)) {
+        return json({ error: { code: "operation-busy", message: "Wait for the active operation to finish." } }, 409);
+      }
+      const viewer = previewRecipient(body.userId);
+      if (body.confirmNoSend !== true || !viewer) {
+        return json({ error: { code: "invalid-operation", message: "Choose an included user and confirm that no email will be sent." } }, 400);
+      }
+      return json(startOperation(body, viewer), 202);
+    }
     if (path === "/api/v1/operations/current") return json({ current: model.operation });
     if (/^\/api\/v1\/operations\/[^/]+\/cancel$/.test(path)) { if (model.operation) model.operation.state = "cancelling"; return json(model.operation); }
     if (/^\/api\/v1\/operations\/[^/]+$/.test(path)) return json(model.operation);

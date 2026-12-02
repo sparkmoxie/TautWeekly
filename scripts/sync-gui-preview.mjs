@@ -15,7 +15,9 @@ export function generatedPreviewFiles(base = root) {
     assert.equal(text.split(from).length, 2, `Preview adaptation drifted: ${from}`);
     return text.replace(from, to);
   };
-  let app = read(web + "app.js").replaceAll("/media/${choice.file}", "media/${choice.file}");
+  let app = read(web + "app.js").replaceAll("/media/", "media/");
+  app = replaceOnce(app, 'const reloadKey = String(options.reloadKey || "");',
+    'const reloadKey = JSON.stringify([options.reloadKey || "", window.TautWeeklyPreviewDemo.signature()]);');
   app = replaceOnce(app,
     'frame.src = `/preview/${encodeURIComponent(id)}${query}`;',
     'frame.srcdoc = window.TautWeeklyPreviewDemo.html(id);');
@@ -42,7 +44,9 @@ export function generatedPreviewFiles(base = root) {
         <span>No services, email, files, credentials, or schedulers are contacted</span>
         <label>Package example <select id="demo-profile"><option value="windows">Windows</option><option value="nas">NAS / Docker</option><option value="mac">macOS Docker</option><option value="linux">Native Linux</option><option value="freebsd">FreeBSD / Podman</option></select></label>
         <label>Funnel status <select id="demo-funnel-scenario"><option value="off">Passed · Off</option><option value="active">Passed · Active</option><option value="pending">Attention · Publication pending</option><option value="blocked">Failed · Blocked</option><option value="not-configured">Neutral · Not configured</option><option value="unsupported">Neutral · Unsupported</option></select></label>
-        <label>Release activity <select id="demo-release-scenario"><option value="new">New movies + TV</option><option value="tv-only">New TV only</option><option value="quiet">No new additions</option></select></label>
+        <label>Release activity <select id="demo-release-scenario"><option value="new">New movies + TV</option><option value="tv-only">New TV only</option><option value="quiet">No new additions</option><option value="empty">No automatic feature</option></select></label>
+        <label>Pick title access <select id="demo-pick-availability"><option value="available">Available</option><option value="unavailable">Saved title unavailable</option></select></label>
+        <span>Generated previews for <strong id="demo-preview-viewer">Demo Viewer</strong></span>
         <button class="button button-secondary" id="demo-update-scenario" type="button">Simulate an available update</button>
         <a href="../">Back to Quickstart</a>
       </aside>`);
@@ -57,6 +61,9 @@ export function generatedPreviewFiles(base = root) {
   ]);
   for (const name of ["watched.png", "watched-desktop.png", "action.gif", "lockinfo.gif", "pending.gif", "trending.gif", "watched.gif", "platform-chrome.png"]) {
     output.set(demo + "media/" + name, fs.readFileSync(path.join(base, "platforms/windows/assets", name)));
+  }
+  for (const name of ["pick-star.gif", "pick-clapper.gif", "rt_ripe.png", "rt_rotten.png", "rt_upright.png", "rt_spilled.png", "imdb.png"]) {
+    output.set(demo + "media/" + name, fs.readFileSync(path.join(base, web + "media", name)));
   }
   return output;
 }

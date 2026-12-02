@@ -623,10 +623,18 @@ $publishedHtml = @(Get-ChildItem -LiteralPath $docs -Recurse -File -Filter '*.ht
     $_.FullName.Substring($docs.Length).TrimStart('\', '/') -replace '\\', '/'
 })
 $expectedHtml = @($pages) + @($redirectPages)
-$unexpectedHtml = @($publishedHtml | Where-Object { $_ -notin $expectedHtml })
+# The issue #208 design proof can be removed after reporter approval.
+$temporaryExample = 'examples/pick-of-the-week-mockup.html'
+$unexpectedHtml = @($publishedHtml | Where-Object { $_ -notin $expectedHtml -and $_ -ne $temporaryExample })
 $missingHtml = @($expectedHtml | Where-Object { $_ -notin $publishedHtml })
 if ($unexpectedHtml -or $missingHtml) {
     throw "Rendered Pages inventory mismatch. Missing: $($missingHtml -join ', '); unexpected: $($unexpectedHtml -join ', ')"
+}
+if ($temporaryExample -in $publishedHtml) {
+    $fixtureHash = (Get-FileHash -LiteralPath (Join-Path $docs $temporaryExample) -Algorithm SHA256).Hash
+    if ($fixtureHash -ne '423cc1d324d8f6844d16822a15ac1c01f54cc65cb6f2047d4994625f98689d36') {
+        throw 'Temporary Pick of the Week mockup must match the approved offline fixture.'
+    }
 }
 
 $rootReadme = [IO.File]::ReadAllText((Join-Path $Root 'README.md'))

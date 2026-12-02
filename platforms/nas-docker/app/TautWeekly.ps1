@@ -702,6 +702,7 @@ function Get-TautWeeklyHouseholdCopies {
 
 Initialize-TautWeeklyHouseholdCopies
 . (Join-Path $ScriptRoot 'Library-Selection.ps1')
+. (Join-Path $ScriptRoot 'Pick-Of-The-Week.ps1')
 . (Join-Path $ScriptRoot "DeletedItemCache.ps1")
 Initialize-TautWeeklyDeletedItemCache `
     -CacheRoot (Join-Path (Join-Path $DataRoot "cache") "deleted-items") `
@@ -1401,7 +1402,7 @@ function Get-History {
 }
 
 function Get-NewsletterWatchedMovieCandidates {
-    param([object]$ReleaseData, [AllowNull()][object]$HotRelease, [bool]$QuietReleaseMode)
+    param([object]$ReleaseData, [AllowNull()][object]$HotRelease, [bool]$QuietReleaseMode, [AllowNull()][object]$Pick = $null)
     $display = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode
     foreach ($item in @($display.Movies)) {
         if ((Get-OptionalStringProperty -InputObject $item -Name 'Type') -eq 'movie') { $item }
@@ -1409,6 +1410,14 @@ function Get-NewsletterWatchedMovieCandidates {
     if ($null -ne $HotRelease -and $null -ne $HotRelease.Item -and
         (Get-OptionalStringProperty -InputObject $HotRelease.Item -Name 'Type') -eq 'movie') {
         $HotRelease.Item
+    }
+    if ($null -ne $Pick) {
+        if ($Pick.Item.Type -eq 'movie') {
+            # This candidate can be resolved only by evidence for its exact GUID.
+            [PSCustomObject]@{ Type = 'movie'; MetadataGuid = $Pick.Item.MetadataGuid }
+        }
+        $pickDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode -Pick $Pick
+        foreach ($item in @($pickDisplay.Movies)) { $item }
     }
 }
 
@@ -4646,7 +4655,7 @@ function Get-DesignLogoVisualScore {
 }
 
 function Get-DesignBestClearLogoAsset {
-    param([string]$RatingKey)
+    param([string]$RatingKey, [object]$PickConnection = $null)
 
     $result = [PSCustomObject]@{
         LogoSrc       = ""
@@ -4662,6 +4671,7 @@ function Get-DesignBestClearLogoAsset {
     }
 
     $safeKey = Get-SafeFilePart $RatingKey
+    $filePrefix = if ($null -ne $PickConnection) { 'pick_' } else { '' }
     $diagPath = Join-Path $DesignMediaDir ("clearlogos_probe_" + $safeKey + ".json")
     $rawPath = Join-Path $DesignMediaDir ("clearlogos_raw_" + $safeKey + ".xml")
 
@@ -4680,22 +4690,21 @@ function Get-DesignBestClearLogoAsset {
     $candidateFiles = New-Object System.Collections.Generic.List[string]
 
     try {
-        $xml = Invoke-DesignPlexLegacyXml -Path (
-            "/library/metadata/" +
-            [Uri]::EscapeDataString($RatingKey) +
-            "/clearLogos"
-        )
+        $clearLogosPath = '/library/metadata/' + [Uri]::EscapeDataString($RatingKey) + '/clearLogos'
+        if ($null -ne $PickConnection) {
+            $xml = Get-PickPlexXml -Connection $PickConnection -Path $clearLogosPath
+            if ($null -eq $xml) { return $result }
+        }
+        else {
+            $xml = Invoke-DesignPlexLegacyXml -Path $clearLogosPath
+            try { $xml.Save($rawPath) } catch { }
+        }
 
-        try { $xml.Save($rawPath) } catch { }
-
-        if ($null -eq $xml.MediaContainer) {
+        if ($xml.DocumentElement.Name -cne 'MediaContainer') {
             throw "XML response did not contain MediaContainer."
         }
 
-        $photos = @(
-            @($xml.MediaContainer.Photo) |
-            Where-Object { $null -ne $_ }
-        )
+        $photos = @($xml.DocumentElement.SelectNodes('./Photo'))
 
         $result.CandidateCount = $photos.Count
         $diag.PhotoCount = $photos.Count
@@ -4710,20 +4719,24 @@ function Get-DesignBestClearLogoAsset {
             $photo = $photos[$i]
 
             $logoPath = ""
-            if (-not [string]::IsNullOrWhiteSpace([string]$photo.thumb)) {
-                $logoPath = [string]$photo.thumb
+            if (-not [string]::IsNullOrWhiteSpace($photo.GetAttribute('thumb'))) {
+                $logoPath = $photo.GetAttribute('thumb')
             }
-            elseif (-not [string]::IsNullOrWhiteSpace([string]$photo.key)) {
-                $logoPath = [string]$photo.key
+            elseif (-not [string]::IsNullOrWhiteSpace($photo.GetAttribute('key'))) {
+                $logoPath = $photo.GetAttribute('key')
             }
 
-            $candidateName = "logo_candidate_{0}_{1}.img" -f $safeKey, $i
+            $candidateName = "{0}logo_candidate_{1}_{2}.img" -f $filePrefix, $safeKey, $i
             $candidateRel = ""
 
             if (-not [string]::IsNullOrWhiteSpace($logoPath)) {
-                $candidateRel = Get-DesignPlexAsset `
-                    -Url $logoPath `
-                    -OutputName $candidateName
+                if ($null -ne $PickConnection) {
+                    # Keep the same contrast ranking, using only local Plex images.
+                    $candidateRel = Save-PickPlexImage -Connection $PickConnection -Path $logoPath -RatingKey $RatingKey -OutputName $candidateName
+                }
+                else {
+                    $candidateRel = Get-DesignPlexAsset -Url $logoPath -OutputName $candidateName
+                }
             }
 
             $localPath = if ([string]::IsNullOrWhiteSpace($candidateRel)) {
@@ -4794,12 +4807,12 @@ function Get-DesignBestClearLogoAsset {
                     }
                 }
             }
-            $isSelected = ([string]$photo.selected -eq "1")
+            $isSelected = ($photo.GetAttribute('selected') -eq "1")
 
             $entry = [PSCustomObject]@{
                 Index          = $i
                 Selected       = $isSelected
-                RatingKey      = [string]$photo.ratingKey
+                RatingKey      = $photo.GetAttribute('ratingKey')
                 Valid          = [bool]$visual.Valid
                 AverageLuma    = [double]$visual.AverageLuma
                 BrightFraction = [double]$visual.BrightFraction
@@ -4874,7 +4887,7 @@ function Get-DesignBestClearLogoAsset {
         $diag.ChosenScore = $result.ChosenScore
         $diag.ChosenWasPlexSelected = $result.ChosenWasPlexSelected
 
-        $finalName = "logo_" + $safeKey + ".png"
+        $finalName = $filePrefix + "logo_" + $safeKey + ".png"
         $finalPath = Join-Path $DesignMediaDir $finalName
 
         $converted = $false
@@ -4931,12 +4944,14 @@ function Get-DesignBestClearLogoAsset {
             Remove-Item $candidateFile -Force -ErrorAction SilentlyContinue
         }
 
-        try {
-            [PSCustomObject]$diag |
-                ConvertTo-Json -Depth 10 |
-                Set-Content -Path $diagPath -Encoding UTF8
+        if ($null -eq $PickConnection) {
+            try {
+                [PSCustomObject]$diag |
+                    ConvertTo-Json -Depth 10 |
+                    Set-Content -Path $diagPath -Encoding UTF8
+            }
+            catch { }
         }
-        catch { }
     }
 
     return $result
@@ -7437,7 +7452,8 @@ function Prepare-PosterAssets {
         [string]$FeaturedRatingKey = "",
         [AllowNull()][object]$HotRelease = $null,
         [bool]$QuietReleaseMode = $false,
-        [object[]]$AdditionalItems = @()
+        [object[]]$AdditionalItems = @(),
+        [AllowNull()][object]$Pick = $null
     )
 
     $releaseDisplay = Get-NewsletterReleaseDisplayData `
@@ -7470,6 +7486,12 @@ function Prepare-PosterAssets {
     }
     foreach ($t in @($releaseDisplay.TV)) {
         $selected.Add($t)
+    }
+
+    if ($null -ne $Pick) {
+        # Retain the normal shelf candidates as well, in case the pick becomes unavailable.
+        $pickDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode -Pick $Pick
+        foreach ($item in (@($pickDisplay.Movies) + @($pickDisplay.TV))) { $selected.Add($item) }
     }
 
     foreach ($extra in @($AdditionalItems)) {
@@ -8275,7 +8297,8 @@ function Get-NewsletterReleaseDisplayData {
     param(
         [object]$ReleaseData,
         [AllowNull()][object]$HotRelease,
-        [bool]$QuietReleaseMode
+        [bool]$QuietReleaseMode,
+        [AllowNull()][object]$Pick = $null
     )
 
     $configuredMaxMovies = if ($null -ne $Config.PSObject.Properties["MaxMovies"]) { [Math]::Max(0, (Safe-Int $Config.MaxMovies)) } else { 8 }
@@ -8300,30 +8323,32 @@ function Get-NewsletterReleaseDisplayData {
     elseif ($QuietReleaseMode) { "RECENT RELEASES" } else { "NEW RELEASES" }
 
     $featuredReleaseKey = ""
-    if ($null -ne $HotRelease -and $null -ne $HotRelease.Item) {
+    $showAutomatic = ($null -eq $Pick -or $Pick.ShowAutomatic)
+    if ($showAutomatic -and $null -ne $HotRelease -and $null -ne $HotRelease.Item) {
         $featuredReleaseKey = [string]$HotRelease.Item.ReleaseKey
     }
+    $pickKey = if ($null -ne $Pick) { [string]$Pick.Item.RatingKey } else { '' }
 
     $movies = @(
         $ReleaseData.Movies |
         Where-Object {
-            [string]::IsNullOrWhiteSpace($featuredReleaseKey) -or
-            [string]$_.ReleaseKey -ne $featuredReleaseKey
+            ($featuredReleaseKey -eq '' -or [string]$_.ReleaseKey -ne $featuredReleaseKey) -and
+            ($pickKey -eq '' -or [string]$_.PosterRatingKey -ne $pickKey)
         } |
         Select-Object -First $maxMovies
     )
     $tv = @(
         $ReleaseData.TV |
         Where-Object {
-            [string]::IsNullOrWhiteSpace($featuredReleaseKey) -or
-            [string]$_.ReleaseKey -ne $featuredReleaseKey
+            ($featuredReleaseKey -eq '' -or [string]$_.ReleaseKey -ne $featuredReleaseKey) -and
+            ($pickKey -eq '' -or [string]$_.PosterRatingKey -ne $pickKey)
         } |
         Select-Object -First $maxTv
     )
 
     $countParts = @(
         if ($QuietReleaseMode -and $tvSectionLabel -ne "NEW RELEASES") {
-            if ($trendingHeroMode -and
+            if ($showAutomatic -and $trendingHeroMode -and
                 $null -ne $HotRelease.Item -and
                 [string]$HotRelease.Item.Type -eq "movie") {
                 "1 TRENDING MOVIE"
@@ -8364,6 +8389,7 @@ function Build-NewsletterHtml {
         [object]$Stats,
         [object]$ReleaseData,
         [object]$HotRelease,
+        [AllowNull()][object]$Pick = $null,
         [string]$TrendingTitle,
         [AllowNull()][object]$TopMovieGenre = $null,
         [bool]$SystemWarmingUp,
@@ -8380,7 +8406,7 @@ function Build-NewsletterHtml {
         [string]$EndLabel
     )
 
-    $releaseDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode
+    $releaseDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode -Pick $Pick
     $movies = @($releaseDisplay.Movies)
     $tv = @($releaseDisplay.TV)
     $movieReleaseSectionLabel = HtmlEncode ([string]$releaseDisplay.MovieSectionLabel)
@@ -8605,8 +8631,13 @@ $tvCards
     $heroIconSrc = if ($trendingHeroMode) { $popcornIconSrc } else { $hotIconSrc }
     $heroIconAlt = if ($trendingHeroMode) { "Trending this week" } else { "Hot new release" }
 
+    $showAutomatic = ($null -eq $Pick -or $Pick.ShowAutomatic) -and $null -ne $HotRelease -and $null -ne $HotRelease.Item
+    $pickBlock = if ($null -ne $Pick) {
+        Get-PickOfTheWeekHtml -Pick $Pick -RecipientWatchedMovies $RecipientWatchedMovies -Stacked $showAutomatic -ImageMode $ImageMode -PreviewAssetBase $previewAssetBase
+    } else { '' }
+
     $hotBlock = ""
-    if ($null -ne $HotRelease -and $null -ne $HotRelease.Item) {
+    if ($showAutomatic) {
         $hotItem = $HotRelease.Item
         $hotTitle = HtmlEncode $hotItem.Title
         $hotTitleWithStatus = Get-RecipientWatchedTitleHtml -EncodedTitle $hotTitle -Item $hotItem -RecipientWatchedMovies $RecipientWatchedMovies -ImageMode $ImageMode -PreviewAssetBase $previewAssetBase
@@ -8677,42 +8708,9 @@ $tvCards
             "Freshly added!"
         }
 
-        $designBannerHtml = ""
-        $designBannerSrc = ""
-        if ($null -ne $designHero -and -not [string]::IsNullOrWhiteSpace([string]$designHero.BannerSrc)) {
-            $designBannerSrc = if ($ImageMode -eq "Email") { "cid:hero_banner" } else { [string]$designHero.BannerSrc }
-            $designBannerHtml = '<img class="design-mobile-banner" src="' + (HtmlEncode $designBannerSrc) + '" alt="' + $hotTitle + ' banner" style="display:block;width:100%;height:160px;object-fit:cover;border:0;">'
-        }
-
-        $designHasLogo = (
-            $null -ne $designHero -and
-            -not [string]::IsNullOrWhiteSpace([string]$designHero.LogoSrc)
-        )
-
-        # Production email intentionally embeds only PNG clearLogos. SVG and
-        # WebP support is inconsistent across email clients, so any other logo
-        # format falls back to the normal text title. Browser previews may still
-        # display formats the browser supports.
-        if ($designHasLogo -and $ImageMode -eq "Email" -and
-            [IO.Path]::GetExtension([string]$designHero.LogoSrc).ToLowerInvariant() -ne ".png") {
-            $designHasLogo = $false
-        }
-
-        if ($designHasLogo) {
-            $designLogoSrc = if ($ImageMode -eq "Email") { "cid:hero_logo" } else { [string]$designHero.LogoSrc }
-            $designDesktopIdentityHtml = @"
-<div class="design-desktop-logo-wrap" style="padding-top:8px;">
-  <img class="design-desktop-logo" src="$(HtmlEncode $designLogoSrc)" alt="$hotTitle logo" style="display:block;max-width:280px;max-height:96px;width:auto;height:auto;border:0;">
-</div>
-"@
-
-            # Mobile banner no longer renders the clearlogo overlay.
-            $designMobileLogoOverlayHtml = ""
-        }
-        else {
-            $designDesktopIdentityHtml = '<div style="padding-top:5px;font-size:23px;line-height:1.2;color:#ffffff;font-weight:800;">' + $hotTitle + '</div>'
-            $designMobileLogoOverlayHtml = ""
-        }
+        $heroArtwork = Get-NewsletterHeroArtworkHtml -Art $designHero -Title $hotTitle -ImageMode $ImageMode -CidPrefix 'hero'
+        $designBannerHtml = $heroArtwork.Banner
+        $designDesktopIdentityHtml = $heroArtwork.DesktopIdentity
 
         $hotBlock = @"
 <tr class="design-hot-desktop">
@@ -8767,7 +8765,6 @@ $tvCards
       <td style="padding:0;">
         <div class="design-mobile-banner-wrap" style="position:relative;overflow:hidden;">
           $designBannerHtml
-          $designMobileLogoOverlayHtml
         </div>
       </td>
     </tr>
@@ -9231,7 +9228,7 @@ $welcomeCustomTextCardBlock
 
 $welcomeReleaseMetaBlock
 
-$hotBlock
+$pickBlock$hotBlock
 
 $newReleasesBlock
 
@@ -9267,6 +9264,7 @@ function Build-PlainText {
         [object]$Stats,
         [object]$ReleaseData,
         [object]$HotRelease,
+        [AllowNull()][object]$Pick = $null,
         [string]$TrendingTitle,
         [AllowNull()][object]$TopMovieGenre = $null,
         [bool]$SystemWarmingUp,
@@ -9285,7 +9283,7 @@ function Build-PlainText {
     $plexButtonLabel = Get-ConfiguredPlexButtonLabel
     $customTextCardBlock = Get-CustomTextCardPlainText
 
-    $releaseDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode
+    $releaseDisplay = Get-NewsletterReleaseDisplayData -ReleaseData $ReleaseData -HotRelease $HotRelease -QuietReleaseMode $QuietReleaseMode -Pick $Pick
 
     $plainPreheader = if ($QuietReleaseMode) {
         [string]$releaseDisplay.CountLine
@@ -9306,7 +9304,7 @@ function Build-PlainText {
         $releaseMetaText = $releaseDisplay.CountLine + [Environment]::NewLine + $releaseMetaText
     }
 
-    $heroLine = ""
+    $heroLine = if ($null -ne $Pick) { Get-PickOfTheWeekPlainText -Pick $Pick -RecipientWatchedMovies $RecipientWatchedMovies } else { '' }
     $plainTrendingHero = $false
     if ($null -ne $HotRelease -and $null -ne $HotRelease.Item) {
         $plainTrendingHero = (
@@ -9315,7 +9313,9 @@ function Build-PlainText {
         )
         $heroLabel = if ($plainTrendingHero) { "TRENDING THIS WEEK" } else { "HOT NEW RELEASE" }
         $heroWatchedSuffix = Get-RecipientWatchedPlainTextSuffix -Item $HotRelease.Item -RecipientWatchedMovies $RecipientWatchedMovies
-        $heroLine = "`r`n${heroLabel}: $($HotRelease.Item.Title)$heroWatchedSuffix"
+        if ($null -eq $Pick -or $Pick.ShowAutomatic) {
+            $heroLine += "`r`n${heroLabel}: $($HotRelease.Item.Title)$heroWatchedSuffix"
+        }
     }
 
     $footerFeature = ""
@@ -9486,6 +9486,38 @@ ${plexButtonLabel}: $plexWebUrl
 "@
 }
 
+function Build-NewsletterContent {
+    param(
+        [object]$User,
+        [object]$Presentation,
+        [AllowNull()][object]$Pick,
+        [ValidateSet("Preview","Email")]
+        [string]$ImageMode
+    )
+
+    $shared = @{
+        User = $User
+        Stats = $Presentation.Stats
+        ReleaseData = $activeReleaseData
+        HotRelease = $activeHero
+        Pick = $Pick
+        TrendingTitle = $trendingTitle
+        TopMovieGenre = $topMovieGenre
+        RecipientWatchedMovies = $Presentation.RecipientWatchedMovies
+        SystemWarmingUp = $Presentation.SystemWarmingUp
+        RecentAccess = $Presentation.RecentAccess
+        WelcomeOnly = $Presentation.WelcomeOnly
+        QuietReleaseMode = $isQuietReleaseWeek
+        BingeChampion = $(if (-not $Presentation.WelcomeOnly) { $bingeChampion })
+        StartLabel = $startLabel
+        EndLabel = $endLabel
+    }
+    return [PSCustomObject]@{
+        Html = Build-NewsletterHtml @shared -PosterAssets $Presentation.PosterAssets -RecipientPlatform $Presentation.RecipientPlatform -ImageMode $ImageMode
+        Plain = if ($ImageMode -eq "Email") { Build-PlainText @shared } else { '' }
+    }
+}
+
 function Build-WelcomeHtml {
     param([object]$User)
 
@@ -9620,7 +9652,8 @@ function Send-NewsletterMail {
         [string]$Html,
         [string]$PlainText,
         [object[]]$PosterAssets,
-        [AllowNull()][object]$HeroAssets = $null
+        [AllowNull()][object]$HeroAssets = $null,
+        [AllowNull()][object]$Pick = $null
     )
 
     foreach ($name in @("SmtpHost","SmtpPort","FromEmail","FromName")) {
@@ -9720,6 +9753,8 @@ function Send-NewsletterMail {
             @{ Path = (Join-Path $AssetsDir "lockinfo.gif"); Cid = "icon_lockinfo"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "watchlist.gif"); Cid = "icon_binge"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "popcorn.gif"); Cid = "icon_popcorn"; MediaType = "image/gif" },
+            @{ Path = (Join-Path $AssetsDir "pick-clapper.gif"); Cid = "icon_pick_clapper"; MediaType = "image/gif" },
+            @{ Path = (Join-Path $AssetsDir "pick-star.gif"); Cid = "icon_pick_star"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "genre-action.gif"); Cid = "genre_action"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "genre-comedy.gif"); Cid = "genre_comedy"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "genre-crime.gif"); Cid = "genre_crime"; MediaType = "image/gif" },
@@ -9759,7 +9794,7 @@ function Send-NewsletterMail {
             if ([string]::IsNullOrWhiteSpace($cid)) { continue }
 
             # Only embed UI art that this specific email actually references.
-            if ($Html.IndexOf(("cid:" + $cid), [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            if ($Html.IndexOf(('src="cid:' + $cid + '"'), [StringComparison]::OrdinalIgnoreCase) -lt 0) {
                 continue
             }
 
@@ -9787,9 +9822,17 @@ function Send-NewsletterMail {
 
         # Featured hero art is generated locally from Plex/Tautulli metadata.
         # Attach only the resources the current HTML references.
+        $heroLinkedAssets = New-Object System.Collections.Generic.List[object]
+        if ($null -ne $Pick) {
+            foreach ($asset in @(
+                @{ RelativePath = $Pick.Art.PosterSrc; Cid = 'pick_poster'; MediaType = 'image/jpeg' },
+                @{ RelativePath = $Pick.Art.BannerSrc; Cid = 'pick_banner'; MediaType = 'image/jpeg' },
+                @{ RelativePath = $Pick.Art.LogoSrc; Cid = 'pick_logo'; MediaType = 'image/png' }
+            )) {
+                if ($asset.RelativePath -ne '') { $heroLinkedAssets.Add($asset) }
+            }
+        }
         if ($null -ne $HeroAssets) {
-            $heroLinkedAssets = New-Object System.Collections.Generic.List[object]
-
             if (-not [string]::IsNullOrWhiteSpace([string]$HeroAssets.BannerSrc)) {
                 $heroLinkedAssets.Add([PSCustomObject]@{
                     RelativePath = [string]$HeroAssets.BannerSrc
@@ -9809,29 +9852,29 @@ function Send-NewsletterMail {
                 }
             }
 
-            foreach ($heroAsset in $heroLinkedAssets) {
-                if ($Html.IndexOf(("cid:" + $heroAsset.Cid), [StringComparison]::OrdinalIgnoreCase) -lt 0) {
-                    continue
-                }
+        }
+        foreach ($heroAsset in $heroLinkedAssets) {
+            if ($Html.IndexOf(('src="cid:' + $heroAsset.Cid + '"'), [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+                continue
+            }
 
-                $heroPath = Join-Path $OutputDir ([string]$heroAsset.RelativePath)
-                if (-not (Test-Path $heroPath)) {
-                    Write-Log "Hero asset missing: $heroPath" "WARN"
-                    continue
-                }
+            $heroPath = Join-Path $OutputDir ([string]$heroAsset.RelativePath)
+            if (-not (Test-Path $heroPath)) {
+                Write-Log "Hero asset missing: $heroPath" "WARN"
+                continue
+            }
 
-                $stream = [System.IO.File]::OpenRead($heroPath)
-                try {
-                    $linked = New-Object System.Net.Mail.LinkedResource($stream, [string]$heroAsset.MediaType)
-                    $linked.ContentId = [string]$heroAsset.Cid
-                    $linked.ContentLink = New-Object System.Uri(("cid:" + [string]$heroAsset.Cid))
-                    $linked.TransferEncoding = [System.Net.Mime.TransferEncoding]::Base64
-                    $htmlView.LinkedResources.Add($linked)
-                    $stream = $null
-                }
-                finally {
-                    if ($null -ne $stream) { $stream.Dispose() }
-                }
+            $stream = [System.IO.File]::OpenRead($heroPath)
+            try {
+                $linked = New-Object System.Net.Mail.LinkedResource($stream, [string]$heroAsset.MediaType)
+                $linked.ContentId = [string]$heroAsset.Cid
+                $linked.ContentLink = New-Object System.Uri(("cid:" + [string]$heroAsset.Cid))
+                $linked.TransferEncoding = [System.Net.Mime.TransferEncoding]::Base64
+                $htmlView.LinkedResources.Add($linked)
+                $stream = $null
+            }
+            finally {
+                if ($null -ne $stream) { $stream.Dispose() }
             }
         }
 
@@ -10040,6 +10083,7 @@ if ($Mode -eq "SendWelcome") {
 
     $accessState = Sync-AccessRoster
     Initialize-TautWeeklyLibraryPolicy
+    $preparedPick = Initialize-PickOfTheWeek
 
     $daysBack = if ($null -ne $Config.PSObject.Properties["DaysBack"]) { Safe-Int $Config.DaysBack } else { 7 }
     if ($daysBack -lt 1) { $daysBack = 7 }
@@ -10099,7 +10143,7 @@ if ($Mode -eq "SendWelcome") {
     }
     else { $releaseData }
     $activeHero = if ($isQuietReleaseWeek) { $trendingHero } else { $hotRelease }
-    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek)
+    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek -Pick $preparedPick)
 
     $trendingPosterItem = $null
     if ($null -ne $script:GlobalTrendingStat -and
@@ -10125,7 +10169,8 @@ if ($Mode -eq "SendWelcome") {
         -FeaturedRatingKey $featuredRatingKey `
         -HotRelease $activeHero `
         -QuietReleaseMode $isQuietReleaseWeek `
-        -AdditionalItems @($trendingPosterItem)
+        -AdditionalItems @($trendingPosterItem) `
+        -Pick $preparedPick
     $designHero = Get-DesignHeroAssets -HotRelease $activeHero
 
     $welcomeStats = [PSCustomObject]@{
@@ -10141,41 +10186,19 @@ if ($Mode -eq "SendWelcome") {
     }
 
     $script:TautWeeklyResultErrorCategory = "render-failed"
-    $html = Build-NewsletterHtml `
-        -User $user `
-        -Stats $welcomeStats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $true `
-        -WelcomeOnly $true `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $null `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $posterAssets `
-        -ImageMode "Email" `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    $plain = Build-PlainText `
-        -User $user `
-        -Stats $welcomeStats `
-        -ReleaseData $activeReleaseData `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $true `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $null `
-        -WelcomeOnly $true `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-    $subject = Get-OneOffWelcomeSubject -User $user
-
     $user = Assert-TautWeeklyRecipientCurrent -User $user -Production
+    $subject = Get-OneOffWelcomeSubject -User $user
+    $welcomePresentation = [PSCustomObject]@{
+        Stats = $welcomeStats
+        RecipientWatchedMovies = $recipientWatchedMovies
+        RecipientPlatform = $recipientPlatform
+        SystemWarmingUp = $false
+        RecentAccess = $true
+        WelcomeOnly = $true
+        PosterAssets = $posterAssets
+    }
+    $pickForDelivery = Get-CurrentPickOfTheWeek -PreparedPick $preparedPick
+    $content = Build-NewsletterContent -User $user -Presentation $welcomePresentation -Pick $pickForDelivery -ImageMode "Email"
 
     $script:TautWeeklyResultErrorCategory = "smtp-failed"
     Write-Log "Sending a welcome newsletter to the selected user's primary address and eligible household copies..."
@@ -10183,10 +10206,10 @@ if ($Mode -eq "SendWelcome") {
         -To $user.DeliveryEmail `
         -EnvelopeBcc @(Get-TautWeeklyHouseholdCopies -User $user) `
         -Subject $subject `
-        -Html $html `
-        -PlainText $plain `
+        -Html $content.Html `
+        -PlainText $content.Plain `
         -PosterAssets $posterAssets `
-        -HeroAssets $designHero
+        -HeroAssets $designHero -Pick $pickForDelivery
 
     $script:TautWeeklyResultSmtpAcceptedCount = 1
     Mark-UserWelcomed -State $accessState -UserId $user.UserId
@@ -10217,6 +10240,7 @@ else {
 }
 $script:TautWeeklyResultErrorCategory = "tautulli-unavailable"
 Initialize-TautWeeklyLibraryPolicy
+$preparedPick = if ($Mode -ne 'CacheWarm') { Initialize-PickOfTheWeek }
 $daysBack = if ($null -ne $Config.PSObject.Properties["DaysBack"]) { Safe-Int $Config.DaysBack } else { 7 }
 if ($daysBack -lt 1) { $daysBack = 7 }
 
@@ -10303,17 +10327,14 @@ $activePosterAssets = Prepare-PosterAssets `
     -FeaturedRatingKey $featuredRatingKey `
     -HotRelease $activeHero `
     -QuietReleaseMode $isQuietReleaseWeek `
-    -AdditionalItems @($trendingPosterItem)
+    -AdditionalItems @($trendingPosterItem) `
+    -Pick $preparedPick
 Write-Log "Preparing featured hero artwork..."
 $activeDesignHero = Get-DesignHeroAssets -HotRelease $activeHero
 $designHero = $activeDesignHero
 
-function Build-ForUser {
-    param(
-        [string]$Id,
-        [ValidateSet("Preview","Email")]
-        [string]$ImageMode
-    )
+function Prepare-NewsletterRecipient {
+    param([string]$Id)
 
     $script:TautWeeklyResultErrorCategory = "tautulli-unavailable"
     $resolvedUserId = Resolve-TautulliUserId -Identifier $Id
@@ -10329,7 +10350,7 @@ function Build-ForUser {
     $history = Get-History -AfterDate $afterDate -BeforeDate $beforeDate -ForUserId $user.UserId
     $stats = Get-UserStats -History $history
     $recipientPlatform = Get-NewsletterPlatform -History $history -ExpectedUserId $user.UserId
-    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek)
+    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek -Pick $preparedPick)
     if ($null -eq $recipientPlatform) {
         $recipientPlatform = Get-NewsletterLastPlatform -ExpectedUserId $user.UserId
     }
@@ -10350,48 +10371,19 @@ function Build-ForUser {
         -FeaturedRatingKey $featuredRatingKey `
         -HotRelease $activeHero `
         -QuietReleaseMode $isQuietReleaseWeek `
-        -AdditionalItems $statsPosterItems
+        -AdditionalItems $statsPosterItems `
+        -Pick $preparedPick
 
     $script:TautWeeklyResultErrorCategory = "render-failed"
-    $html = Build-NewsletterHtml `
-        -User $user `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -Stats $stats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $tautWeeklyState.IsWarmingUp `
-        -RecentAccess $recentAccess `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $userPosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    $plain = Build-PlainText `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -User $user `
-        -Stats $stats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $tautWeeklyState.IsWarmingUp `
-        -RecentAccess $recentAccess `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
     $user = Assert-TautWeeklyRecipientCurrent -User $user
     return [PSCustomObject]@{
         User         = $user
         Stats        = $stats
         RecentAccess = $recentAccess
-        Html         = $html
-        Plain        = $plain
+        SystemWarmingUp = $tautWeeklyState.IsWarmingUp
+        WelcomeOnly = $false
+        RecipientWatchedMovies = $recipientWatchedMovies
+        RecipientPlatform = $recipientPlatform
         PosterAssets = $userPosterAssets
     }
 }
@@ -10426,11 +10418,7 @@ function Get-PopulatedPreviewStats {
     }
 }
 function Build-AllEmailVariants {
-    param(
-        [string]$Id,
-        [ValidateSet("Preview","Email")]
-        [string]$ImageMode
-    )
+    param([string]$Id)
 
     $script:TautWeeklyResultErrorCategory = "tautulli-unavailable"
     $resolvedUserId = Resolve-TautulliUserId -Identifier $Id
@@ -10442,7 +10430,7 @@ function Build-AllEmailVariants {
     }
 
     Write-Log "Loading real history for six-state email regression: $($user.FriendlyName)..."
-    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek)
+    $recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates @(Get-NewsletterWatchedMovieCandidates -ReleaseData $activeReleaseData -HotRelease $activeHero -QuietReleaseMode $isQuietReleaseWeek -Pick $preparedPick)
     $history = Get-History -AfterDate $afterDate -BeforeDate $beforeDate -ForUserId $user.UserId
     $realStats = Get-UserStats -History $history
     $recipientPlatform = Get-NewsletterPlatform -History $history -ExpectedUserId $user.UserId
@@ -10468,180 +10456,8 @@ function Build-AllEmailVariants {
         -FeaturedRatingKey $featuredRatingKey `
         -HotRelease $activeHero `
         -QuietReleaseMode $isQuietReleaseWeek `
-        -AdditionalItems $populatedPosterItems
-
-    # Lifecycle variants share real release-state content; only their intro and
-    # stats-state presentation differ.
-    $oneOffPosterAssets = $activePosterAssets
-    $oneOffDesignHero = $activeDesignHero
-    $script:designHero = $oneOffDesignHero
-
-    $script:TautWeeklyResultErrorCategory = "render-failed"
-    $oneOffHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $zeroStats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -SystemWarmingUp $false `
-        -RecentAccess $true `
-        -WelcomeOnly $true `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $null `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $oneOffPosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    $script:designHero = $activeDesignHero
-
-    # 1) New user, first scheduled Friday, no viewing history:
-    # onboarding replaces empty stats and no quiet/warm-up block appears.
-    $newNoHistoryHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $zeroStats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $true `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $activePosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -EndLabel $endLabel
-
-    # 2) New user with activity: personalized stats are visible.
-    $newWithHistoryHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $populatedVariant.Stats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $true `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $populatedPosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -EndLabel $endLabel
-
-    # 3) Established active user: always force a populated, non-warm-up state.
-    # Empty selected-user history remains an authentic zero-activity state.
-    $normalHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $populatedVariant.Stats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $false `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $populatedPosterAssets `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    # 4) Established user with zero activity after the initial warm-up period.
-    $quietHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $zeroStats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false `
-        -RecentAccess $false `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -PosterAssets $activePosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    # 5) Established user with zero activity during TautWeekly for Plex's first 7 days.
-    $warmupHtml = Build-NewsletterHtml `
-        -User $user `
-        -Stats $zeroStats `
-        -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero `
-        -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $true `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -RecentAccess $false `
-        -WelcomeOnly $false `
-        -QuietReleaseMode $isQuietReleaseWeek `
-        -BingeChampion $bingeChampion `
-        -RecipientPlatform $recipientPlatform `
-        -PosterAssets $activePosterAssets `
-        -ImageMode $ImageMode `
-        -StartLabel $startLabel `
-        -EndLabel $endLabel
-
-    $oneOffPlain = Build-PlainText `
-        -User $user -Stats $zeroStats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -SystemWarmingUp $false -RecentAccess $true `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $null `
-        -WelcomeOnly $true `
-        -StartLabel $startLabel -EndLabel $endLabel
-
-    $newNoHistoryPlain = Build-PlainText `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -User $user -Stats $zeroStats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false -RecentAccess $true `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $bingeChampion `
-        -StartLabel $startLabel -EndLabel $endLabel
-
-    $newWithHistoryPlain = Build-PlainText `
-        -User $user -Stats $populatedVariant.Stats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -SystemWarmingUp $false -RecentAccess $true `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $bingeChampion `
-        -StartLabel $startLabel -EndLabel $endLabel
-
-    $normalPlain = Build-PlainText `
-        -User $user -Stats $populatedVariant.Stats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false -RecentAccess $false `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $bingeChampion `
-        -StartLabel $startLabel -EndLabel $endLabel
-
-    $quietPlain = Build-PlainText `
-        -User $user -Stats $zeroStats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $false -RecentAccess $false `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $bingeChampion `
-        -StartLabel $startLabel -EndLabel $endLabel
-
-    $warmupPlain = Build-PlainText `
-        -User $user -Stats $zeroStats -ReleaseData $activeReleaseData `
-        -HotRelease $activeHero -TrendingTitle $trendingTitle -TopMovieGenre $topMovieGenre `
-        -SystemWarmingUp $true -RecentAccess $false `
-        -RecipientWatchedMovies $recipientWatchedMovies `
-        -QuietReleaseMode $isQuietReleaseWeek -BingeChampion $bingeChampion `
-        -StartLabel $startLabel -EndLabel $endLabel
+        -AdditionalItems $populatedPosterItems `
+        -Pick $preparedPick
 
     $oneOffSubject = Get-OneOffWelcomeSubject -User $user
     $newSubject = Get-NewsletterSubject -User $user -RecentAccess $true
@@ -10668,55 +10484,73 @@ function Build-AllEmailVariants {
                 Key="manual-welcome"
                 Label="Manual one-off welcome"
                 Subject=$oneOffSubject
-                Html=$oneOffHtml
-                Plain=$oneOffPlain
-                PosterAssets=$oneOffPosterAssets
-                HeroAssets=$oneOffDesignHero
+                Stats=$zeroStats
+                RecentAccess=$true
+                WelcomeOnly=$true
+                SystemWarmingUp=$false
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
+                PosterAssets=$activePosterAssets
             },
             [PSCustomObject]@{
                 Key="new-scheduled-no-history"
                 Label="New user first scheduled newsletter — no history"
                 Subject=$newSubject
-                Html=$newNoHistoryHtml
-                Plain=$newNoHistoryPlain
+                Stats=$zeroStats
+                RecentAccess=$true
+                WelcomeOnly=$false
+                SystemWarmingUp=$false
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
                 PosterAssets=$activePosterAssets
-                HeroAssets=$activeDesignHero
             },
             [PSCustomObject]@{
                 Key="new-scheduled-with-history"
                 Label=$newWithHistoryLabel
                 Subject=$newSubject
-                Html=$newWithHistoryHtml
-                Plain=$newWithHistoryPlain
+                Stats=$populatedVariant.Stats
+                RecentAccess=$true
+                WelcomeOnly=$false
+                SystemWarmingUp=$false
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
                 PosterAssets=$populatedPosterAssets
-                HeroAssets=$activeDesignHero
             },
             [PSCustomObject]@{
                 Key="normal-newsletter"
                 Label=$normalLabel
                 Subject=$normalSubject
-                Html=$normalHtml
-                Plain=$normalPlain
+                Stats=$populatedVariant.Stats
+                RecentAccess=$false
+                WelcomeOnly=$false
+                SystemWarmingUp=$false
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
                 PosterAssets=$populatedPosterAssets
-                HeroAssets=$activeDesignHero
             },
             [PSCustomObject]@{
                 Key="established-quiet"
                 Label="Established user — quiet / no watch activity"
                 Subject=$normalSubject
-                Html=$quietHtml
-                Plain=$quietPlain
+                Stats=$zeroStats
+                RecentAccess=$false
+                WelcomeOnly=$false
+                SystemWarmingUp=$false
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
                 PosterAssets=$activePosterAssets
-                HeroAssets=$activeDesignHero
             },
             [PSCustomObject]@{
                 Key="established-warmup"
                 Label="Established user — stats warming up"
                 Subject=$normalSubject
-                Html=$warmupHtml
-                Plain=$warmupPlain
+                Stats=$zeroStats
+                RecentAccess=$false
+                WelcomeOnly=$false
+                SystemWarmingUp=$true
+                RecipientWatchedMovies=$recipientWatchedMovies
+                RecipientPlatform=$recipientPlatform
                 PosterAssets=$activePosterAssets
-                HeroAssets=$activeDesignHero
             }
         )
     }
@@ -10809,7 +10643,7 @@ if ($Mode -eq "PreviewAll") {
         throw "PreviewAll mode requires a user identifier. ListUsers only displays the roster; pass a numeric UserId from that table."
     }
 
-    $bundle = Build-AllEmailVariants -Id $UserId -ImageMode "Preview"
+    $bundle = Build-AllEmailVariants -Id $UserId
     $script:TautWeeklyResultErrorCategory = "output-failed"
     $previewDir = $OutputDir
 
@@ -10822,8 +10656,10 @@ if ($Mode -eq "PreviewAll") {
         "preview-all-06-established-warmup.html"
     )
 
+    $pickForRender = Get-CurrentPickOfTheWeek -PreparedPick $preparedPick
     for ($i = 0; $i -lt $bundle.Variants.Count; $i++) {
-        Set-Content -Path (Join-Path $previewDir $files[$i]) -Value $bundle.Variants[$i].Html -Encoding UTF8
+        $content = Build-NewsletterContent -User $bundle.User -Presentation $bundle.Variants[$i] -Pick $pickForRender -ImageMode "Preview"
+        Set-Content -Path (Join-Path $previewDir $files[$i]) -Value $content.Html -Encoding UTF8
         $script:TautWeeklyResultGeneratedPreviewFiles.Add($files[$i])
     }
 
@@ -10885,25 +10721,29 @@ if ($Mode -eq "SendTestAll") {
     }
     Require-ConfigValue "TestEmail"
 
-    $bundle = Build-AllEmailVariants -Id $UserId -ImageMode "Email"
+    $bundle = Build-AllEmailVariants -Id $UserId
     $script:TautWeeklyResultErrorCategory = "smtp-failed"
     $delaySeconds = 10
     if ($null -ne $Config.PSObject.Properties["TestSendDelaySeconds"]) {
         $delaySeconds = [Math]::Max(0, (Safe-Int $Config.TestSendDelaySeconds))
     }
 
+    $pickForDelivery = $preparedPick
     for ($i = 0; $i -lt $bundle.Variants.Count; $i++) {
         $bundle.User = Assert-TautWeeklyRecipientCurrent -User $bundle.User
         $variant = $bundle.Variants[$i]
+        $pickForDelivery = Get-CurrentPickOfTheWeek -PreparedPick $pickForDelivery
+        $content = Build-NewsletterContent -User $bundle.User -Presentation $variant -Pick $pickForDelivery -ImageMode "Email"
+        $script:TautWeeklyResultErrorCategory = "smtp-failed"
         $testSubject = "[TautWeekly for Plex TEST $($i + 1)/$($bundle.Variants.Count)] $($variant.Subject)"
         Write-Log "Sending $($variant.Label) test to $($Config.TestEmail)..."
         Send-NewsletterMail `
             -To ([string]$Config.TestEmail) `
             -Subject $testSubject `
-            -Html $variant.Html `
-            -PlainText $variant.Plain `
+            -Html $content.Html `
+            -PlainText $content.Plain `
             -PosterAssets $variant.PosterAssets `
-            -HeroAssets $variant.HeroAssets
+            -HeroAssets $activeDesignHero -Pick $pickForDelivery
 
         $script:TautWeeklyResultSmtpAcceptedCount++
 
@@ -10925,11 +10765,13 @@ if ($Mode -eq "Preview") {
         throw "Preview mode requires a user identifier. ListUsers only displays the roster; pass a numeric UserId from that table."
     }
 
-    $result = Build-ForUser -Id $UserId -ImageMode "Preview"
+    $result = Prepare-NewsletterRecipient -Id $UserId
+    $pickForRender = Get-CurrentPickOfTheWeek -PreparedPick $preparedPick
+    $content = Build-NewsletterContent -User $result.User -Presentation $result -Pick $pickForRender -ImageMode "Preview"
     $script:TautWeeklyResultErrorCategory = "output-failed"
     $safeName = Get-SafeFilePart $result.User.FriendlyName
     $previewPath = Join-Path $OutputDir ("preview_{0}.html" -f $safeName)
-    Set-Content -Path $previewPath -Value $result.Html -Encoding UTF8
+    Set-Content -Path $previewPath -Value $content.Html -Encoding UTF8
     $script:TautWeeklyResultGeneratedPreviewFiles.Add([IO.Path]::GetFileName($previewPath))
 
     Write-Host ""
@@ -10960,8 +10802,10 @@ if ($Mode -eq "SendTest") {
     }
     Require-ConfigValue "TestEmail"
 
-    $result = Build-ForUser -Id $UserId -ImageMode "Email"
+    $result = Prepare-NewsletterRecipient -Id $UserId
     $result.User = Assert-TautWeeklyRecipientCurrent -User $result.User
+    $preparedPick = Get-CurrentPickOfTheWeek -PreparedPick $preparedPick
+    $content = Build-NewsletterContent -User $result.User -Presentation $result -Pick $preparedPick -ImageMode "Email"
     $script:TautWeeklyResultErrorCategory = "smtp-failed"
     $subject = Get-NewsletterSubject -User $result.User -RecentAccess $result.RecentAccess
 
@@ -10969,10 +10813,10 @@ if ($Mode -eq "SendTest") {
     Send-NewsletterMail `
         -To ([string]$Config.TestEmail) `
         -Subject $subject `
-        -Html $result.Html `
-        -PlainText $result.Plain `
+        -Html $content.Html `
+        -PlainText $content.Plain `
         -PosterAssets $result.PosterAssets `
-        -HeroAssets $activeDesignHero
+        -HeroAssets $activeDesignHero -Pick $preparedPick
 
     $script:TautWeeklyResultSmtpAcceptedCount = 1
     Write-Log "SMTP accepted one message for TestEmail."
@@ -11011,8 +10855,10 @@ if ($Mode -eq "SendAll") {
             }
 
             $script:TautWeeklyResultErrorCategory = "render-failed"
-            $result = Build-ForUser -Id $user.UserId -ImageMode "Email"
+            $result = Prepare-NewsletterRecipient -Id $user.UserId
             $result.User = Assert-TautWeeklyRecipientCurrent -User $result.User -Production
+            $preparedPick = Get-CurrentPickOfTheWeek -PreparedPick $preparedPick
+            $content = Build-NewsletterContent -User $result.User -Presentation $result -Pick $preparedPick -ImageMode "Email"
             $subject = Get-NewsletterSubject -User $result.User -RecentAccess $result.RecentAccess
 
             $script:TautWeeklyResultErrorCategory = "smtp-failed"
@@ -11022,10 +10868,10 @@ if ($Mode -eq "SendAll") {
                 -To $result.User.DeliveryEmail `
                 -EnvelopeBcc @(Get-TautWeeklyHouseholdCopies -User $result.User) `
                 -Subject $subject `
-                -Html $result.Html `
-                -PlainText $result.Plain `
+                -Html $content.Html `
+                -PlainText $content.Plain `
                 -PosterAssets $result.PosterAssets `
-                -HeroAssets $activeDesignHero
+                -HeroAssets $activeDesignHero -Pick $preparedPick
 
             if ($result.RecentAccess) {
                 Mark-UserWelcomed -State $accessState -UserId $result.User.UserId

@@ -1125,6 +1125,10 @@ function renderConfigEditor() {
   }
   for (const [group, fields] of fieldsByGroup) {
     if (!fields.length) continue;
+    if (fields.some((field) => field.type === "pick-selection")) {
+      sections.append(createPickEditor(fields));
+      continue;
+    }
     const section = document.createElement("section");
     section.className = "config-section";
     if (group === "Custom text card") section.classList.add("config-section-custom-text-card");
@@ -1163,6 +1167,305 @@ function renderConfigEditor() {
   byId("config-CustomTextCardEnabled")?.addEventListener("change", updateConfigSaveAvailability);
   byId("config-CustomTextCardBody")?.addEventListener("input", updateConfigSaveAvailability);
   updateConfigSaveAvailability();
+  if (!byId("view-configuration").hidden) byId("pick-editor")?.dispatchEvent(new Event("show"));
+}
+
+function createPickEditor(fields) {
+  const section = byId("pick-editor-template").content.firstElementChild.cloneNode(true);
+  const find = (selector) => section.querySelector(selector);
+  const input = (suffix) => find(`#config-PickOfTheWeek${suffix}`);
+  const field = (suffix) => fields.find(({ name }) => name === `PickOfTheWeek${suffix}`);
+  const enabled = input("Enabled");
+  const stack = input("Stack");
+  const selection = input("Selection");
+  const search = find("#pick-search-text");
+  const list = find("#pick-results");
+  const status = find("#pick-status");
+  const clear = find(".pick-clear-selection");
+  const artwork = find(".pick-art");
+  const poster = artwork.querySelector("img");
+  const title = find(".pick-title");
+  const metadata = find(".pick-metadata");
+  const providers = find(".pick-providers");
+  const settings = find(".pick-fields");
+  const border = find(".pick-border");
+  const savedSelection = field("Selection").value;
+  let selectionLookup = null;
+  let results = [];
+  let active = -1;
+  let searchTimer;
+  let searchRequest;
+  let searchDirection = 0;
+
+  enabled.checked = Boolean(field("Enabled").value);
+  stack.checked = field("Stack").value !== false;
+  selection.value = JSON.stringify(savedSelection ?? null);
+  find(".pick-card-heading").append(createConfigControl(field("Heading")));
+  const review = createConfigControl(field("Review"));
+  review.querySelector("textarea").rows = 3;
+  find(".pick-review").append(review);
+  border.append(createConfigControl(field("StackedBorderColor")), createConfigControl(field("StackedBorderOpacity")));
+  attachPickStars(section, Number(field("Stars").value) || 0);
+
+  function itemDetails(item) {
+    return [item.year || "", item.type === "show" ? "TV show" : "Movie", item.library].filter(Boolean).join(" · ");
+  }
+
+  function showSelection(item, message = "") {
+    title.hidden = metadata.hidden = !item;
+    title.textContent = item?.title || "";
+    metadata.textContent = item ? itemDetails(item) : "";
+    artwork.hidden = !item?.posterUrl;
+    if (item?.posterUrl) poster.src = item.posterUrl;
+    else poster.removeAttribute("src");
+    clear.hidden = selection.value === "null";
+    providers.replaceChildren();
+    const ratings = item?.type === "movie"
+      ? [
+          ["Rotten Tomatoes critics", item.critic, item.critic >= 60 ? "rt_ripe.png" : "rt_rotten.png", "%"],
+          ["Rotten Tomatoes audience", item.audience, item.audience >= 60 ? "rt_upright.png" : "rt_spilled.png", "%"],
+        ]
+      : [["IMDb", item?.imdb, "imdb.png", ""]];
+    for (const [label, score, icon, suffix] of ratings) {
+      if (!Number.isFinite(score)) continue;
+      const scoreBadge = document.createElement("span");
+      const image = document.createElement("img");
+      image.alt = label;
+      image.src = `/media/${icon}`;
+      scoreBadge.append(image, `${score}${suffix}`);
+      providers.append(scoreBadge);
+    }
+    status.textContent = message;
+  }
+
+  function stopSearch() {
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    searchRequest = null;
+    searchDirection = 0;
+  }
+
+  function closeResults() {
+    stopSearch();
+    list.hidden = true;
+    list.replaceChildren();
+    results = [];
+    active = -1;
+    search.setAttribute("aria-expanded", "false");
+    search.removeAttribute("aria-activedescendant");
+  }
+
+  function openResults(items, direction) {
+    results = items;
+    for (const [index, item] of items.entries()) {
+      const option = document.createElement("div");
+      option.className = "pick-result";
+      option.id = `pick-result-${index}`;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      if (item.posterUrl) {
+        const image = document.createElement("img");
+        image.alt = "";
+        image.width = 26;
+        image.height = 39;
+        image.loading = "lazy";
+        image.src = item.posterUrl;
+        option.append(image);
+      }
+      const detail = document.createElement("span");
+      const name = document.createElement("strong");
+      const description = document.createElement("small");
+      name.textContent = item.title;
+      description.textContent = `${itemDetails(item)} · #${item.ratingKey}`;
+      detail.append(name, description);
+      option.append(detail);
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      option.addEventListener("click", () => choose(item));
+      list.append(option);
+    }
+    list.hidden = items.length === 0;
+    search.setAttribute("aria-expanded", String(!list.hidden));
+    status.textContent = items.length ? `${items.length} matching ${items.length === 1 ? "title" : "titles"}.` : "No matching titles in the saved newsletter libraries.";
+    if (items.length && direction) highlight(direction === 1 ? 0 : items.length - 1);
+  }
+
+  function highlight(index) {
+    active = index;
+    for (const [i, option] of Array.from(list.children).entries()) option.setAttribute("aria-selected", String(i === active));
+    const option = list.children[active];
+    search.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+
+  function choose(item) {
+    selectionLookup?.abort();
+    closeResults();
+    const identity = item ? {
+      ratingKey: item.ratingKey, serverId: item.serverId, sectionId: item.sectionId, type: item.type, guid: item.guid,
+    } : null;
+    selection.value = JSON.stringify(identity);
+    search.value = "";
+    showSelection(item, item ? `Selected ${item.title}.` : "Selection cleared.");
+    search.focus({ preventScroll: true });
+    search.setAttribute("aria-invalid", "false");
+    find("#config-error-PickOfTheWeekSelection").textContent = "";
+    find(".pick-search").classList.remove("invalid");
+  }
+
+  async function runSearch(direction = 0) {
+    if (searchRequest) {
+      searchDirection = direction || searchDirection;
+      return;
+    }
+    closeResults();
+    const query = search.value.trim();
+    if (!query || !section.isConnected || !enabled.checked) return;
+    const controller = new AbortController();
+    searchRequest = controller;
+    searchDirection = direction;
+    status.textContent = "Searching saved newsletter libraries…";
+    try {
+      const { items } = await request("/api/v1/pick/search", { method: "POST", body: JSON.stringify({ q: query }), signal: controller.signal });
+      if (!controller.signal.aborted && section.isConnected && document.activeElement === search) openResults(items, searchDirection);
+    } catch (_) {
+      if (!controller.signal.aborted && section.isConnected) status.textContent = "Plex title lookup is unavailable. Check the saved Plex and newsletter library settings.";
+    } finally {
+      if (searchRequest === controller) searchRequest = null;
+    }
+  }
+
+  async function loadSelection() {
+    if (!enabled.checked || !savedSelection || selection.value !== JSON.stringify(savedSelection) || selectionLookup) return;
+    const controller = new AbortController();
+    selectionLookup = controller;
+    status.textContent = "Checking saved selection…";
+    try {
+      const { item } = await request("/api/v1/pick/selection", { signal: controller.signal });
+      if (!controller.signal.aborted && section.isConnected) showSelection(item, item ? "" : "Saved selection is unavailable. Search for another title or clear your selection.");
+    } catch (_) {
+      if (!controller.signal.aborted && section.isConnected) {
+        selectionLookup = null;
+        showSelection(null, "Could not verify the saved selection. Check the saved Plex and newsletter library settings.");
+      }
+    }
+  }
+
+  function updateEnabled() {
+    settings.disabled = !enabled.checked;
+    find(".pick-toggle em").textContent = enabled.checked ? "Enabled" : "Disabled";
+    if (enabled.checked) {
+      if (section.isConnected && !byId("view-configuration").hidden) void loadSelection();
+    } else {
+      if (status.textContent === "Checking saved selection…") {
+        selectionLookup?.abort();
+        selectionLookup = null;
+        status.textContent = "";
+      }
+      closeResults();
+    }
+  }
+
+  search.addEventListener("input", () => {
+    closeResults();
+    status.textContent = "";
+    if (search.value.trim()) searchTimer = setTimeout(runSearch, 275);
+  });
+  search.addEventListener("blur", () => window.setTimeout(() => {
+    if (document.activeElement !== search) closeResults();
+  }, 0));
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") closeResults();
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (active >= 0) choose(results[active]);
+      else if (results.length) highlight(0);
+      else void runSearch(1);
+    }
+    const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!direction) return;
+    event.preventDefault();
+    if (!results.length) void runSearch(direction);
+    else highlight(active < 0 ? (direction === 1 ? 0 : results.length - 1) : (active + direction + results.length) % results.length);
+  });
+  poster.addEventListener("error", () => { artwork.hidden = true; });
+  clear.addEventListener("click", () => choose(null));
+  enabled.addEventListener("change", updateEnabled);
+  stack.addEventListener("change", () => { border.disabled = !stack.checked; });
+  section.addEventListener("show", loadSelection);
+  section.addEventListener("hide", closeResults);
+  border.disabled = !stack.checked;
+  showSelection(null);
+  updateEnabled();
+  return section;
+}
+
+function attachPickStars(section, saved) {
+  const group = section.querySelector(".pick-stars");
+  const clear = section.querySelector(".pick-clear-rating");
+  const input = section.querySelector("#config-PickOfTheWeekStars");
+  const status = section.querySelector(".pick-announce");
+  const namespace = "http://www.w3.org/2000/svg";
+  let hover = 0;
+  let painted = 0;
+  const buttons = Array.from({ length: 5 }, (_, index) => {
+    const value = index + 1;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-label", `${value} ${value === 1 ? "star" : "stars"}`);
+    const star = document.createElementNS(namespace, "svg");
+    star.setAttribute("viewBox", "0 0 24 24");
+    star.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute("d", "M12 2.15 15 8.4l6.85 1-4.95 4.83 1.17 6.81L12 17.83l-6.07 3.21 1.16-6.81-4.95-4.83 6.86-1Z");
+    star.append(path);
+    const animation = document.createElement("img");
+    animation.src = "/media/pick-star.gif";
+    animation.alt = "";
+    animation.loading = "lazy";
+    button.append(star, animation);
+    button.addEventListener("pointerenter", (event) => {
+      if (event.pointerType !== "touch") { hover = value; paint(); }
+    });
+    button.addEventListener("click", () => commit(value));
+    button.addEventListener("keydown", (event) => {
+      const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key];
+      if (!step && event.key !== "Home" && event.key !== "End") return;
+      event.preventDefault();
+      const next = event.key === "Home" ? 1 : event.key === "End" ? 5 : (index + step + 5) % 5 + 1;
+      commit(next);
+      buttons[next - 1].focus();
+    });
+    return button;
+  });
+
+  function paint() {
+    const visible = hover || saved;
+    for (const [index, button] of buttons.entries()) {
+      button.style.setProperty("--star-delay", `${index >= painted && index < visible ? (index - painted) * 34 : 0}ms`);
+      button.classList.toggle("on", index < visible);
+      button.setAttribute("aria-checked", String(index + 1 === saved));
+      button.tabIndex = index + 1 === (saved || 1) ? 0 : -1;
+    }
+    painted = visible;
+    clear.hidden = saved === 0;
+  }
+
+  function commit(value) {
+    saved = value;
+    hover = 0;
+    input.value = String(value);
+    status.textContent = value ? `Selected ${value} out of 5 stars.` : "Rating cleared.";
+    paint();
+  }
+
+  group.append(...buttons);
+  group.addEventListener("pointerleave", () => { hover = 0; paint(); });
+  group.addEventListener("focusout", () => { hover = 0; paint(); });
+  clear.addEventListener("click", () => { commit(0); buttons[0].focus(); });
+  input.value = String(saved);
+  paint();
 }
 
 function renderDirectPlexNotice() {
@@ -2171,6 +2474,10 @@ function collectConfigSaveRequest() {
       values[field.name] = input.checked;
     } else if (field.type === "integer" || field.type === "range") {
       values[field.name] = input.value === "" ? null : Number(input.value);
+    } else if (field.type === "pick-stars") {
+      values[field.name] = Number(input.value);
+    } else if (field.type === "pick-selection") {
+      values[field.name] = JSON.parse(input.value);
     } else if (field.type === "string-list" || field.type === "email-list") {
       values[field.name] = input.value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
     } else if (field.type === "user-bcc-map") {
@@ -2591,7 +2898,7 @@ function showConfigErrors(message, fields = {}, scroll = true) {
     const controlName = name === "CustomTextCardTitleGif" ? "CustomTextCardTitle" : name;
     const control = document.querySelector(`[data-config-field="${CSS.escape(controlName)}"]`);
     control?.classList.add("invalid");
-    const input = byId(`config-${name}`);
+    const input = name === "PickOfTheWeekSelection" ? byId("pick-search-text") : byId(`config-${name}`);
     input?.setAttribute("aria-invalid", "true");
     const error = byId(`config-error-${controlName}`);
     if (error) error.textContent = fields[name];
@@ -4515,6 +4822,7 @@ function selectView(name, options = {}) {
   if (name !== "configuration") { clearAllRevealedSecrets(); clearHouseholdPrimary(); }
   document.querySelectorAll("[data-user-combobox].open").forEach((container) => setUserComboboxOpen(container, false));
   document.querySelectorAll("[data-panel]").forEach((panel) => { panel.hidden = panel.dataset.panel !== name; });
+  byId("pick-editor")?.dispatchEvent(new Event(name === "configuration" ? "show" : "hide"));
   if (name === "verification") renderVerification();
   document.querySelectorAll("[data-view]").forEach((button) => {
     const active = button.dataset.view === name;

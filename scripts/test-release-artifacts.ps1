@@ -248,6 +248,7 @@ $expected = [ordered]@{
         'TautWeekly-windows/Cache-Diagnostics.ps1',
         'TautWeekly-windows/Configuration-Backups.ps1',
         'TautWeekly-windows/Smtp-Transport.ps1',
+        'TautWeekly-windows/Pick-Of-The-Week.ps1',
         'TautWeekly-windows/config.example.json',
         'TautWeekly-windows/15-MANAGE-LIBRARIES.bat',
         'TautWeekly-windows/16-LIST-LIBRARIES.bat',
@@ -279,6 +280,7 @@ $expected = [ordered]@{
         'TautWeekly-nas-docker/app/Cache-Diagnostics.ps1',
         'TautWeekly-nas-docker/app/Configuration-Backups.ps1',
         'TautWeekly-nas-docker/app/Smtp-Transport.ps1',
+        'TautWeekly-nas-docker/app/Pick-Of-The-Week.ps1',
         'TautWeekly-nas-docker/app/Schedule-Time.ps1',
         'TautWeekly-nas-docker/app/Runtime-Logs.ps1',
         'TautWeekly-nas-docker/app/healthcheck.sh',
@@ -303,6 +305,7 @@ $expected = [ordered]@{
         'TautWeekly-mac-docker/app/Cache-Diagnostics.ps1',
         'TautWeekly-mac-docker/app/Configuration-Backups.ps1',
         'TautWeekly-mac-docker/app/Smtp-Transport.ps1',
+        'TautWeekly-mac-docker/app/Pick-Of-The-Week.ps1',
         'TautWeekly-mac-docker/app/Schedule-Time.ps1',
         'TautWeekly-mac-docker/app/Runtime-Logs.ps1',
         'TautWeekly-mac-docker/app/bin/run-as-user.sh',
@@ -329,6 +332,7 @@ $expected = [ordered]@{
         'TautWeekly-linux/app/Cache-Diagnostics.ps1',
         'TautWeekly-linux/app/Configuration-Backups.ps1',
         'TautWeekly-linux/app/Smtp-Transport.ps1',
+        'TautWeekly-linux/app/Pick-Of-The-Week.ps1',
         'TautWeekly-linux/app/Schedule-Time.ps1',
         'TautWeekly-linux/app/Runtime-Logs.ps1',
         'TautWeekly-linux/app/bin/run-as-user.sh',
@@ -357,6 +361,7 @@ $expected = [ordered]@{
         'TautWeekly-freebsd-podman/app/Cache-Diagnostics.ps1',
         'TautWeekly-freebsd-podman/app/Configuration-Backups.ps1',
         'TautWeekly-freebsd-podman/app/Smtp-Transport.ps1',
+        'TautWeekly-freebsd-podman/app/Pick-Of-The-Week.ps1',
         'TautWeekly-freebsd-podman/app/Schedule-Time.ps1',
         'TautWeekly-freebsd-podman/app/Runtime-Logs.ps1',
         'TautWeekly-freebsd-podman/app/bin/run-as-user.sh',
@@ -402,7 +407,14 @@ $expectedGifHashes = [ordered]@{}
 foreach ($asset in $gifManifest.assets) {
     $expectedGifHashes[$asset.name] = $asset.sha256.ToUpperInvariant()
 }
-Assert-True ($expectedGifHashes.Count -eq 32) 'Expected all 32 optimized GIFs in every release archive.'
+$canonicalGifNames = @(Get-ChildItem -LiteralPath (Join-Path $Root 'platforms/windows/assets') -Filter '*.gif' -File |
+    Select-Object -ExpandProperty Name | Sort-Object)
+$manifestGifNames = @($expectedGifHashes.Keys | Sort-Object)
+Assert-True ($manifestGifNames.Count -eq @($gifManifest.assets).Count -and
+    ($manifestGifNames -join '|') -ceq ($canonicalGifNames -join '|')) 'The GIF checksum manifest must identify every canonical GIF exactly once.'
+foreach ($pickGif in @('pick-clapper.gif', 'pick-star.gif')) {
+    Assert-True ($expectedGifHashes.Contains($pickGif)) "Required Pick of the Week asset is missing from the manifest: $pickGif"
+}
 foreach ($genreName in $expectedGenreHashes.Keys) {
     Assert-True ($expectedGifHashes[$genreName] -ceq $expectedGenreHashes[$genreName]) "Genre manifests disagree: $genreName"
 }

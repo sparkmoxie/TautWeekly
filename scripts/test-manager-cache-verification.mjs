@@ -103,6 +103,7 @@ const navigationContext = {
   byId(id) {
     if (id === "config-DeletedItemCacheEnabled") return cacheToggle;
     if (id === "main-content") return mainContent;
+    if (id === "pick-editor") return null;
     throw new Error(`unexpected element ${id}`);
   },
   runCacheVerification() { manualRuns += 1; },
