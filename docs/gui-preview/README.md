@@ -47,9 +47,12 @@ uncapped personal recaps, the current 12px footer/rating text and 27px summary
 values, and the accepted mobile TV pairing. Watched marks remain absent from
 footer recaps. The initial no-history fixture shows no watched marks.
 
-The custom text card retains its toggle, headings, plain-text body, border
-controls, and six local title GIF choices. The optimized GIF bytes are mirrored
-from the email bundle; watched PNGs and other tiny PNGs stay unchanged.
+The [Custom Text Card demo](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration)
+opens Config with a centered announcement and two independently labeled links.
+Edit the announcement and choose **See card in newsletter** to inspect the
+result. The two destinations are public examples. Local PNG, JPEG, and GIF
+images appear in the newsletter preview and stay in the browser until
+reload. The title GIFs are mirrored from the email bundle.
 The explicit 2x email sizing exception and lossless compression are documented
 in [Email assets](../EMAIL-ASSETS.md).
 

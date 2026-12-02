@@ -34,6 +34,7 @@ jobs:
           ./scripts/validate-branding.ps1
           ./scripts/check-links.ps1
           ./scripts/validate-docs.ps1
+          node --check docs/gui-preview/custom-card-demo.js
           node --check docs/gui-preview/mock-api.js
           node --check docs/gui-preview/rich-preview.js
           node --check docs/gui-preview/app.js

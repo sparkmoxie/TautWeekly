@@ -39,6 +39,7 @@
   "CustomTextCardTitleGif": "none",
   "CustomTextCardSubheading": "",
   "CustomTextCardBody": "",
+  "CustomTextCardDocument": null,
   "PickOfTheWeek": {
     "Enabled": false,
     "Selection": null,

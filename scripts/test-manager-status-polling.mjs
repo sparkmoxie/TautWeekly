@@ -78,7 +78,7 @@ function harness({ running = false, statusRequest = () => snapshot(running), ope
     renderSchedule() {}, renderOperations() {},
     isNAS() { return false; }, isLinuxService() { return false; }, isMacDocker() { return false; },
     packageName() { return "Fixture package"; },
-    clearHouseholdPrimary() {}, stopUpdateInstallPolling() {}, clearUpdateCheckAvailabilityTimer() {},
+    clearHouseholdPrimary() {}, destroyRichCardEditor() {}, stopUpdateInstallPolling() {}, clearUpdateCheckAvailabilityTimer() {},
     clearAllRevealedSecrets() {}, closeSecretRevealDialog() {}, concealMaskedInputs() {}, renderUserComboboxes() {},
     setGlobalStatus() {},
   };

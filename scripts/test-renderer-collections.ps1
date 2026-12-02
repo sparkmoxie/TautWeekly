@@ -87,7 +87,18 @@ $requiredFunctions = @(
     'Get-ConfiguredDeliveryDay',
     'Get-BoundedCustomTextValue',
     'Get-CustomTextCardTitleGifAsset',
+    'Get-CustomTextCardProperty',
+    'Test-CustomTextCardObject',
+    'Test-CustomTextCardHasText',
+    'Get-CustomTextCardJpegDimensions',
+    'Read-CustomTextCardImage',
+    'Read-CustomTextCardDocument',
+    'Get-CustomTextCardPreviewImageSource',
+    'ConvertTo-CustomTextCardBodyHtml',
+    'ConvertTo-CustomTextCardBodyPlainText',
+    'Add-CustomTextCardLinkedImages',
     'Get-ConfiguredCustomTextCard',
+    'Read-ConfiguredCustomTextCard',
     'Get-CustomTextCardTableHtml',
     'Get-CustomTextCardPlainText',
     'Get-UserStats',
@@ -557,10 +568,13 @@ foreach ($relativePath in $rendererPaths) {
         CustomTextCardTitleGif = 'celebrate'
         CustomTextCardSubheading = 'Maintenance & more'
         CustomTextCardBody = "First <line> & safe`r`nSecond line"
+        CustomTextCardDocument = $null
     }
 
     Assert-True ((Get-ConfiguredPlexButtonLabel) -eq 'View & Request') "$relativePath did not return the configured button label"
+    $script:ConfiguredCustomTextCard = $null
     $customCardHtml = Get-CustomTextCardTableHtml -ImageMode Preview
+    Assert-True ([Object]::ReferenceEquals((Get-ConfiguredCustomTextCard), (Get-ConfiguredCustomTextCard))) "$relativePath rebuilt the configured card in the same invocation"
     Assert-True ($customCardHtml.Contains('class="email-card custom-text-card"')) "$relativePath did not render the enabled custom text card"
     Assert-True ($customCardHtml.Contains('CUSTOM &lt;TITLE&gt;') -and $customCardHtml.Contains('Maintenance &amp; more')) "$relativePath did not HTML-encode custom card headings"
     Assert-True ($customCardHtml.Contains('First &lt;line&gt; &amp; safe<br>Second line')) "$relativePath did not safely preserve custom card body line breaks"
@@ -570,13 +584,136 @@ foreach ($relativePath in $rendererPaths) {
     $customCardEmailHtml = Get-CustomTextCardTableHtml -ImageMode Email
     Assert-True ($customCardEmailHtml.Contains('cid:custom_title_celebrate')) "$relativePath did not map the selected title GIF to its deterministic email CID"
     $script:Config.CustomTextCardTitleGif = '../celebrate.gif'
+    $script:ConfiguredCustomTextCard = $null
     Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Email).Contains('custom_title_')) "$relativePath accepted an unsafe title GIF identifier"
     $script:Config.CustomTextCardTitleGif = 'celebrate.gif'
+    $script:ConfiguredCustomTextCard = $null
     Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Preview).Contains('../assets/celebrate.gif')) "$relativePath accepted a filename in place of an allowlisted title GIF ID"
     $script:Config.CustomTextCardTitleGif = 'celebrate'
+    $script:ConfiguredCustomTextCard = $null
     $script:Config.CustomTextCardEnabled = $false
+    $script:ConfiguredCustomTextCard = $null
     Assert-True ([string]::IsNullOrWhiteSpace((Get-CustomTextCardTableHtml))) "$relativePath rendered the disabled custom text card"
     $script:Config.CustomTextCardEnabled = $true
+    $script:ConfiguredCustomTextCard = $null
+
+    $script:OutputDir = Join-Path ([IO.Path]::GetTempPath()) ('tautweekly-card-' + [Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($script:OutputDir)
+    try {
+        $imagePath = Join-Path $script:AssetsDir 'platform-chrome.png'
+        $imageID = (Get-FileSha256 -Path $imagePath).ToLowerInvariant()
+        $imageData = [Convert]::ToBase64String([IO.File]::ReadAllBytes($imagePath))
+        $unusedPath = Join-Path $script:AssetsDir 'rocket.gif'
+        $unusedID = (Get-FileSha256 -Path $unusedPath).ToLowerInvariant()
+        $unusedData = [Convert]::ToBase64String([IO.File]::ReadAllBytes($unusedPath))
+        $rocket = [char]::ConvertFromUtf32(0x1f680)
+        $requests = 'https://requests.example.test/?a=1&b=2'
+        $status = 'https://status.example.test/'
+        $images = @{}
+        $images[$imageID] = @{ type = 'image/png'; data = $imageData }
+        $document = @{
+            version = 1
+            paragraphs = @(
+                @{ align = 'center'; runs = @(
+                    @{ text = 'Seerr'; href = $requests; bold = $true; color = '#e5a00d'; size = 'lg' },
+                    @{ text = ' '; href = $requests },
+                    @{ text = 'Requests & Issues'; href = $requests; italic = $true },
+                    @{ text = ' or ' },
+                    @{ text = 'Status Page'; href = $status; color = '#82d5a5'; size = 'sm' },
+                    @{ text = "`n<i>literal</i> $rocket"; size = 'md' }
+                ) },
+                @{ runs = @() },
+                @{ align = 'right'; runs = @(
+                    @{ image = $imageID; alt = 'A sample <image>' },
+                    @{ image = $imageID; alt = 'Duplicate image' }
+                ) }
+            )
+            images = $images
+        }
+        $script:Config.CustomTextCardDocument = $document | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+        $script:ConfiguredCustomTextCard = $null
+        $emailHtml = Get-CustomTextCardTableHtml -ImageMode Email
+        $plainText = Get-CustomTextCardPlainText
+        $previewFolder = Join-Path $script:OutputDir 'custom-card'
+        $cid = "custom_card_$imageID"
+        Assert-True (-not (Test-Path -LiteralPath $previewFolder)) "$relativePath wrote a preview file during email formatting"
+        Assert-True ($emailHtml.Contains('align="center"') -and $emailHtml.Contains('align="right"')) "$relativePath lost rich paragraph alignment"
+        Assert-True ($emailHtml.Contains('href="https://requests.example.test/?a=1&amp;b=2"') -and $emailHtml.Contains('href="https://status.example.test/"')) "$relativePath lost two independent hyperlink destinations"
+        Assert-True ($emailHtml.Contains('<strong>Seerr</strong>') -and $emailHtml.Contains('<em>Requests &amp; Issues</em>')) "$relativePath lost supported strong/emphasis markup"
+        foreach ($declaration in @('font-size:16px;color:#e5a00d;', 'font-size:11px;color:#82d5a5;', 'font-size:13px;', 'text-decoration:underline;')) {
+            Assert-True ($emailHtml.Contains($declaration)) "$relativePath lost inline email style $declaration"
+        }
+        Assert-True ([Net.WebUtility]::HtmlDecode($emailHtml).Contains("<i>literal</i> $rocket") -and -not $emailHtml.Contains('<i>literal</i>')) "$relativePath lost Unicode or emitted literal HTML as markup"
+        Assert-True ($emailHtml.Contains('><br></div>') -and $emailHtml.Contains('alt="A sample &lt;image&gt;"')) "$relativePath lost a blank paragraph or failed to escape image alt text"
+        Assert-True (($plainText.Contains("Seerr Requests & Issues ($requests) or Status Page ($status)") -and $plainText.Contains("<i>literal</i> $rocket")) -and $plainText.Contains('[A sample <image>][Duplicate image]')) "$relativePath lost plain-text labels, link destinations, Unicode or alt text"
+        Assert-True (([regex]::Matches($emailHtml, "src=`"cid:$cid`"")).Count -eq 2) "$relativePath did not reuse the same CID for both image occurrences"
+        Assert-True (-not $emailHtml.Contains('data:') -and -not $emailHtml.Contains($unusedID)) "$relativePath leaked unwanted image data to email HTML"
+
+        $view = [Net.Mail.AlternateView]::CreateAlternateViewFromString($emailHtml)
+        try {
+            Add-CustomTextCardLinkedImages -View $view -Html $emailHtml
+            Assert-True ($view.LinkedResources.Count -eq 1) "$relativePath duplicated an inline image or included an unused asset"
+            $resource = $view.LinkedResources[0]
+            Assert-True ($resource.ContentId -eq $cid -and $resource.ContentType.MediaType -eq 'image/png' -and
+                [string]::IsNullOrEmpty($resource.ContentType.Name)) "$relativePath changed the expected inline PNG MIME identity"
+        }
+        finally { $view.Dispose() }
+
+        $previewHtml = Get-CustomTextCardTableHtml -ImageMode Preview
+        $fileName = "custom-card-$imageID.png"
+        Assert-True ($previewHtml.Contains("src=`"custom-card/$fileName`"") -and -not $previewHtml.Contains('data:')) "$relativePath did not use a local image in preview HTML"
+        $previewImages = @(Get-ChildItem -LiteralPath $previewFolder -File)
+        Assert-True ($previewImages.Count -eq 1 -and $previewImages[0].Name -eq $fileName -and
+            (Get-FileSha256 -Path $previewImages[0].FullName) -eq $imageID) "$relativePath changed the preview bytes or wrote an unused asset"
+        for ($index = 0; $index -lt 25; $index++) {
+            $oldImage = Join-Path $previewFolder ('custom-card-' + $index.ToString('x64') + '.png')
+            [IO.File]::WriteAllBytes($oldImage, [byte[]]@())
+            [IO.File]::SetLastWriteTimeUtc($oldImage, [DateTime]::UtcNow.AddDays(-1).AddMinutes($index))
+        }
+        [void](Get-CustomTextCardTableHtml -ImageMode Preview)
+        $retainedImages = @(Get-ChildItem -LiteralPath $previewFolder -File)
+        Assert-True ($retainedImages.Count -eq 24 -and $fileName -in $retainedImages.Name) "$relativePath failed to bound the generated image cache or removed a current preview image"
+
+        $script:Config.CustomTextCardEnabled = $false
+        $script:ConfiguredCustomTextCard = $null
+        $view = [Net.Mail.AlternateView]::CreateAlternateViewFromString($emailHtml)
+        try {
+            Add-CustomTextCardLinkedImages -View $view -Html $emailHtml
+            Assert-True ([string]::IsNullOrEmpty((Get-CustomTextCardTableHtml)) -and $view.LinkedResources.Count -eq 0) "$relativePath delivered content or attached a stale image after disabling the card"
+        }
+        finally { $view.Dispose() }
+        $script:Config.CustomTextCardEnabled = $true
+        $script:ConfiguredCustomTextCard = $null
+
+        $legacyHtml = 'First &lt;line&gt; &amp; safe<br>Second line'
+        foreach ($invalidLink in @('javascript:alert(1)', '//example.test', 'https://user@example.org/', 'https://@example.test/', 'https://example.test\bad', "https://example.test/`tbad")) {
+            $script:Config.CustomTextCardDocument.paragraphs[0].runs[0].href = $invalidLink
+            $script:ConfiguredCustomTextCard = $null
+            Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath refused to revert to the literal legacy body after an invalid URL"
+        }
+        $script:Config.CustomTextCardDocument.paragraphs[0].runs[0].href = $requests
+        $script:ConfiguredCustomTextCard = $null
+        $script:Config.CustomTextCardDocument.images | Add-Member -NotePropertyName $unusedID -NotePropertyValue ([PSCustomObject]@{ type = 'image/gif'; data = $unusedData })
+        $script:ConfiguredCustomTextCard = $null
+        Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath accepted an unreferenced card image"
+        $script:Config.CustomTextCardDocument.images.PSObject.Properties.Remove($unusedID)
+        $script:ConfiguredCustomTextCard = $null
+        $script:Config.CustomTextCardDocument.images.PSObject.Properties[$imageID].Value.type = 'image/gif'
+        $script:ConfiguredCustomTextCard = $null
+        Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath accepted bytes that do not match the inline image type"
+        $script:Config.CustomTextCardDocument = '{"version":1,"paragraphs":[{"runs":[{"text":"   "}]}]}' | ConvertFrom-Json
+        $script:ConfiguredCustomTextCard = $null
+        Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath treated a whitespace-only document as ready to deliver"
+        $script:Config.CustomTextCardDocument.paragraphs[0].runs[0].text = [string][char]0x200b + [char]0xfeff
+        $script:ConfiguredCustomTextCard = $null
+        Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath treated a zero-width document as ready to deliver"
+        $script:Config.CustomTextCardDocument = $null
+        $script:ConfiguredCustomTextCard = $null
+    }
+    finally {
+        Remove-Item -LiteralPath $script:OutputDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
     $configuredValues = $script:Config
     $script:Config = [PSCustomObject]@{ PlexWebUrl = 'javascript:alert(1)' }
     Assert-True ((Get-ConfiguredPlexWebUrl) -eq 'https://app.plex.tv/desktop/') "$relativePath accepted a non-HTTP custom button URL"

@@ -54,8 +54,9 @@ opt into **Schedule**. When discovery finds an active managed Tautulli user
 without native email, Config shows a separate private delivery-address card;
 native email takes precedence and the existing exclusion card is unchanged.
 Config can also add an optional custom text card before the
-release-count/date block; its body is required whenever the card is enabled,
-and its uppercase title can append one of six packaged local GIFs.
+release-count/date block. Its body supports labeled links, emphasis, text
+color and size, alignment, emoji, and local inline images across all
+five packages. The title can include a packaged GIF.
 The [configuration reference](CONFIGURATION.md#optional-custom-text-card) and
 each platform README document the complete options. Commands in the guides are
 reserved for installation, bootstrap, expert operation, or recovery.

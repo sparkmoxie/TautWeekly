@@ -88,6 +88,10 @@ class ClassifierTests(unittest.TestCase):
             {"powershell", "renderer", "pages"},
         )
 
+    def test_published_smoke_workflow_stays_manual(self):
+        for path in [".github/workflows/published-smoke.yml", "scripts/test-published-windows-upgrade.ps1"]:
+            self.assert_gates([path], set())
+
     def test_runtime_log_tests_select_service_consumers(self):
         self.assert_gates(["scripts/test-runtime-logs.ps1"], {"powershell", "package", "container", "container_arm64"})
 
@@ -166,6 +170,7 @@ class WorkflowContractTests(unittest.TestCase):
         cls.container = Path(".github/workflows/container.yml").read_text(encoding="utf-8")
         cls.pages = Path(".github/workflows/pages.yml").read_text(encoding="utf-8")
         cls.release = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+        cls.published_smoke = Path(".github/workflows/published-smoke.yml").read_text(encoding="utf-8")
 
     def test_fingerprinted_web_manifests_have_fixed_checkout_bytes(self):
         attributes = Path(".gitattributes").read_text(encoding="utf-8")
@@ -228,6 +233,19 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotRegex(on_block, r"(?m)^  pull_request:")
             self.assertRegex(on_block, r"(?m)^  workflow_call:")
         self.assertNotIn("\n    permissions:", self.container)
+
+    def test_published_smoke_uses_manual_read_only_release_bytes(self):
+        self.assertRegex(self.published_smoke, r"(?m)^on:\n  workflow_dispatch:")
+        self.assertNotRegex(self.published_smoke, r"(?m)^  (push|pull_request|release|workflow_call):")
+        self.assertRegex(self.published_smoke, r"(?m)^permissions:\n  contents: read\n")
+        self.assertNotRegex(self.published_smoke, r"(?m)^ +\w[\w-]*: write\s*$")
+        self.assertIn('gh release download "$RELEASE_TAG"', self.published_smoke)
+        self.assertIn("test-release-artifacts.ps1 -DistPath", self.published_smoke)
+        self.assertIn("test-windows-installer.ps1", self.published_smoke)
+        self.assertIn("test-published-windows-upgrade.ps1", self.published_smoke)
+        self.assertIn("ubuntu-24.04-arm", self.published_smoke)
+        self.assertIn('ghcr.io/sparkmoxie/tautweekly@$PLATFORM_DIGEST', self.published_smoke)
+        self.assertRegex(self.published_smoke, r"vmactions/freebsd-vm@[0-9a-f]{40}\b")
 
     def test_main_publications_run_after_successful_aggregate_with_skipped_gates(self):
         publish = self.ci.split("\n  publish-edge-container:", 1)[1].split(

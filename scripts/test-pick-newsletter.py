@@ -101,12 +101,13 @@ def get_media_parts(path):
     }
 
 
-def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive, smoke=False):
+def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive,
+               *, smoke=False, app_root=None, legacy_card=False):
     relative, program, container = ENGINES[engine]
     executable = shutil.which(program)
     if executable is None:
         raise RuntimeError(f"{program} is required to test the {engine} payload")
-    source = ROOT / relative
+    source = app_root if app_root is not None else ROOT / relative
     app = work / engine / "app"
     shutil.copytree(source, app)
     data = work / engine / "data" if container else app
@@ -128,6 +129,20 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         "SmtpEnableSsl": False, "SmtpUseAuthentication": False, "SmtpTimeoutSeconds": 5,
         "TestSendDelaySeconds": 0,
     })
+    if legacy_card:
+        base.pop("CustomTextCardDocument", None)
+    else:
+        base["CustomTextCardDocument"] = {
+            "version": 1,
+            "paragraphs": [{"align": "center", "runs": [
+                {"text": "Independent ", "bold": True},
+                {"text": "custom card.", "href": "https://status.example.test/"},
+            ]}],
+        }
+
+    plain_card = "Independent custom card."
+    if not legacy_card:
+        plain_card += " (https://status.example.test/)"
 
     def render(name, pick, *, user="1", scenario="active", mode="PreviewAll", libraries=None):
         state.write_text(scenario, encoding="ascii")
@@ -201,12 +216,19 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         cids, parts = render("welcome-mime", movie, mode="SendWelcome")
         assert "icon_pick_clapper" in cids and "icon_hot" in cids
         assert "WELCOME ABOARD" in parts["text/plain"] and "The Odyssey" in parts["text/plain"]
+        assert plain_card in parts["text/plain"]
         assert "border:1px solid #2b2b2b;" in automatic_border(parts["text/html"], clapper_mode=True)
 
     movie = choice(MOVIE, "movie", "10")
     show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
     stacked = render("stacked", movie)
-    assert "Independent custom card." in stacked
+    card = stacked.index('class="email-card custom-text-card"')
+    first_pick = stacked.index("pick-of-the-week", card)
+    if legacy_card:
+        assert "Independent custom card." in stacked[card:first_pick]
+    else:
+        assert '<strong>Independent </strong>' in stacked[card:first_pick]
+        assert 'href="https://status.example.test/"' in stacked[card:first_pick]
     tables = Features(stacked).tables
     assert len(tables) == 2, f"{engine}: both Pick variants are required (see {work})"
     for table in tables:
@@ -223,19 +245,6 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert not any(attr.get("class") == "design-desktop-logo" for _, attr in tables[1]["elements"])
     assert "HOT NEW RELEASE" in stacked
     assert "border:1px solid #e5a00d;" in automatic_border(stacked)
-    if smoke:
-        assert_welcome(movie)
-        return
-
-    if engine == "windows" or shutil.which("magick") or shutil.which("identify"):
-        assert any(attr.get("src", "").endswith(f"pick_logo_{MOVIE}.png") for _, attr in tables[0]["elements"]), "readable PNG logo missing"
-    assert any(attr.get("class") == "design-mobile-banner" for _, attr in tables[1]["elements"])
-    for path in (work / engine / "stacked").glob("preview-all-0[1-6]-*.html"):
-        assert len(Features(path.read_text(encoding="utf-8-sig")).tables) == 2
-
-    other_user = render("other-recipient", movie, user="2")
-    assert "recipient-watched" not in str(Features(other_user).tables)
-
     replacement = render("replacement", show)
     assert "HOT NEW RELEASE" not in replacement
     for table in Features(replacement).tables:
@@ -249,6 +258,32 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert "HOT NEW RELEASE" not in quiet and "popcorn.gif" not in quiet
     quiet_tables = Features(quiet).tables
     assert len(quiet_tables) == 2 and all("solid #e5a00d" in table["table"]["style"] for table in quiet_tables)
+    disabled = render("disabled", dict(movie, Enabled=False))
+    assert not Features(disabled).tables and "pick-clapper.gif" not in disabled and "HOT NEW RELEASE" in disabled
+
+    if smoke:
+        assert_welcome(movie)
+        batch = render("batch-stable", movie, mode="SendTestAll")
+        assert len(batch) == 6
+        state_markers = (
+            "WELCOME ABOARD", "WELCOME ABOARD", "WELCOME ABOARD",
+            "YOU CLOCKED", "QUIET IN THIS SECTOR", "STATS ARE WARMING UP",
+        )
+        for index, (cids, parts) in enumerate(batch):
+            assert "icon_pick_clapper" in cids and "icon_pick_star" in cids and "pick_poster" in cids
+            assert state_markers[index] in parts["text/html"]
+            assert plain_card in parts["text/plain"] and "The Odyssey" in parts["text/plain"]
+        return
+
+    if engine == "windows" or shutil.which("magick") or shutil.which("identify"):
+        assert any(attr.get("src", "").endswith(f"pick_logo_{MOVIE}.png") for _, attr in tables[0]["elements"]), "readable PNG logo missing"
+    assert any(attr.get("class") == "design-mobile-banner" for _, attr in tables[1]["elements"])
+    for path in (work / engine / "stacked").glob("preview-all-0[1-6]-*.html"):
+        assert len(Features(path.read_text(encoding="utf-8-sig")).tables) == 2
+
+    other_user = render("other-recipient", movie, user="2")
+    assert "recipient-watched" not in str(Features(other_user).tables)
+
     quiet_stacked = render("quiet-stacked", dict(movie, StackedBorderOpacity=0), scenario="quiet")
     assert "popcorn.gif" in quiet_stacked
     transparent = Features(quiet_stacked).tables
@@ -258,7 +293,6 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert len(custom_tables) == 2 and all("rgba(179,109,241,0.6)" in table["table"]["style"] for table in custom_tables)
 
     unavailable_states = [
-        ("disabled", dict(movie, Enabled=False), None),
         ("blank", dict(movie, Selection=None), None),
         ("excluded", movie, ["20"]),
         ("archived", choice("9800", "movie", "98"), ["10", "20", "98"]),
@@ -302,6 +336,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         assert cids["pick_logo"].get_content_type() == "image/png"
     assert text_parts["text/html"].count('src="cid:icon_pick_star"') == 8
     assert "Beverly’s Pick of the Week" in text_parts["text/plain"]
+    assert plain_card in text_parts["text/plain"]
     assert "94%" in text_parts["text/plain"] and "97%" in text_parts["text/plain"]
     assert "★★★★☆" in text_parts["text/plain"] and "4 out of 5" not in text_parts["text/plain"]
     assert text_parts["text/plain"].index("The Odyssey") < text_parts["text/plain"].index("HOT NEW RELEASE")
@@ -328,9 +363,23 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", action="append", choices=ENGINES, required=True)
-    parser.add_argument("--keep", type=Path, help="Retain virtual renderer artifacts for inspection")
+    parser.add_argument("--app-root", type=Path, help="Verify an extracted package payload for one engine")
+    parser.add_argument("--legacy-card", action="store_true", help="Use the plain custom-card format supported by older releases")
+    parser.add_argument("--keep", type=Path, help="Retain fixture artifacts in a new or empty directory")
     parser.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.app_root is not None:
+        if len(args.engine) != 1:
+            parser.error("--app-root requires exactly one --engine")
+        args.app_root = args.app_root.resolve()
+        assets = "assets-default" if ENGINES[args.engine[0]][2] else "assets"
+        if not all((args.app_root / name).is_file() for name in ("TautWeekly.ps1", "config.example.json")) or not (args.app_root / assets).is_dir():
+            parser.error("--app-root must contain the selected engine's packaged renderer, configuration example, and assets")
+    if args.keep is not None:
+        args.keep = args.keep.resolve()
+        if args.keep.exists() and (not args.keep.is_dir() or any(args.keep.iterdir())):
+            parser.error("--keep must be a new or empty directory")
 
     with ExitStack() as stack:
         work = args.keep or Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="tautweekly-pick-")))
@@ -348,7 +397,8 @@ def main():
         ))
         smtp_port = int(smtp.rsplit(":", 1)[-1])
         for engine in args.engine:
-            run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive, args.smoke)
+            run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive,
+                       smoke=args.smoke, app_root=args.app_root, legacy_card=args.legacy_card)
             print(f"[PASS] Pick of the Week: {engine}", flush=True)
         if args.keep:
             print(f"Fixture artifacts: {work}", flush=True)

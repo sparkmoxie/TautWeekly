@@ -24,7 +24,16 @@ function Test-UnixTextReleasePath {
     $name = [IO.Path]::GetFileName($normalized)
     $extension = [IO.Path]::GetExtension($name).ToLowerInvariant()
     return $extension -in @('.sh','.command','.ps1','.psm1','.yml','.yaml','.json','.md','.html','.css','.js','.py','.txt','.xml','.service','.example') -or
-        $name -in @('Dockerfile','.dockerignore','LICENSE','tautweekly')
+        $name -in @('Dockerfile','.dockerignore','LICENSE','tautweekly','tautweekly-funnel')
+}
+
+function Test-UnixReleaseShellPath([string]$EntryPath) {
+    return $EntryPath -match '\.(?:sh|command)$|(?:^|/)app/bin/tautweekly-funnel$|(?:^|/)(?:rc\.d/)?tautweekly$'
+}
+
+function Test-UnixReleaseExecutablePath([string]$EntryPath) {
+    return (Test-UnixReleaseShellPath $EntryPath) -or
+        $EntryPath -match '(?:^|/)manager/tautweekly-manager-linux-(?:amd64|arm64)$'
 }
 
 function Get-ZipEntrySha256([IO.Compression.ZipArchiveEntry]$Entry) {
@@ -337,6 +346,7 @@ $expected = [ordered]@{
         'TautWeekly-linux/app/Runtime-Logs.ps1',
         'TautWeekly-linux/app/bin/run-as-user.sh',
         'TautWeekly-linux/app/bin/run-mode.sh',
+        'TautWeekly-linux/app/bin/tautweekly-funnel',
         'TautWeekly-linux/app/bin/run-script.sh',
         'TautWeekly-linux/app/manager-assets/tautweekly-social-preview.jpg',
         'TautWeekly-linux/app/product-branding/favicon.ico',
@@ -366,6 +376,7 @@ $expected = [ordered]@{
         'TautWeekly-freebsd-podman/app/Runtime-Logs.ps1',
         'TautWeekly-freebsd-podman/app/bin/run-as-user.sh',
         'TautWeekly-freebsd-podman/app/bin/run-mode.sh',
+        'TautWeekly-freebsd-podman/app/bin/tautweekly-funnel',
         'TautWeekly-freebsd-podman/app/bin/run-script.sh',
         'TautWeekly-freebsd-podman/app/product-branding/favicon.ico',
         'TautWeekly-freebsd-podman/app/product-branding/tautweekly-app-icon-128.png',
@@ -518,9 +529,7 @@ foreach ($archiveName in $expected.Keys) {
             foreach ($entry in $archive.Entries) {
                 if ([string]::IsNullOrEmpty($entry.Name)) { continue }
                 $entryPath = $entry.FullName.Replace('\', '/')
-                $isExecutable = $entryPath -match '\.sh$' -or
-                    $entryPath -match '/manager/tautweekly-manager-linux-(?:amd64|arm64)$' -or
-                    $entryPath -match '/(?:rc\.d/)?tautweekly$'
+                $isExecutable = Test-UnixReleaseExecutablePath $entryPath
                 $rawAttributes = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$entry.ExternalAttributes), 0)
                 $unixMode = ($rawAttributes -shr 16) -band 0xffff
                 $expectedMode = if ($isExecutable) { 0x81ed } else { 0x81a4 }
@@ -845,11 +854,7 @@ foreach ($tarArchive in $tarArchives) {
             $tarModes[$line.Substring($pathOffset).TrimEnd('/')] = $line.Substring(0, 10)
         }
     }
-    $requiredExecutables = @($tarEntries | Where-Object {
-        $_ -match '\.sh$' -or
-        $_ -match '/manager/tautweekly-manager-linux-(?:amd64|arm64)$' -or
-        $_ -match '/(?:rc\.d/)?tautweekly$'
-    })
+    $requiredExecutables = @($tarEntries | Where-Object { Test-UnixReleaseExecutablePath $_ })
     foreach ($requiredExecutable in $requiredExecutables) {
         Assert-True ($tarModes.ContainsKey($requiredExecutable)) "$($tarArchive.Name) has no mode metadata for $requiredExecutable."
         Assert-True ($tarModes[$requiredExecutable] -match '^-rwxr-xr-x$') "$($tarArchive.Name) does not mark $requiredExecutable executable (mode $($tarModes[$requiredExecutable]))."
@@ -875,7 +880,7 @@ foreach ($tarArchive in $tarArchives) {
         })
         $unixScripts = @($files | Where-Object {
             $relativePath = $_.FullName.Substring($packageRoot.Length).TrimStart('\', '/').Replace('\', '/')
-            $relativePath -match '\.sh$' -or $relativePath -match '^(?:rc\.d/)?tautweekly$'
+            Test-UnixReleaseShellPath $relativePath
         })
         foreach ($unixScript in $unixScripts) {
             $relativePath = $unixScript.FullName.Substring($packageRoot.Length).TrimStart('\', '/').Replace('\', '/')

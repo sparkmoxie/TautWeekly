@@ -138,6 +138,10 @@ def classify_path(raw_path: str) -> dict[str, bool]:
     if path == ".github/workflows/pages.yml":
         enable(result, "pages")
         return result
+    if path in {".github/workflows/published-smoke.yml", "scripts/test-published-windows-upgrade.ps1"}:
+        # Manual diagnostics against public release bytes never publish or
+        # participate in PR, main, or tag validation.
+        return result
     if path.startswith(".github/workflows/") or path.startswith(".github/actions/"):
         enable_all_validation(result)
         enable(result, "pages")

@@ -397,7 +397,7 @@ function embeddedRuntimeLabel() {
 }
 
 function configFieldIsHidden(field) {
-  return field.type === "asset-id" || guidedConfigFields.has(field.name) || (isServiceRuntime() && field.name === "ScheduledTaskName");
+  return ["asset-id", "rich-document"].includes(field.type) || guidedConfigFields.has(field.name) || (isServiceRuntime() && field.name === "ScheduledTaskName");
 }
 
 function packageKind() {
@@ -1088,6 +1088,7 @@ function renderConfig() {
   }
   for (const field of config.fields) {
     if (isServiceRuntime() && field.name === "ScheduledTaskName") continue;
+    if (field.name === "CustomTextCardDocument") continue;
     const card = document.createElement("article");
     card.className = `config-field${field.secret ? " secret" : ""}`;
     const label = document.createElement("small");
@@ -1107,6 +1108,7 @@ function renderConfigEditor() {
   clearConfigErrors();
   clearAllRevealedSecrets();
   clearHouseholdPrimary();
+  destroyRichCardEditor();
   sections.replaceChildren();
   setChip("config-chip", titleCase(editor.state), editor.state === "ready" ? "good" : editor.valid ? "neutral" : "bad");
   form.hidden = !editor.valid;
@@ -1151,7 +1153,8 @@ function renderConfigEditor() {
     input.type = "hidden";
     input.id = `config-${field.name}`;
     input.name = field.name;
-    input.value = ["user-email-map", "user-bcc-map"].includes(field.type)
+    input.value = field.type === "rich-document" ? JSON.stringify(field.value ?? null)
+      : ["user-email-map", "user-bcc-map"].includes(field.type)
       ? JSON.stringify(field.value && typeof field.value === "object" && !Array.isArray(field.value) ? field.value : {})
       : Array.isArray(field.value) ? field.value.join(", ") : field.value ?? "";
     sections.append(input);
@@ -2056,6 +2059,11 @@ function createConfigControl(field) {
       input.append(option);
     }
     control.append(input);
+  } else if (field.name === "CustomTextCardBody" && window.TautWeeklyRichCard && window.Squire && window.DOMPurify) {
+    const rich = window.TautWeeklyRichCard.create(field, configEditorValue("CustomTextCardDocument"), createMaterialIcon);
+    activeRichCardEditor = rich;
+    input = rich.fallback;
+    control.append(rich.element, input, rich.documentValue);
   } else if (field.type === "textarea") {
     input = document.createElement("textarea");
     input.rows = 6;
@@ -2179,6 +2187,7 @@ function createConfigControl(field) {
     const help = document.createElement("span");
     help.className = "config-help";
     help.textContent = field.help;
+    help.id = `config-help-${field.name}`;
     control.append(help);
   }
   const error = document.createElement("span");
@@ -2459,6 +2468,13 @@ function configInputType(type) {
   return "text";
 }
 
+let activeRichCardEditor;
+
+function destroyRichCardEditor() {
+  activeRichCardEditor?.destroy();
+  activeRichCardEditor = null;
+}
+
 function collectConfigSaveRequest() {
   const values = {};
   const secrets = {};
@@ -2476,7 +2492,7 @@ function collectConfigSaveRequest() {
       values[field.name] = input.value === "" ? null : Number(input.value);
     } else if (field.type === "pick-stars") {
       values[field.name] = Number(input.value);
-    } else if (field.type === "pick-selection") {
+    } else if (field.type === "pick-selection" || field.type === "rich-document") {
       values[field.name] = JSON.parse(input.value);
     } else if (field.type === "string-list" || field.type === "email-list") {
       values[field.name] = input.value.split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
@@ -2773,28 +2789,34 @@ async function recoverPendingPreviewsFromChoices(expectedAuthenticationEpoch = a
   }
 }
 
-function customTextCardBodyMissing() {
-  return Boolean(byId("config-CustomTextCardEnabled")?.checked && !byId("config-CustomTextCardBody")?.value.trim());
+function customTextCardBodyError() {
+  if (activeRichCardEditor?.error) return activeRichCardEditor.error;
+  const body = byId("config-CustomTextCardBody")?.value || "";
+  const bodyHasText = window.TautWeeklyRichCard?.hasText(body) ?? Boolean(body.trim());
+  if (byId("config-CustomTextCardEnabled")?.checked && !bodyHasText) {
+    return "Card body text is required when the custom text card is enabled.";
+  }
+  return "";
 }
 
 function updateConfigSaveAvailability() {
   const button = byId("config-save-button");
   if (!button) return;
-  const missing = customTextCardBodyMissing();
+  const message = customTextCardBodyError();
   const enabled = Boolean(byId("config-CustomTextCardEnabled")?.checked);
-  const input = byId("config-CustomTextCardBody");
+  const input = activeRichCardEditor?.textbox || byId("config-CustomTextCardBody");
   const control = document.querySelector('[data-config-field="CustomTextCardBody"]');
   const error = byId("config-error-CustomTextCardBody");
-  button.disabled = button.dataset.busy === "true" || missing;
+  button.disabled = button.dataset.busy === "true" || Boolean(message);
   if (input) {
-    input.required = enabled;
-    input.setAttribute("aria-required", String(enabled));
+    if (input instanceof HTMLTextAreaElement) input.required = enabled;
+    if (input.getAttribute("aria-required") !== String(enabled)) input.setAttribute("aria-required", String(enabled));
   }
-  if (missing && error) {
-    error.textContent = "Card body text is required when the custom text card is enabled.";
+  if (message && error) {
+    error.textContent = message;
     error.dataset.liveValidation = "true";
-    input?.setAttribute("aria-invalid", "true");
-    if (input) input.dataset.liveValidation = "true";
+    if (input && input.getAttribute("aria-invalid") !== "true") input.setAttribute("aria-invalid", "true");
+    if (input && input.dataset.liveValidation !== "true") input.dataset.liveValidation = "true";
     control?.classList.add("invalid");
   } else if (error?.dataset.liveValidation === "true") {
     error.textContent = "";
@@ -2824,7 +2846,7 @@ function savedWithoutVerificationMessage(plan) {
 
 async function submitConfig(event) {
   event.preventDefault();
-  if (customTextCardBodyMissing()) {
+  if (customTextCardBodyError()) {
     updateConfigSaveAvailability();
     return;
   }
@@ -2895,10 +2917,12 @@ function showConfigErrors(message, fields = {}, scroll = true) {
     const field = state.editor.fields.find((candidate) => candidate.name === name);
     item.textContent = `${field?.label || name}: ${fields[name]}`;
     list.append(item);
-    const controlName = name === "CustomTextCardTitleGif" ? "CustomTextCardTitle" : name;
+    const controlName = name === "CustomTextCardTitleGif" ? "CustomTextCardTitle"
+      : name === "CustomTextCardDocument" ? "CustomTextCardBody" : name;
     const control = document.querySelector(`[data-config-field="${CSS.escape(controlName)}"]`);
     control?.classList.add("invalid");
-    const input = name === "PickOfTheWeekSelection" ? byId("pick-search-text") : byId(`config-${name}`);
+    const input = name === "PickOfTheWeekSelection" ? byId("pick-search-text")
+      : controlName === "CustomTextCardBody" && activeRichCardEditor ? activeRichCardEditor.textbox : byId(`config-${name}`);
     input?.setAttribute("aria-invalid", "true");
     const error = byId(`config-error-${controlName}`);
     if (error) error.textContent = fields[name];
@@ -2911,7 +2935,7 @@ function clearConfigErrors() {
   byId("config-errors").hidden = true;
   byId("config-error-list").replaceChildren();
   document.querySelectorAll("[data-config-field]").forEach((control) => control.classList.remove("invalid"));
-  document.querySelectorAll("[data-config-field] input, [data-config-field] select, [data-config-field] textarea").forEach((input) => input.removeAttribute("aria-invalid"));
+  document.querySelectorAll("[data-config-field] input, [data-config-field] select, [data-config-field] textarea, [data-config-field] [role=textbox]").forEach((input) => input.removeAttribute("aria-invalid"));
   document.querySelectorAll(".config-field-error").forEach((error) => { error.textContent = ""; });
 }
 
@@ -4903,6 +4927,8 @@ async function logout() {
 
 function showAuthentication() {
   authenticationEpoch += 1;
+  destroyRichCardEditor();
+  byId("config-sections").replaceChildren();
   clearHouseholdPrimary();
   byId("household-copy-list").replaceChildren();
   applicationRefreshPromise = null;

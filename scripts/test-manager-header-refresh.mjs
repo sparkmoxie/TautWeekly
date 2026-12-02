@@ -115,6 +115,7 @@ function createHarness({
   const pairForm = { hidden: true };
   const loginForm = { hidden: true };
   const loginPassword = { focus() { events.push("auth:focus"); } };
+  const configSections = { replaceChildren() { events.push("auth:config-clear"); } };
   const discoveryLibraries = { replaceChildren() { events.push("auth:libraries-clear"); } };
   const discoveryUsers = { replaceChildren() { events.push("auth:users-clear"); } };
   const managedUserDeliveryList = { replaceChildren() { events.push("auth:managed-users-clear"); } };
@@ -179,6 +180,7 @@ function createHarness({
     setSwappingButtonText() { events.push("discovery:button"); },
     stopUpdateInstallPolling() { events.push("install-poll:stop"); },
     clearAllRevealedSecrets() { events.push("secrets:clear"); },
+    destroyRichCardEditor() { events.push("auth:config-editor-destroy"); },
     clearHouseholdPrimary() { events.push("household-primary:clear"); },
     closeSecretRevealDialog() { events.push("secret-dialog:close"); },
     concealMaskedInputs() { events.push("secrets:conceal"); },
@@ -199,6 +201,7 @@ function createHarness({
       if (id === "pair-form") return pairForm;
       if (id === "login-form") return loginForm;
       if (id === "login-password") return loginPassword;
+      if (id === "config-sections") return configSections;
       if (id === "discovery-libraries") return discoveryLibraries;
       if (id === "discovery-users") return discoveryUsers;
       if (id === "household-copy-list") return managedUserDeliveryList;

@@ -86,6 +86,7 @@ def main() -> int:
     parser.add_argument("--forbid-plain", action="append", default=[])
     parser.add_argument("--require-html-after", action="append", default=[])
     parser.add_argument("--require-cid-sha256", action="append", default=[])
+    parser.add_argument("--require-related-cid-type", action="append", default=[])
     parser.add_argument("--require-cid-png-dimensions", action="append", default=[])
     parser.add_argument("--require-html-between", action="append", default=[])
     parser.add_argument("--forbid-html-between", action="append", default=[])
@@ -113,6 +114,19 @@ def main() -> int:
     for cid in referenced_cids:
         if len(cid_parts.get(cid, [])) != 1:
             raise AssertionError(f"broken or duplicated HTML CID reference: {cid}")
+
+    related_parts = {
+        id(child)
+        for parent in message.walk() if parent.get_content_type() == "multipart/related"
+        for child in parent.iter_parts()
+    }
+    for specification in args.require_related_cid_type:
+        cid, separator, media_type = specification.partition("=")
+        if not separator or not media_type or cid not in referenced_cids:
+            raise AssertionError(f"invalid or unreferenced related-resource requirement: {specification}")
+        part, = cid_parts[cid]
+        if id(part) not in related_parts or part.get_content_type() != media_type:
+            raise AssertionError(f"CID {cid} was not embedded as a related {media_type} resource")
 
     # Watched resources are linked only when used. Verify exact approved bytes
     # whenever rendered, and require no unused watched MIME parts otherwise.

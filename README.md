@@ -53,8 +53,8 @@ their normal Manager access paths differ as described below.
 Manager release updates:
 
 - An optional custom text card before the newsletter release-count/date block,
-  with configurable border color/opacity, optional title and subheading, and a
-  required plain-text body when enabled.
+  with labeled links, body formatting, and local inline images. Its title,
+  subheading, and border are optional. [Try the editor](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
 - Optional public HTTPS administration through password-gated **Tailscale
   Funnel** on every maintained package, so an ordinary remote browser needs no
   VPN client. Native packages use fixed host adapters; container/NAS, macOS,

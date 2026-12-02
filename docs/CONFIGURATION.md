@@ -283,6 +283,16 @@ and backups are no longer needed.
 
 ## Optional custom text card
 
+Open **Config → Custom text card** to put an announcement before the release
+counts in welcome and weekly newsletters. Type in **Card body** and use the
+toolbar to add bold, italics, color, one of three text sizes, paragraph
+alignment, or an emoji. Select text and use the link button or **Ctrl+K**
+(**Command+K** on macOS) to give it a destination. Choose an existing link
+to edit or remove it. The editor supports undo, redo, clear formatting, and
+pasting text with supported formatting.
+
+[Try two labeled links in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
+
 | Key | Default | Accepted range | Purpose |
 |---|---:|---:|---|
 | `CustomTextCardEnabled` | `false` | Boolean | Places the custom card before the newsletter title/date block; disabling hides it without clearing saved content |
@@ -291,7 +301,8 @@ and backups are no longer needed.
 | `CustomTextCardTitle` | empty | 0-120 characters | Optional gold uppercase label at the Welcome Aboard title size |
 | `CustomTextCardTitleGif` | `none` | `celebrate`, `construction`, `rocket`, `tickets`, `warning`, `alert`, or `none` | Optional packaged GIF appended to a non-empty rendered title |
 | `CustomTextCardSubheading` | empty | 0-200 characters | Optional large white heading |
-| `CustomTextCardBody` | empty | 1-2000 characters when enabled | Required plain-text body when the card is enabled |
+| `CustomTextCardBody` | empty | Up to 2,000 characters | Literal body for text-only cards and compatibility fallback for formatted cards |
+| `CustomTextCardDocument` | unset | Versioned document set by Manager | Optional structured body with text runs, paragraph alignment, named links, and local images |
 
 The Manager balances the card layout when either optional heading is omitted.
 Saving the card disabled retains its title, GIF, subheading, body, border color,
@@ -304,13 +315,22 @@ stored asset ID never changes the title text. Delivered HTML places the
 allowlisted GIF immediately after the uppercase title at 18×18 pixels using a
 selected-only `image/gif` CID; previews use the byte-identical packaged asset.
 If the ID or asset is missing or unsafe, rendering continues with no GIF.
-Line breaks are preserved. Values remain plain text and are HTML-escaped before
-rendering, so configured content cannot become executable markup. The card is
-included in normal and welcome HTML newsletters, the plain-text alternative,
-and generated previews. Enabling the card with an empty or whitespace-only
-body blocks validation, save, and verification in both the browser and Manager
-API. Existing configurations remain disabled by default and do not need to add
-these keys; a missing title-GIF key means `none`.
+
+The body supports absolute HTTP and HTTPS links. Select a local PNG, JPEG,
+or GIF with the image button and enter a short description. A card accepts up
+to three distinct images, each up to 128 KiB and 2,048 pixels on either
+axis. Image content is stored with the private configuration. The HTML
+email references only images used in that message by content ID. The
+plain-text alternative spells out link destinations and includes image
+descriptions. Generated previews use local assets.
+
+TautWeekly escapes text and builds email markup from the saved formatting.
+Existing text-only cards preserve their literal text and line breaks, including
+Markdown-like and HTML-looking text. To edit the plain body directly in
+`config.json`, omit `CustomTextCardDocument` or set it to `null`.
+An enabled card needs text or a valid described image. Empty or
+whitespace-only text blocks validation, save, and verification. The
+card starts disabled when these keys are absent.
 
 ## Pick of the Week
 

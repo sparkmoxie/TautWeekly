@@ -199,6 +199,162 @@
 .pick-border { min-inline-size: 0; gap: .85rem; margin: .85rem 0 0; padding: 0; border: 0; background: none; }
 .pick-fields:not(:disabled) .pick-border:disabled { opacity: .57; }
 .pick-editor .config-field-error:empty { display: none; }
+
+.rich-card {
+  min-width: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: #0b0c0c;
+}
+.rich-card:focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(229, 160, 13, .12);
+}
+.config-control.invalid .rich-card { border-color: rgba(255, 122, 114, .65); }
+.rich-card-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .2rem .38rem;
+  padding: .32rem .42rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 8px 8px 0 0;
+  background: var(--surface-raised);
+}
+.rich-card-tools {
+  display: flex;
+  align-items: center;
+  gap: .08rem;
+  padding-right: .38rem;
+  border-right: 1px solid var(--line-strong);
+}
+.rich-card-tools:last-child {
+  padding-right: 0;
+  border-right: 0;
+}
+.rich-card button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 33px;
+  min-height: 33px;
+  padding: .15rem .3rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-size: .72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.rich-card button .ui-icon {
+  width: 17px;
+  height: 17px;
+}
+.rich-card button:hover:not(:disabled) {
+  color: var(--text);
+  background: rgba(255, 255, 255, .06);
+}
+.rich-card button:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: 1px;
+}
+.rich-card button:is([aria-pressed=true], [aria-expanded=true], .rich-card-active) {
+  color: var(--gold-bright);
+  border-color: rgba(229, 160, 13, .25);
+  background: var(--gold-soft);
+}
+.rich-card button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+.rich-card-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .38rem .6rem;
+  padding: .55rem .65rem;
+  border-bottom: 1px solid var(--line);
+}
+.rich-card-panel[hidden] { display: none; }
+.rich-card-panel label {
+  display: flex;
+  flex: 1 1 210px;
+  flex-direction: column;
+  gap: .25rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .7rem;
+}
+.config-control .rich-card-panel label input {
+  min-height: 35px;
+  padding: .4rem .52rem;
+  font: inherit;
+  font-size: .8rem;
+}
+.rich-card-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.rich-card-panel button,
+.rich-card-panel-actions button {
+  padding-inline: .55rem;
+  border-color: var(--line-strong);
+}
+.rich-card-panel-actions button:first-child {
+  color: var(--gold-bright);
+  border-color: rgba(229, 160, 13, .25);
+  background: var(--gold-soft);
+}
+.rich-card-panel-error {
+  order: 1;
+  width: 100%;
+  color: var(--danger);
+  font-size: .68rem;
+}
+.rich-card-panel-error:empty { display: none; }
+.rich-card-editor {
+  min-height: 125px;
+  max-height: 410px;
+  resize: vertical;
+  overflow: auto;
+  padding: .72rem .8rem;
+  color: var(--text);
+  outline: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rich-card-editor a { color: #72aef7; text-decoration: underline; cursor: text; }
+.rich-card .rich-card-color-e5a00d { color: #e5a00d; }
+.rich-card .rich-card-color-72aef7 { color: #72aef7; }
+.rich-card .rich-card-color-82d5a5 { color: #82d5a5; }
+.rich-card .rich-card-color-f99ca5 { color: #f99ca5; }
+.rich-card .rich-card-color-c8adff { color: #c8adff; }
+.rich-card-size-sm { font-size: 11px; }
+.rich-card-size-md { font-size: 13px; }
+.rich-card-size-lg { font-size: 16px; }
+.rich-card-align-center { text-align: center; }
+.rich-card-align-right { text-align: right; }
+.rich-card-editor .rich-card-image {
+  display: inline-block;
+  max-width: 100%;
+  min-height: 1.25em;
+  padding: .1em .4em;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--surface-raised);
+  font: inherit;
+  vertical-align: middle;
+}
+@media (pointer: coarse) {
+  .rich-card button { min-width: 38px; min-height: 38px; }
+  .config-control .rich-card-panel label input { font-size: 1rem; }
+}
 @media (max-width: 620px) {
   .pick-media { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-areas: "lookup lookup" "art current" "status status" "heading heading"; gap: .5rem .75rem; }
   .pick-controls { display: contents; }

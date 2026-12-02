@@ -2,6 +2,11 @@
 
 (() => {
   const media = (name) => `media/${name}`;
+  const cardImageSources = window.TautWeeklyCustomCardDemo.createImageSources(() =>
+    window.dispatchEvent(new Event("demo-card-images-ready")));
+  window.addEventListener?.("pagehide", (event) => {
+    if (!event.persisted) cardImageSources.sync(null);
+  });
   let releaseScenario = "new";
   const sampleViewer = { name: "Demo Viewer", movies: ["Spider-Man: Brand New Day", "Hadestown: The Musical"] };
   const hasWatchedMovie = (item, state) => state.watchedHistory && state.viewer.movies.includes(item.title);
@@ -222,14 +227,20 @@
     const input = (name) => document.getElementById(`config-${name}`);
     const enabledInput = input("CustomTextCardEnabled");
     const enabled = enabledInput ? enabledInput.checked : true;
-    const body = String(input("CustomTextCardBody")?.value ?? "A synthetic announcement for local assessment.").trim();
+    const body = String(input("CustomTextCardBody")?.value ?? "A synthetic announcement for local assessment.");
+    let richBody = null;
+    try {
+      richBody = JSON.parse(input("CustomTextCardDocument")?.value || "null");
+    } catch {
+      // Ignore a malformed demonstration value and render the literal body.
+    }
     const colorValue = String(input("CustomTextCardBorderColor")?.value ?? "#72aef7");
     const color = /^#[0-9a-f]{6}$/i.test(colorValue) ? colorValue : "#72aef7";
     const opacity = Math.max(0, Math.min(100, Number(input("CustomTextCardBorderOpacity")?.value ?? 34)));
     const requestedTitleGifID = String(input("CustomTextCardTitleGif")?.value ?? "none");
     const titleGifID = Object.hasOwn(titleGifAssets, requestedTitleGifID) ? requestedTitleGifID : "none";
     return {
-      enabled: enabled && body !== "",
+      enabled: enabled && body.trim() !== "",
       color,
       opacity,
       title: String(input("CustomTextCardTitle")?.value ?? "CUSTOM TITLE").trim(),
@@ -237,16 +248,18 @@
       titleGifFile: titleGifAssets[titleGifID],
       subheading: String(input("CustomTextCardSubheading")?.value ?? "Custom subheading").trim(),
       body,
+      richBody,
     };
   }
 
   function customTextCard() {
     const card = customTextCardValues();
+    cardImageSources.sync(card.enabled ? card.richBody : null);
     if (!card.enabled) return "";
     const titleGif = card.title && card.titleGifFile ? `<img class="custom-title-gif" src="${media(card.titleGifFile)}" width="18" height="18" alt="" style="vertical-align:-4px;margin-left:6px">` : "";
     const title = card.title ? `<div class="custom-title">${esc(card.title.toUpperCase())}${titleGif}</div>` : "";
     const subheading = card.subheading ? `<div class="custom-subheading" style="padding-top:${card.title ? 6 : 0}px">${esc(card.subheading)}</div>` : "";
-    const body = esc(card.body).replace(/\r\n?|\n/g, "<br>");
+    const body = window.TautWeeklyCustomCardDemo.renderBody(card.richBody, card.body, cardImageSources);
     const border = card.opacity === 0 ? "border:0" : `border-color:${card.color}${Math.round(card.opacity * 2.55).toString(16).padStart(2, "0")}`;
     return `<section class="panel custom-text-card${card.title || card.subheading ? "" : " no-heading"}" style="${border}">${title}${subheading}<div class="custom-body">${body}</div></section>`;
   }
@@ -341,7 +354,11 @@
   window.TautWeeklyPreviewDemo = {
     picks,
     signature() {
-      return JSON.stringify({ releaseScenario, card: customTextCardValues(), pick: pickValues(), settings: newsletterSettings(), viewer: selectedViewer().name });
+      const { richBody, ...card } = customTextCardValues();
+      cardImageSources.sync(card.enabled ? richBody : null);
+      const paragraphs = richBody?.version === 1 ? richBody.paragraphs : null;
+      return JSON.stringify({ releaseScenario, card, paragraphs, images: cardImageSources.revision,
+        pick: pickValues(), settings: newsletterSettings(), viewer: selectedViewer().name });
     },
     setReleaseScenario(value) {
       if (!["new", "tv-only", "quiet", "empty"].includes(value)) throw new Error("Unknown fictional release scenario.");

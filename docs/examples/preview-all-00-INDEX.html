@@ -48,7 +48,7 @@
   </header>
 
   <section class="intro">
-    <div class="eyebrow">TAUTWEEKLY EMAIL STATES &bull; v0.29.0 PICK OF THE WEEK</div>
+    <div class="eyebrow">TAUTWEEKLY EMAIL STATES &bull; v0.30.0</div>
     <h1>The real email layout, across every state.</h1>
     <p>Go ahead, shrink my window.</p>
     <div class="privacy">DEMO VIEWER · DEMO SERVER · NO PLEX TOKEN · SYNTHETIC WATCH COUNTS</div>
@@ -66,6 +66,7 @@
   </main>
 
   <script src="pick-feature-samples.js"></script>
+  <script src="../gui-preview/custom-card-demo.js"></script>
   <script>
   (()=>{"use strict";
     const asset=name=>`../gui-preview/media/${name}`;
@@ -99,7 +100,9 @@
       {id:"pick-replacement",n:"13",name:"Pick · main feature",description:"A TV recommendation takes the feature slot and uses the gold border.",activity:"itemized",mode:"new",pickSample:"replacement"},
       {id:"pick-quiet",n:"14",name:"Pick · quiet week",description:"The pick keeps its gold border when no automatic feature is available.",activity:"quiet",mode:"latest",pickSample:"quiet-no-automatic"},
       {id:"pick-disabled",n:"15",name:"Pick · disabled",description:"The newsletter shows its automatic feature.",activity:"itemized",mode:"new",pickSample:"disabled"},
-      {id:"pick-unavailable",n:"16",name:"Pick · unavailable",description:"When Plex can no longer verify the pick, the automatic feature appears.",activity:"itemized",mode:"new",pickSample:"disabled"}
+      {id:"pick-unavailable",n:"16",name:"Pick · unavailable",description:"When Plex can no longer verify the pick, the automatic feature appears.",activity:"itemized",mode:"new",pickSample:"disabled"},
+      {id:"custom-text-card",n:"17",name:"Rich custom text card",description:"Two named links share a centered announcement above the release counts.",activity:"itemized",mode:"new",customCard:true},
+      {id:"custom-text-card-stacked",n:"18",name:"Rich card · with Pick",description:"A welcome message, announcement, and stacked Pick of the Week each keep their own place.",recent:true,activity:"itemized",mode:"new",customCard:true,pickSample:"stacked"}
     ];
     let active=0,offset=0,showAll=false;
     const esc=value=>String(value).replace(/[&<>\"]/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'\"':"&quot;"})[char]);
@@ -119,6 +122,12 @@
       if(!state.recent)return "";
       const copy=state.welcomeOnly?"Your access to DEMO SERVER is live. Grab the remote — you’re cleared for departure.":"Your access to DEMO SERVER is live. This is your first Friday drop — new releases are below, and your private watch readout will come online as you stream.";
       return `<tr><td class="pad" style="padding:4px 20px 26px"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#181818;border:1px solid #e5a00d;border-radius:10px;border-collapse:separate"><tr><td style="padding:20px 22px"><div style="font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.4px"><span style="display:inline-block;vertical-align:middle">WELCOME ABOARD</span><img src="${asset("welcome.gif")}" width="18" height="18" alt="Welcome aboard" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px"></div><div style="padding-top:7px;font-size:22px;line-height:1.2;color:#fff;font-weight:800">Access granted, Demo Viewer.</div><div style="padding-top:7px;font-size:13px;line-height:1.5;color:#9b9b9b">${copy}</div></td></tr></table></td></tr>`;
+    }
+
+    function customCardBlock(){
+      const demo=window.TautWeeklyCustomCardDemo;
+      const body=demo.renderBody(demo.sample(),demo.plainBody);
+      return `<tr><td class="pad" style="padding:4px 20px 18px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#181818;border:1px solid rgba(114,174,247,.34);border-radius:10px;border-collapse:separate"><tr><td style="padding:20px 22px"><div style="font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.4px">SERVER NOTES<img src="${asset("tickets.gif")}" width="18" height="18" alt="" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px"></div><div style="padding-top:6px;font-size:22px;line-height:1.2;color:#fff;font-weight:800">Requests and service updates</div><div style="padding-top:6px;font-size:13px;line-height:1.5;color:#9b9b9b">${body}</div></td></tr></table></td></tr>`;
     }
 
     function watchedTitle(item,state){
@@ -252,12 +261,13 @@
         const countMeta=releaseLine?`<div style="${padding}font-size:12px;color:#e5a00d;font-weight:800;letter-spacing:.8px">${releaseLine}</div>`:"";
         return `${countMeta}<div style="padding-top:6px;font-size:12px;color:#666">July 31 – August 6, 2026</div>`;
       };
-      const headerMeta=(!state.recent&&!state.welcomeOnly)?releaseMeta("padding-top:10px;"):"";
-      const movedMeta=(state.recent||state.welcomeOnly)?`<tr><td class="pad" style="padding:0 20px 18px">${releaseMeta("")}</td></tr>`:"";
+      const showSeparateMeta=state.recent||state.welcomeOnly||state.customCard;
+      const headerMeta=showSeparateMeta?"":releaseMeta("padding-top:10px;");
+      const movedMeta=showSeparateMeta?`<tr><td class="pad" style="padding:0 20px 18px">${releaseMeta("")}</td></tr>`:"";
       const footer=(state.recent||state.welcomeOnly)?"":`<tr><td class="pad" align="center" style="padding:12px 20px 26px;color:#5f5f5f;font-size:11px;line-height:1.5">Your watch recap is generated privately from DEMO SERVER history.<br>Your viewing recap can also go to any eligible household copy addresses your server admin set up for you.<br>The server-wide Binge Champion summary shares watch time, total plays, and nonzero counts of unique movies and TV shows. The episode total appears when more than one episode qualifies. The champion remains anonymous.</td></tr>`;
       const featureRows=state.pickSample?window.tautWeeklyPickSamples[state.pickSample]:heroBlock(state,hero);
       const shownMovies=state.pickSample==="replacement"?[hero,...releaseMovies]:releaseMovies;
-      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${movedMeta}${featureRows}${releaseBlocks(state,shownMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
+      return `${preheader}<div class="email-stage"><table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#0f0f0f"><tr><td align="center" style="padding:28px 10px"><table class="container" width="640" cellspacing="0" cellpadding="0" border="0" style="width:640px;max-width:640px"><tr><td class="pad" style="padding:0 20px 18px"><div style="font-size:13px;font-weight:800;letter-spacing:2px;color:#e5a00d">PLEX</div><div style="padding-top:8px;font-size:30px;line-height:1.15;font-weight:800;color:#fff">Hey Demo Viewer,</div><div style="padding-top:8px;font-size:15px;line-height:1.55;color:#a9a9a9">${intro}</div>${headerMeta}</td></tr>${welcomeBlock(state)}${state.customCard?customCardBlock():""}${movedMeta}${featureRows}${releaseBlocks(state,shownMovies,releaseTv)}${statsBlock(state)}${state.recent||state.welcomeOnly?welcomeInfo():""}${complementaryFooterBlock(state)}<tr><td class="pad" align="center" style="padding:8px 20px 18px"><a href="https://app.plex.tv/desktop/" style="display:inline-block;background:#e5a00d;color:#111;text-decoration:none;font-size:14px;font-weight:800;padding:13px 24px;border-radius:7px">Open Plex</a></td></tr>${footer}</table></td></tr></table></div>`;
     }
 
     function nav(){document.getElementById("states").innerHTML=states.map((state,index)=>`<button class="state" type="button" data-index="${index}" aria-selected="${index===active&&!showAll}"><b>${state.n}</b>${state.name}</button>`).join("")}

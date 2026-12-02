@@ -1,0 +1,393 @@
+name: Published release smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact published stable tag (vMAJOR.MINOR.PATCH).
+        required: true
+        type: string
+      previous_release_tag:
+        description: Optional earlier published tag for Windows upgrade and portable migration.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: published-release-smoke-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify public archives and identify the published image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      version: ${{ steps.release.outputs.version }}
+      previous-version: ${{ steps.release.outputs.previous_version }}
+      renderer-hash: ${{ steps.packages.outputs.renderer_hash }}
+      image-index: ${{ steps.image.outputs.index }}
+      image-amd64: ${{ steps.image.outputs.amd64 }}
+      image-arm64: ${{ steps.image.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the exact stable release and download every asset
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+        run: |
+          verify_tag() {
+            local tag="$1" revision
+            [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || return 64
+            revision="$(git rev-parse --verify "refs/tags/$tag^{commit}")" || return
+            git merge-base --is-ancestor "$revision" refs/remotes/origin/main || return
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+              jq -e --arg tag "$tag" '.tagName == $tag and .isDraft == false and .isPrerelease == false' >/dev/null || return
+            printf '%s\n' "$revision"
+          }
+          commit="$(verify_tag "$RELEASE_TAG")"
+          version="${RELEASE_TAG#v}"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+          printf 'commit=%s\nversion=%s\n' "$commit" "$version" >>"$GITHUB_OUTPUT"
+          printf 'Release %s from commit %s.\n' "$RELEASE_TAG" "$commit" >>"$GITHUB_STEP_SUMMARY"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            previous_commit="$(verify_tag "$PREVIOUS_TAG")"
+            [[ "$previous_commit" != "$commit" ]]
+            git merge-base --is-ancestor "$previous_commit" "$commit"
+            [[ "$(printf '%s\n' "$RELEASE_TAG" "$PREVIOUS_TAG" | sort -V | head -n 1)" == "$PREVIOUS_TAG" ]]
+            gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/previous-windows" \
+              --pattern SHA256SUMS.txt --pattern TautWeekly-Setup.exe --pattern TautWeekly-windows.zip
+            (
+              cd "$RUNNER_TEMP/previous-windows" || exit
+              grep -E '  TautWeekly-(Setup\.exe|windows\.zip)$' SHA256SUMS.txt | sha256sum --strict -c -
+              test -f TautWeekly-Setup.exe
+              test -f TautWeekly-windows.zip
+              [[ "$(grep -cE '  TautWeekly-(Setup\.exe|windows\.zip)$' SHA256SUMS.txt)" == 2 ]]
+            )
+            printf 'previous_version=%s\n' "${PREVIOUS_TAG#v}" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.release.outputs.commit }}
+          persist-credentials: false
+      - name: Check the tagged release contract and all published checksums
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        shell: pwsh
+        run: |
+          ./scripts/validate-release-history.ps1 -Version $env:RELEASE_VERSION
+          ./scripts/test-release-artifacts.ps1 -DistPath (Join-Path $env:RUNNER_TEMP 'published')
+      - name: Test integrity, version identity, and packaged Compose variants
+        id: packages
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          dist="$RUNNER_TEMP/published"
+          for file in "$dist"/*.zip; do unzip -tq "$file"; done
+          for file in "$dist"/*.tar.gz; do
+            tar -tzf "$file" >/dev/null
+            package="$(basename "$file" .tar.gz)"
+            tar -xOzf "$file" "$package/RELEASE-METADATA.txt" |
+              grep -Fx "Repository version: $RELEASE_VERSION"
+          done
+          bash scripts/test-packaged-compose.sh "$dist"
+          renderer_hash() {
+            tar -xOzf "$dist/$1.tar.gz" "$1/app/TautWeekly.ps1" | sha256sum | cut -d ' ' -f 1
+          }
+          hash="$(renderer_hash TautWeekly-linux)"
+          for package in TautWeekly-nas-docker TautWeekly-mac-docker TautWeekly-freebsd-podman; do
+            [[ "$(renderer_hash "$package")" == "$hash" ]]
+          done
+          printf 'renderer_hash=%s\n' "$hash" >>"$GITHUB_OUTPUT"
+      - name: Resolve the public multiarch tag to immutable digests
+        id: image
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          repository=ghcr.io/sparkmoxie/tautweekly
+          manifest="$RUNNER_TEMP/published-image.json"
+          docker buildx imagetools inspect "$repository:$RELEASE_VERSION" --format '{{json .Manifest}}' >"$manifest"
+          index="$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest")"
+          jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]' "$manifest"
+          for architecture in amd64 arm64; do
+            digest="$(jq -er --arg arch "$architecture" '.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest | select(test("^sha256:[a-f0-9]{64}$"))' "$manifest")"
+            jq -e --arg digest "$digest" 'any(.manifests[]; .annotations["vnd.docker.reference.type"] == "attestation-manifest" and .annotations["vnd.docker.reference.digest"] == $digest)' "$manifest"
+            printf '%s=%s\n' "$architecture" "$digest" >>"$GITHUB_OUTPUT"
+            printf -- '- linux/%s %s@%s\n' "$architecture" "$repository" "$digest" >>"$GITHUB_STEP_SUMMARY"
+          done
+          printf 'index=%s\n' "$index" >>"$GITHUB_OUTPUT"
+          printf -- '- Published index %s@%s\n' "$repository" "$index" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-published-release
+          path: |
+            ${{ runner.temp }}/published/TautWeekly-Setup.exe
+            ${{ runner.temp }}/published/TautWeekly-windows.zip
+            ${{ runner.temp }}/published/TautWeekly-linux.tar.gz
+            ${{ runner.temp }}/published/TautWeekly-nas-docker.tar.gz
+            ${{ runner.temp }}/published/TautWeekly-mac-docker.tar.gz
+            ${{ runner.temp }}/published/TautWeekly-mac-docker.zip
+            ${{ runner.temp }}/published/TautWeekly-freebsd-podman.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.previous_version != ''
+        with:
+          name: verified-previous-windows
+          path: |
+            ${{ runner.temp }}/previous-windows/TautWeekly-Setup.exe
+            ${{ runner.temp }}/previous-windows/TautWeekly-windows.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  windows:
+    name: Windows published Setup and portable migration
+    needs: verify
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-published-release
+          path: dist
+      - name: Install, upgrade, and remove the verified published bytes
+        shell: powershell
+        run: .\scripts\test-windows-installer.ps1
+      - uses: actions/download-artifact@v4
+        if: needs.verify.outputs.previous-version != ''
+        with:
+          name: verified-previous-windows
+          path: previous-windows
+      - uses: actions/checkout@v6
+        with:
+          path: smoke-harness
+          persist-credentials: false
+      - name: Upgrade installed and portable copies across the published tags
+        if: needs.verify.outputs.previous-version != ''
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          PREVIOUS_VERSION: ${{ needs.verify.outputs.previous-version }}
+        shell: powershell
+        run: |
+          .\smoke-harness\scripts\test-published-windows-upgrade.ps1 -PreviousDistPath previous-windows -DistPath dist -PreviousVersion $env:PREVIOUS_VERSION -Version $env:RELEASE_VERSION
+      - name: Render and send synthetic messages using the published Windows ZIP
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        shell: powershell
+        run: |
+          $extracted = Join-Path $env:RUNNER_TEMP 'windows-published'
+          Expand-Archive -LiteralPath dist/TautWeekly-windows.zip -DestinationPath $extracted
+          $arguments = @('-B', 'smoke-harness/scripts/test-pick-newsletter.py', '--smoke', '--engine', 'windows', '--app-root', (Join-Path $extracted 'TautWeekly-windows'))
+          if ([version]$env:RELEASE_VERSION -lt [version]'0.30.0') { $arguments += '--legacy-card' }
+          python @arguments
+
+  native-and-oci:
+    name: Native Linux and OCI boot · ${{ matrix.architecture }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      TAUTWEEKLY_EXPECTED_IMAGE_VERSION: ${{ needs.verify.outputs.version }}
+      TAUTWEEKLY_TEST_PLATFORM: linux/${{ matrix.architecture }}
+      PLATFORM_DIGEST: ${{ matrix.architecture == 'amd64' && needs.verify.outputs.image-amd64 || needs.verify.outputs.image-arm64 }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-published-release
+          path: dist
+      - name: Boot the published native Linux Manager
+        run: bash scripts/test-linux-manager-package.sh
+      - name: Boot published NAS, Unraid, and desktop profiles by digest
+        env:
+          RELEASE_COMMIT: ${{ needs.verify.outputs.commit }}
+          ARCHIVE_RENDERER_HASH: ${{ needs.verify.outputs.renderer-hash }}
+        run: |
+          image="ghcr.io/sparkmoxie/tautweekly@$PLATFORM_DIGEST"
+          docker pull --platform "$TAUTWEEKLY_TEST_PLATFORM" "$image"
+          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
+          [[ "$revision" == "$RELEASE_COMMIT" ]]
+          running_hash="$(docker run --rm --network none --entrypoint /usr/bin/sha256sum "$image" /opt/tautweekly/TautWeekly.ps1 | cut -d ' ' -f 1)"
+          [[ "$running_hash" == "$ARCHIVE_RENDERER_HASH" ]]
+          for profile in server nas unraid desktop mac-registry; do
+            bash scripts/test-container-image.sh "$image" '' "$profile"
+          done
+      - name: Boot the published NAS archive's host-wrapper fallback
+        run: |
+          tar -xzf dist/TautWeekly-nas-docker.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/TautWeekly-nas-docker" || exit
+          [[ "$(docker compose config --images)" == "ghcr.io/sparkmoxie/tautweekly:$TAUTWEEKLY_EXPECTED_IMAGE_VERSION" ]]
+          export TAUTWEEKLY_IMAGE="ghcr.io/sparkmoxie/tautweekly@$PLATFORM_DIGEST"
+          PUID="$(id -u)"
+          PGID="$(id -g)"
+          export PUID PGID
+          trap 'docker compose down --volumes --timeout 10' EXIT
+          ./tautweekly.sh up
+          for attempt in {1..60}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8787/health/live; then break; fi
+            if [[ "$attempt" == 60 ]]; then docker compose logs --tail 40; exit 1; fi
+            sleep 1
+          done
+          [[ "$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/v1/capabilities)" == 401 ]]
+          docker compose exec -T tautweekly /opt/tautweekly/bin/tautweekly-manager version |
+            grep -Fx "TautWeekly Manager $TAUTWEEKLY_EXPECTED_IMAGE_VERSION"
+      - name: Build and boot the actual Mac fallback archive in a Docker Linux guest
+        run: |
+          tar -xzf dist/TautWeekly-mac-docker.tar.gz -C "$RUNNER_TEMP"
+          bash scripts/test-container-image.sh "tautweekly-mac-published-smoke:$TAUTWEEKLY_EXPECTED_IMAGE_VERSION" "$RUNNER_TEMP/TautWeekly-mac-docker" mac
+      - uses: actions/checkout@v6
+        if: matrix.architecture == 'amd64'
+        with:
+          path: smoke-harness
+          persist-credentials: false
+      - name: Render and send synthetic messages using the published native Linux TAR
+        if: matrix.architecture == 'amd64'
+        run: |
+          tar -xzf dist/TautWeekly-linux.tar.gz -C "$RUNNER_TEMP"
+          options=()
+          if [[ "$(printf '%s\n' 0.30.0 "$TAUTWEEKLY_EXPECTED_IMAGE_VERSION" | sort -V | head -n 1)" != 0.30.0 ]]; then
+            options+=(--legacy-card)
+          fi
+          python3 -B smoke-harness/scripts/test-pick-newsletter.py --smoke --engine nas \
+            --app-root "$RUNNER_TEMP/TautWeekly-linux/app" "${options[@]}"
+
+  mac-host:
+    name: macOS host wrappers · ${{ matrix.runner }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-published-release
+          path: dist
+      - name: Exercise the published archive’s host command entry point
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          tar -xzf dist/TautWeekly-mac-docker.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/TautWeekly-mac-docker" || exit
+          for launcher in tautweekly.sh mac-install.sh mac-update.sh check-release.sh; do
+            test -x "$launcher"
+            /bin/bash -n "$launcher"
+          done
+          ./tautweekly.sh help | grep -F 'TautWeekly for Plex Mac Portable commands'
+          ./tautweekly.sh help | grep -F 'manager-bootstrap'
+          IFS=. read -r major minor _ <<<"$RELEASE_VERSION"
+          if (( major > 0 || minor >= 30 )); then
+            unzip -q "$GITHUB_WORKSPACE/dist/TautWeekly-mac-docker.zip" -d "$RUNNER_TEMP/mac-zip"
+            zip_package="$RUNNER_TEMP/mac-zip/TautWeekly-mac-docker"
+            test -x "$zip_package/INSTALL-MAC.command"
+            test -x "$zip_package/app/bin/tautweekly-funnel"
+          elif [[ "$RELEASE_VERSION" == 0.29.0 ]]; then
+            echo '::notice::v0.29.0 Mac ZIP launcher mode is a known historical issue. The TAR launcher is tested.'
+          fi
+          printf 'macOS wrappers ran on %s. Docker Linux guest checks run in the native Linux and OCI jobs.\n' "$(uname -m)" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v6
+        if: matrix.runner == 'macos-15'
+        with:
+          path: smoke-harness
+          persist-credentials: false
+      - name: Render and send synthetic messages using the published macOS TAR
+        if: matrix.runner == 'macos-15'
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          options=()
+          IFS=. read -r major minor _ <<<"$RELEASE_VERSION"
+          if (( major == 0 && minor < 30 )); then options+=(--legacy-card); fi
+          python3 -B smoke-harness/scripts/test-pick-newsletter.py --smoke --engine mac \
+            --app-root "$RUNNER_TEMP/TautWeekly-mac-docker/app" "${options[@]}"
+
+  freebsd:
+    name: FreeBSD 15.1 amd64 VM · published Podman installer and service
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-published-release
+          path: dist
+      - name: Boot the published release under FreeBSD Podman
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+          IMAGE_INDEX: ${{ needs.verify.outputs.image-index }}
+          IMAGE_AMD64: ${{ needs.verify.outputs.image-amd64 }}
+        with:
+          release: '15.1'
+          arch: x86_64
+          copyback: false
+          envs: RELEASE_VERSION IMAGE_INDEX IMAGE_AMD64
+          run: |
+            set -eu
+            freebsd-version
+            test "$(uname -m)" = amd64
+            test "$(id -u)" = 0
+            pkg install -y podman-suite bash curl
+            if ! mount | grep -q ' on /dev/fd '; then mount -t fdescfs fdesc /dev/fd; fi
+            storage=/usr/local/etc/containers/storage.conf
+            if [ ! -f "$storage" ]; then cp "$storage.sample" "$storage"; fi
+            sed -i '' 's/^[[:space:]]*driver[[:space:]]*=.*/driver = "vfs"/' "$storage"
+            grep -F 'driver = "vfs"' "$storage"
+            egress="$(route -n get default | awk '/interface:/ {print $2}')"
+            printf '%s\n' "$egress" | grep -Eq '^[a-z][a-z0-9]*[0-9]$'
+            # NAT and loopback redirect anchors from the FreeBSD OCI handbook.
+            cat >/etc/pf.conf <<EOF
+            nat on $egress inet from <cni-nat> to any -> ($egress)
+            rdr-anchor "cni-rdr/*"
+            nat-anchor "cni-rdr/*"
+            table <cni-nat>
+            EOF
+            service pf onestatus >/dev/null 2>&1 || service pf onestart
+            pfctl -f /etc/pf.conf
+            sysctl net.pf.filter_local=1 net.inet.ip.forwarding=1
+            tar -xzf dist/TautWeekly-freebsd-podman.tar.gz
+            cd TautWeekly-freebsd-podman
+            trap 'service tautweekly onestop >/dev/null 2>&1 || true' EXIT
+            ./install-freebsd.sh
+            /usr/local/sbin/tautweekly status
+            status="$(curl -fsS --max-time 10 http://127.0.0.1:8787/health/live)"
+            test -n "$status"
+            test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/api/v1/capabilities)" = 401
+            running_image="$(podman inspect --format '{{.Image}}' tautweekly)"
+            running_digest="$(podman image inspect --format '{{.Digest}}' "$running_image")"
+            case "$running_digest" in "$IMAGE_INDEX"|"$IMAGE_AMD64") ;; *) echo "Unexpected running image digest: $running_digest" >&2; exit 1 ;; esac
+            test "$(podman exec tautweekly /opt/tautweekly/bin/tautweekly-manager version)" = "TautWeekly Manager $RELEASE_VERSION"
+            test ! -e /var/db/tautweekly/config.json
+            service tautweekly stop
+            test "$(podman inspect --format '{{.State.Running}}' tautweekly)" = false

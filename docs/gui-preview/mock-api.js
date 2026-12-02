@@ -2,8 +2,10 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.29.0";
-  const PREVIOUS_VERSION = "0.28.2";
+  const DEMO_VERSION = "0.30.0";
+  const PREVIOUS_VERSION = "0.29.0";
+  const customCardDemo = window.TautWeeklyCustomCardDemo;
+  const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
     windows: { runtimeMode: "windows", runtimeProfile: "native-windows", packageKind: "windows-installer", label: "Windows", packageLabel: "Windows package" },
     nas: { runtimeMode: "nas", runtimeProfile: "server", packageKind: "container-compose", label: "NAS / Docker", packageLabel: "Server Docker Compose" },
@@ -112,10 +114,11 @@
     field("CustomTextCardEnabled", "Enable custom text card", "Custom text card", "boolean", true, { help: "When enabled, the synthetic card appears before the newsletter release-count and date block in every state." }),
     field("CustomTextCardBorderColor", "Border color", "Custom text card", "color", "#72aef7", { help: "Choose the card accent color. Border opacity controls whether it is visible." }),
     field("CustomTextCardBorderOpacity", "Border opacity", "Custom text card", "range", 34, { min: 0, max: 100, help: "Set to 0% for no border." }),
-    field("CustomTextCardTitle", "Optional title", "Custom text card", "text", "CUSTOM TITLE", { max: 120, help: "Gold uppercase label using the Welcome Aboard title size." }),
-    field("CustomTextCardTitleGif", "Optional title GIF", "Custom text card", "asset-id", "none", { help: "A safe local asset ID stored separately from the title text." }),
-    field("CustomTextCardSubheading", "Optional subheading", "Custom text card", "text", "Custom subheading", { max: 200, help: "Large white heading using the Welcome Aboard heading size." }),
-    field("CustomTextCardBody", "Card body (required when enabled)", "Custom text card", "textarea", "A synthetic announcement for local assessment.\nLine breaks remain plain text and no service is contacted.", { max: 2000, help: "Plain text only. Line breaks are preserved and HTML is always escaped." }),
+    field("CustomTextCardTitle", "Optional title", "Custom text card", "text", showCustomCardDemo ? "SERVER NOTES" : "CUSTOM TITLE", { max: 120, help: "Gold uppercase label using the Welcome Aboard title size." }),
+    field("CustomTextCardTitleGif", "Optional title GIF", "Custom text card", "asset-id", showCustomCardDemo ? "tickets" : "none", { help: "Optional bundled GIF displayed beside the title." }),
+    field("CustomTextCardSubheading", "Optional subheading", "Custom text card", "text", showCustomCardDemo ? "Requests and service updates" : "Custom subheading", { max: 200, help: "Large white heading using the Welcome Aboard heading size." }),
+    field("CustomTextCardBody", "Card body (required when enabled)", "Custom text card", "textarea", showCustomCardDemo ? customCardDemo.plainBody : "A synthetic announcement for local assessment.\nLine breaks remain plain text and no service is contacted.", { max: 2000, help: "Format the card body, add named links, or insert a local image." }),
+    field("CustomTextCardDocument", "Card body formatting", "Custom text card", "rich-document", showCustomCardDemo ? customCardDemo.sample() : null),
     field("PickOfTheWeekEnabled", "Enable Pick of the Week", pickGroup, "boolean", false),
     field("PickOfTheWeekStack", "Also show Hot New Release or Trending below my pick", pickGroup, "boolean", true),
     field("PickOfTheWeekSelection", "Plex movie or TV show", pickGroup, "pick-selection", null),
@@ -431,7 +434,7 @@
       exists: true,
       valid: true,
       state: "ready",
-      fields: editorFields.map((item) => ["secret", "user-email-map", "user-bcc-map"].includes(item.type)
+      fields: editorFields.filter((item) => item.type !== "rich-document").map((item) => ["secret", "user-email-map", "user-bcc-map"].includes(item.type)
         ? { name: item.name, type: "secret", secret: { configured: true } }
         : { name: item.name, type: item.type, value: item.value }),
     };
@@ -739,7 +742,7 @@
     if (path === "/api/v1/config") {
       if (method === "PUT") {
         const values = body.values || {};
-        const currentValue = (name) => values[name] ?? editorFields.find((item) => item.name === name)?.value;
+        const currentValue = (name) => Object.hasOwn(values, name) ? values[name] : editorFields.find((item) => item.name === name)?.value;
         const fields = {};
         if (currentValue("CustomTextCardEnabled") && !String(currentValue("CustomTextCardBody") || "").trim()) {
           fields.CustomTextCardBody = "Card body text is required when the custom text card is enabled.";

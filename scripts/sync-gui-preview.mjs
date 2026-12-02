@@ -29,11 +29,12 @@ export function generatedPreviewFiles(base = root) {
     .replace('aria-label="Refresh Manager and Tautulli choices. Check GitHub for updates when eligible."', 'aria-label="Refresh synthetic Manager, Tautulli choices, and update status"')
     .replaceAll("https://github.com/sparkmoxie/TautWeekly/releases", `../releases/v${version}.md`)
     .replace(/autocomplete="(?:current-password|new-password|one-time-code)"/g, 'autocomplete="off"');
-  html = replaceOnce(html, "<title>TautWeekly Manager</title>", `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  html = replaceOnce(html, "<title>TautWeekly Manager</title>", `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>TautWeekly Manager GUI Preview</title>
   <meta name="description" content="Current TautWeekly Manager features using fictional data only.">
   <link rel="canonical" href="https://sparkmoxie.github.io/TautWeekly/gui-preview/">`);
   html = replaceOnce(html, '<script src="update-ui.js" defer></script>', `<link rel="stylesheet" href="demo.css">
+  <script src="custom-card-demo.js" defer></script>
   <script src="mock-api.js" defer></script>
   <script src="rich-preview.js" defer></script>
   <script src="update-ui.js" defer></script>`);
@@ -64,6 +65,9 @@ export function generatedPreviewFiles(base = root) {
   }
   for (const name of ["pick-star.gif", "pick-clapper.gif", "rt_ripe.png", "rt_rotten.png", "rt_upright.png", "rt_spilled.png", "imdb.png"]) {
     output.set(demo + "media/" + name, fs.readFileSync(path.join(base, web + "media", name)));
+  }
+  for (const name of ["rich-card.js", "squire-2.4.11.min.js", "dompurify-3.5.0.min.js", "sha256-0.11.1.min.js"]) {
+    output.set(demo + name, fs.readFileSync(path.join(base, web + name)));
   }
   return output;
 }

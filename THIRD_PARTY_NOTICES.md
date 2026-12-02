@@ -50,7 +50,47 @@ and its use identifies the optional integration without implying endorsement.
 Homarr Labs Dashboard Icons is licensed under the
 [Apache License, Version 2.0](https://github.com/homarr-labs/dashboard-icons/blob/1cdb6d737c3623705109fb8f4aee890adab58d3b/LICENSE).
 
-The required license copy follows.
+## Custom Text Card editor
+
+The Manager and GUI Preview serve byte-identical browser builds from these
+pinned npm packages. Each entry lists the SHA-256 of the bundled JavaScript.
+
+| Package | Bundled browser asset | SHA-256 |
+| --- | --- | --- |
+| [Squire 2.4.11](https://www.npmjs.com/package/squire-rte/v/2.4.11) | `squire-2.4.11.min.js` (upstream `dist/squire.js`) | `c0d71ca85c640d2b4ed889b9188cd8ec203c2c7f36ff41a59503bd991ec457cc` |
+| [DOMPurify 3.5.0](https://www.npmjs.com/package/dompurify/v/3.5.0) | `dompurify-3.5.0.min.js` (upstream `dist/purify.min.js`) | `f69a46022ab1f53e969c8ebbca98172c8995785a9b3be72ea4a12d25b1a1bf67` |
+| [js-sha256 0.11.1](https://www.npmjs.com/package/js-sha256/v/0.11.1) | `sha256-0.11.1.min.js` (from upstream `build/sha256.min.js`) | `b0c3db7bc8b83fac1a608b85a7eba3a55fef5d9dcfa6c2fd4d040944640f5a47` |
+
+The bundled js-sha256 build removes the author contact address from its
+comment header. The unchanged upstream SHA-256 is
+`4b53da9acab6a5d4010107be2025002fe1a22da64804dd5200b46895cb899219`.
+
+DOMPurify is Copyright Cure53 and other contributors. TautWeekly distributes
+it under the Apache License, Version 2.0, reproduced below. The included build
+also carries the upstream dual-license notice.
+
+### Squire and js-sha256 MIT License
+
+    Squire Copyright © 2011–2023 by Neil Jenkins
+    js-sha256 Copyright (c) 2014-2025 Chen, Yi-Cyuan
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
 
 ### Apache License, Version 2.0
 

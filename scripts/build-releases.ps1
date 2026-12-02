@@ -382,7 +382,8 @@ function Write-ReleaseManifest {
 function Test-ReleaseExecutable {
     param([Parameter(Mandatory = $true)][string]$RelativePath)
     $normalized = $RelativePath.Replace('\','/')
-    return $normalized.EndsWith('.sh', [StringComparison]::OrdinalIgnoreCase) -or
+    return $normalized -match '\.(?:sh|command)$' -or
+        $normalized -ceq 'app/bin/tautweekly-funnel' -or
         $normalized -match '(?:^|/)manager/tautweekly-manager-linux-(?:amd64|arm64)$' -or
         $normalized -match '(?:^|/)(?:rc\.d/)?tautweekly$'
 }
@@ -393,7 +394,7 @@ function Test-UnixTextReleaseFile {
     $name = [IO.Path]::GetFileName($normalized)
     $extension = [IO.Path]::GetExtension($name).ToLowerInvariant()
     return $extension -in @('.sh','.command','.ps1','.psm1','.yml','.yaml','.json','.md','.html','.css','.js','.py','.txt','.xml','.service','.example') -or
-        $name -in @('Dockerfile','.dockerignore','LICENSE','tautweekly')
+        $name -in @('Dockerfile','.dockerignore','LICENSE','tautweekly','tautweekly-funnel')
 }
 
 function Convert-ToUnixLineEndings {

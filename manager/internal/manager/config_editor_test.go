@@ -475,7 +475,7 @@ func TestSaveConfigRejectsUnsafeOrOversizedButtonLabels(t *testing.T) {
 	}
 }
 
-func TestCustomTextCardValidationIsConditionalAndPlainTextOnly(t *testing.T) {
+func TestCustomTextCardValidationPreservesLegacyBody(t *testing.T) {
 	root := t.TempDir()
 	view := ReadConfigEditor(root)
 	request := validConfigSaveRequest(t, view)
@@ -494,7 +494,7 @@ func TestCustomTextCardValidationIsConditionalAndPlainTextOnly(t *testing.T) {
 		t.Fatalf("expected conditional body and color errors, got %v", fieldErrors)
 	}
 
-	request.Values["CustomTextCardBody"] = json.RawMessage("\"First line\\r\\nSecond <line> & safe\"")
+	request.Values["CustomTextCardBody"] = json.RawMessage(`"  **First line**\r\n\r\nSecond <line> & safe   "`)
 	request.Values["CustomTextCardBorderColor"] = json.RawMessage(`"#72aef7"`)
 	request.Values["CustomTextCardTitleGif"] = json.RawMessage(`"Celebrate"`)
 	request.Values["CustomTextCardBorderOpacity"] = json.RawMessage(`101`)
@@ -519,8 +519,8 @@ func TestCustomTextCardValidationIsConditionalAndPlainTextOnly(t *testing.T) {
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored["CustomTextCardEnabled"] != true || stored["CustomTextCardTitleGif"] != "celebrate" || stored["CustomTextCardBody"] != "First line\nSecond <line> & safe" {
-		t.Fatalf("custom text card values were not stored as normalized plain text: %#v", stored)
+	if stored["CustomTextCardEnabled"] != true || stored["CustomTextCardTitleGif"] != "celebrate" || stored["CustomTextCardBody"] != "  **First line**\r\n\r\nSecond <line> & safe   " {
+		t.Fatalf("custom text card values did not preserve the literal body: %#v", stored)
 	}
 }
 
