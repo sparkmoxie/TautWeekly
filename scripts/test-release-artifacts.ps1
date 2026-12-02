@@ -407,7 +407,14 @@ $expectedGifHashes = [ordered]@{}
 foreach ($asset in $gifManifest.assets) {
     $expectedGifHashes[$asset.name] = $asset.sha256.ToUpperInvariant()
 }
-Assert-True ($expectedGifHashes.Count -eq 32) 'Expected all 32 optimized GIFs in every release archive.'
+$canonicalGifNames = @(Get-ChildItem -LiteralPath (Join-Path $Root 'platforms/windows/assets') -Filter '*.gif' -File |
+    Select-Object -ExpandProperty Name | Sort-Object)
+$manifestGifNames = @($expectedGifHashes.Keys | Sort-Object)
+Assert-True ($manifestGifNames.Count -eq @($gifManifest.assets).Count -and
+    ($manifestGifNames -join '|') -ceq ($canonicalGifNames -join '|')) 'The GIF checksum manifest must identify every canonical GIF exactly once.'
+foreach ($pickGif in @('pick-clapper.gif', 'pick-star.gif')) {
+    Assert-True ($expectedGifHashes.Contains($pickGif)) "Required Pick of the Week asset is missing from the manifest: $pickGif"
+}
 foreach ($genreName in $expectedGenreHashes.Keys) {
     Assert-True ($expectedGifHashes[$genreName] -ceq $expectedGenreHashes[$genreName]) "Genre manifests disagree: $genreName"
 }

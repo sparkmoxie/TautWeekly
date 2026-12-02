@@ -20,6 +20,17 @@ function Get-RendererFunctionDefinition {
     return $definition.Extent.Text
 }
 
+function Get-RendererModeBody {
+    param([Management.Automation.Language.ScriptBlockAst]$Ast, [string]$Mode, [string]$Renderer)
+    $condition = '$Mode -eq "' + $Mode + '"'
+    $blocks = @($Ast.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.IfStatementAst]
+    }, $false) | ForEach-Object { $_.Clauses } | Where-Object { $_.Item1.Extent.Text -ceq $condition })
+    Assert-True ($blocks.Count -eq 1) "Missing or ambiguous $Mode lifecycle in $Renderer"
+    return $blocks[0].Item2.Extent.Text
+}
+
 $renderers = @(
     [PSCustomObject]@{ Path='platforms/windows/TautWeekly.ps1'; PreviewBase='../assets' },
     [PSCustomObject]@{ Path='platforms/nas-docker/app/TautWeekly.ps1'; PreviewBase='assets' },
@@ -304,8 +315,59 @@ foreach ($renderer in $renderers) {
     Assert-True ($source.Contains('$watchedSuffix = Get-RecipientWatchedPlainTextSuffix -Item $_')) "$($renderer.Path) omitted main movie-card plain-text status"
     Assert-True ($source.Contains('Cid = "recipient_watched"; MediaType = "image/png"')) "$($renderer.Path) omitted circular MIME registration"
     Assert-True ($source.Contains('Cid = "recipient_watched_desktop"; MediaType = "image/png"')) "$($renderer.Path) omitted desktop MIME registration"
-    Assert-True (([regex]::Matches($source, [regex]::Escape('Get-RecipientWatchedMovies -ExpectedUserId $user.UserId'))).Count -eq 3) "$($renderer.Path) omitted a recipient-state lifecycle"
-    Assert-True (([regex]::Matches($source, [regex]::Escape('-RecipientWatchedMovies $recipientWatchedMovies'))).Count -eq 16) "$($renderer.Path) omitted an HTML/plain lifecycle propagation"
+    $welcomeBody = Get-RendererModeBody -Ast $ast -Mode 'SendWelcome' -Renderer $renderer.Path
+    $recipientBody = Get-RendererFunctionDefinition -Ast $ast -Name 'Prepare-NewsletterRecipient' -Renderer $renderer.Path
+    $variantsBody = Get-RendererFunctionDefinition -Ast $ast -Name 'Build-AllEmailVariants' -Renderer $renderer.Path
+    foreach ($body in @($welcomeBody, $recipientBody, $variantsBody)) {
+        Assert-True ($body.Contains('$recipientWatchedMovies = Get-RecipientWatchedMovies -ExpectedUserId $user.UserId -Candidates')) "$($renderer.Path) lost exact-recipient collection in a render lifecycle"
+    }
+    $stateMember = '(?m)^\s*RecipientWatchedMovies\s*=\s*\$recipientWatchedMovies\s*$'
+    Assert-True ($welcomeBody -match $stateMember -and $recipientBody -match $stateMember) "$($renderer.Path) lost watched state in the welcome or weekly presentation"
+    $variants = @([regex]::Matches($variantsBody, '(?s)Key="([^"]+)"([^}]+)'))
+    Assert-True ($variants.Count -eq 6) "$($renderer.Path) omitted a preview lifecycle presentation"
+    foreach ($variant in $variants) {
+        Assert-True ($variant.Groups[2].Value -match $stateMember) "$($renderer.Path) omitted watched state from the $($variant.Groups[1].Value) presentation"
+    }
+    $renderCalls = @{
+        SendWelcome = 'Build-NewsletterContent -User $user -Presentation $welcomePresentation'
+        PreviewAll  = 'Build-NewsletterContent -User $bundle.User -Presentation $bundle.Variants[$i]'
+        SendTestAll = 'Build-NewsletterContent -User $bundle.User -Presentation $variant'
+        Preview     = 'Build-NewsletterContent -User $result.User -Presentation $result'
+        SendTest    = 'Build-NewsletterContent -User $result.User -Presentation $result'
+        SendAll     = 'Build-NewsletterContent -User $result.User -Presentation $result'
+    }
+    foreach ($mode in $renderCalls.Keys) {
+        $body = Get-RendererModeBody -Ast $ast -Mode $mode -Renderer $renderer.Path
+        Assert-True ($body.Contains($renderCalls[$mode])) "$($renderer.Path) dropped recipient presentation in $mode"
+    }
+
+    # Exercise the real shared builder with disjoint histories and assert both
+    # output formats receive the state belonging to the selected recipient.
+    Invoke-Expression (Get-RendererFunctionDefinition -Ast $ast -Name 'Build-NewsletterContent' -Renderer $renderer.Path)
+    function Build-NewsletterHtml {
+        param($User, $RecipientWatchedMovies)
+        [PSCustomObject]@{ User = $User; Watched = $RecipientWatchedMovies }
+    }
+    function Build-PlainText {
+        param($User, $RecipientWatchedMovies)
+        [PSCustomObject]@{ User = $User; Watched = $RecipientWatchedMovies }
+    }
+    $activeReleaseData = $activeHero = $topMovieGenre = $bingeChampion = $null
+    $trendingTitle = $startLabel = $endLabel = ''
+    $isQuietReleaseWeek = $false
+    foreach ($watchedState in @($state, $otherState)) {
+        $selectedUser = [PSCustomObject]@{ UserId = $watchedState.ExpectedUserId }
+        $presentation = [PSCustomObject]@{
+            Stats = $null; RecipientWatchedMovies = $watchedState; RecipientPlatform = $null
+            RecentAccess = $false; WelcomeOnly = $false; SystemWarmingUp = $false; PosterAssets = @()
+        }
+        $email = Build-NewsletterContent -User $selectedUser -Presentation $presentation -Pick $null -ImageMode Email
+        $preview = Build-NewsletterContent -User $selectedUser -Presentation $presentation -Pick $null -ImageMode Preview
+        foreach ($output in @($email.Html, $email.Plain, $preview.Html)) {
+            Assert-True ([object]::ReferenceEquals($output.User, $selectedUser) -and
+                [object]::ReferenceEquals($output.Watched, $watchedState)) "$($renderer.Path) lost or reused watched history in shared rendering"
+        }
+    }
 
     $script:HistoryFailure = $true
     $failedState = Get-RecipientWatchedMovies -ExpectedUserId '1'

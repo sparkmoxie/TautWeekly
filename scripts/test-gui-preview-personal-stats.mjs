@@ -117,11 +117,17 @@ assert.ok(gallery.tvCard({title:"Fictional fallback",poster:"local.jpg",episodes
 assert.ok(gallery.tvCard({title:"Fictional fallback",poster:"local.jpg",episodes:[],imdb:"8.1"}).includes(">8.1</span>"), "gallery lost no-episode IMDb fallback");
 assert.equal(gallery.asset("movies.gif"), "../gui-preview/media/movies.gif", "gallery uses remote or stale stock artwork");
 assert.ok(!gallerySource.includes("raw.githubusercontent.com"), "gallery still fetches bundled art from a separate source revision");
+for (const item of [...gallery.movies, ...gallery.shows]) {
+  for (const image of [item.poster, item.logo].filter(Boolean)) {
+    assert.match(image, /^\.\.\/gui-preview\/media\/[a-z0-9-]+\.(?:jpg|png)$/);
+    assert.ok(fs.existsSync(new URL(image, new URL("../docs/examples/", import.meta.url))), `Missing gallery artwork: ${image}`);
+  }
+}
 const galleryQuiet = gallery.states.find(({ id }) => id === "established-quiet");
 const galleryTvOnly = gallery.states.find(({ id }) => id === "tv-only-releases");
-assertReleaseLine(galleryNormal, "7 NEW MOVIES • 4 TV TITLES", "gallery mixed week");
+assertReleaseLine(galleryNormal, "4 NEW MOVIES • 4 TV TITLES", "gallery mixed week");
 assertReleaseLine(gallery.email(galleryTvOnly), "4 TV TITLES", "gallery TV-only week");
-assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE • 4 RECENT MOVIE RELEASES", "gallery quiet week");
+assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE • 3 RECENT MOVIE RELEASES", "gallery quiet week");
 gallery.movies.splice(1);
 assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE", "gallery Trending-only fallback");
 gallery.shows.splice(0);
