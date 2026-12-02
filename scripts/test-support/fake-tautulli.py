@@ -27,6 +27,14 @@ PICK_MOVIE = "9007199254740993"
 PICK_SHOW = "9007199254740995"
 PICK_SEASON = "9007199254740996"
 PICK_EPISODE = "9007199254740997"
+PICK_HERO_ARTWORK = {
+    "preferred-pick-art": {
+        "poster": "hadestown.jpg", "banner": "lioness.jpg", "logo": "the-odyssey-logo.png",
+    },
+    "fallback-pick-art": {
+        "poster": "the-odyssey.jpg", "banner": "spider-man-brand-new-day.jpg", "logo": "hadestown-logo.png",
+    },
+}
 PICK_MEDIA = {
     PICK_MOVIE: ("10", "movie", "The Odyssey", 2026, "the-odyssey.jpg"),
     PICK_SHOW: ("20", "show", "House of the Dragon", 2022, "house-of-the-dragon.jpg"),
@@ -1332,6 +1340,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def pick_fixture_mode(self) -> str | None:
+        missing_file = self.server.pick_missing_file
+        if missing_file is None:
+            return None
+        try:
+            return missing_file.read_text(encoding="ascii")
+        except FileNotFoundError:
+            return None
+
     def write_pick_metadata(self, items: list[dict[str, object]], section: str | None,
                             section_key: str | None = None, *, offset: int | None = None,
                             total: int | None = None, headers: dict[str, str] | None = None) -> None:
@@ -1369,10 +1386,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         wants_xml = self.headers.get("Accept", "").startswith("application/xml")
         missing_file = self.server.pick_missing_file
-        missing_mode = (
-            missing_file.read_text(encoding="ascii")
-            if missing_file is not None and missing_file.exists() else None
-        )
+        missing_mode = self.pick_fixture_mode()
         missing_movie = missing_mode == ""
         if path == "/identity":
             attrs = {"machineIdentifier": "fixture-current", "size": "0"}
@@ -1460,15 +1474,48 @@ class Handler(BaseHTTPRequestHandler):
                         section = "98"
                     if missing_mode == "png-pick-artwork":
                         item["Image"] = [{"type": "coverPoster", "url": item.pop("thumb")}]
+                    if missing_mode == "fallback-pick-art":
+                        item["Image"] = [
+                            {"type": "clearLogo", "url": "/library/metadata/9800/clearLogo/3000"},
+                            {"type": "clearLogo", "url": f"/library/metadata/{key}/clearLogo/2001"},
+                        ]
                 self.write_pick_metadata([item], section, section_key)
             elif parts[3] == "clearLogos":
-                if key == PICK_MOVIE:
+                if key == PICK_MOVIE and missing_mode != "fallback-pick-art":
                     self.write_xml(
                         '<MediaContainer size="1"><Photo selected="1" key="/virtual/pick-clear-logo.png" '
                         'thumb="/virtual/pick-clear-logo.png" /></MediaContainer>'
                     )
                 else:
                     self.write_xml('<MediaContainer size="0" />')
+            elif parts[3] == "images" and key == PICK_MOVIE and missing_mode == "fallback-pick-art":
+                self.write_xml(
+                    '<MediaContainer size="2"><Image type="clearLogo" url="/library/metadata/9800/clearLogo/3000" />'
+                    f'<Image type="clearLogo" url="/library/metadata/{key}/clearLogo/3000" /></MediaContainer>'
+                )
+            elif key == PICK_MOVIE and missing_mode in PICK_HERO_ARTWORK and len(parts) == 5:
+                if (parts[3], parts[4]) == ("clearLogo", "2001"):
+                    # PNG signature and beginning of IHDR, with no complete image.
+                    payload = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/png")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return True
+                essential_fallback = PICK_HERO_ARTWORK["fallback-pick-art"]
+                preferred = PICK_HERO_ARTWORK["preferred-pick-art"]
+                artwork = {
+                    ("thumb", "1000"): essential_fallback["poster"],
+                    ("art", "1000"): essential_fallback["banner"],
+                    ("thumb", "2000"): preferred["poster"],
+                    ("banner", "2000"): preferred["banner"],
+                    ("clearLogo", "3000"): essential_fallback["logo"],
+                }.get((parts[3], parts[4]))
+                if artwork:
+                    self.write_pick_image(artwork)
+                else:
+                    self.write_json({"error": "virtual artwork unavailable"}, status=404)
             elif media and parts[3] in ("art", "thumb"):
                 name = "the-odyssey-logo.png" if key == PICK_MOVIE and missing_mode == "png-pick-artwork" else media[-1]
                 self.write_pick_image(name)
@@ -1778,6 +1825,11 @@ class Handler(BaseHTTPRequestHandler):
         if command == "pms_image_proxy":
             rating_key = query.get("rating_key", "")
             if self.server.pick_fixtures:
+                fixture = self.pick_fixture_mode()
+                if fixture == "preferred-pick-art" and rating_key == PICK_MOVIE:
+                    art_kind = "banner" if query.get("img", "").endswith("/banner/2000") else "poster"
+                    self.write_pick_image(PICK_HERO_ARTWORK[fixture][art_kind])
+                    return
                 images = {
                     "selected-movie": "hadestown.jpg",
                     "quiet-trending-movie": "hadestown.jpg",
@@ -1921,6 +1973,10 @@ class Handler(BaseHTTPRequestHandler):
                 rows = []
             else:
                 rows = current_rows.get(section_id, current_rows["99"])
+            if self.server.pick_fixtures and section_id == "10" and self.pick_fixture_mode() == "preferred-pick-art":
+                pick = pick_metadata(PICK_MOVIE)
+                rows = [dict(row, rating_key=PICK_MOVIE, title=pick["title"], guid=pick["guid"],
+                             summary=pick["summary"]) if row["rating_key"] == "selected-movie" else row for row in rows]
             start = int(query.get("start", "0"))
             count = int(query.get("count", "100"))
             self.api_success({"recently_added": rows[start : start + count]})
@@ -1940,6 +1996,19 @@ class Handler(BaseHTTPRequestHandler):
         if command == "get_metadata":
             key = query.get("rating_key", "")
             scenario = self.current_scenario()
+            if self.server.pick_fixtures and key == PICK_MOVIE and self.pick_fixture_mode() in PICK_HERO_ARTWORK:
+                pick = pick_metadata(key)
+                self.api_success({
+                    "rating_key": key, "media_type": "movie", "section_id": "98" if self.pick_fixture_mode() == "fallback-pick-art" else "10",
+                    "guid": pick["guid"], "title": pick["title"], "year": str(pick["year"]), "summary": pick["summary"],
+                    "rating": "9.4", "rating_image": "rottentomatoes://image.rating.ripe",
+                    "audience_rating": "9.7", "audience_rating_image": "rottentomatoes://image.rating.upright",
+                    "genres": ["Adventure", "Fantasy"], "added_at": int(time.time()) - 120,
+                    "banner": f"/library/metadata/{key}/banner/2000",
+                    "thumb": f"/library/metadata/{key}/thumb/2000",
+                    "art": f"/library/metadata/{key}/art/1000",
+                })
+                return
             if scenario in ("quiet", "quiet-no-global-history"):
                 metadata = quiet_metadata_for_key(key)
                 if metadata is not None:

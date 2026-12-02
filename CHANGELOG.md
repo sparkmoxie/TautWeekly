@@ -6,6 +6,13 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.30.3] - 2026-12-02
+
+### Fixed
+
+- Use the Hot New Release and Trending email layout for Pick of the Week, including the uppercase heading, mobile caption above the card, desktop title logo or text, and mobile banner.
+- Prefer the selected Plex banner and poster and recover available title logos from Plex image metadata. Place the five stars and personal review in a full-width footer with a divider that follows the card’s border accent.
+
 ## [0.30.2] - 2026-12-02
 
 ### Fixed

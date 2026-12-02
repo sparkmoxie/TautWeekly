@@ -308,8 +308,16 @@ foreach ($renderer in $renderers) {
     if ($sharedDefinitions.ContainsKey('Footer')) {
         Assert-True ($footerDefinition -ceq $sharedDefinitions['Footer']) "$($renderer.Path) has footer markup drift"
     } else { $sharedDefinitions['Footer'] = $footerDefinition }
-    Assert-True ($source.Contains('$hotTitleWithStatus = Get-RecipientWatchedTitleHtml -EncodedTitle $hotTitle')) "$($renderer.Path) lost mobile hero placement"
-    Assert-True ($source.Contains('$hotPosterHtml = Get-RecipientWatchedDesktopHeroPosterHtml')) "$($renderer.Path) lost desktop hero placement"
+    $heroPath = Join-Path (Split-Path -Parent $path) 'Pick-Of-The-Week.ps1'
+    $heroAst = [Management.Automation.Language.Parser]::ParseFile($heroPath, [ref]$tokens, [ref]$parseErrors)
+    Assert-True ($parseErrors.Count -eq 0) "Parser errors prevent shared hero testing: $heroPath"
+    $hero = Get-RendererFunctionDefinition -Ast $heroAst -Name 'Get-NewsletterHeroHtml' -Renderer $heroPath
+    $pickHero = Get-RendererFunctionDefinition -Ast $heroAst -Name 'Get-PickOfTheWeekHtml' -Renderer $heroPath
+    Assert-True ($hero.Contains('Get-RecipientWatchedTitleHtml -EncodedTitle $title') -and $hero.Contains('>$mobileTitle</div>')) "$($renderer.Path) lost mobile hero placement"
+    Assert-True ($hero.Contains('Get-RecipientWatchedDesktopHeroPosterHtml') -and $hero -match '(?m)^\s+\$poster\s*$') "$($renderer.Path) lost desktop hero placement"
+    Assert-True ($source.Contains('Get-NewsletterHeroHtml -Item $hotItem -Art $designHero -RecipientWatchedMovies $RecipientWatchedMovies')) "$($renderer.Path) lost the automatic hero recipient state"
+    Assert-True ($pickHero.Contains('Get-PickRecipientWatchedState $RecipientWatchedMovies') -and
+        $pickHero.Contains('Get-NewsletterHeroHtml -Item $Pick.Item -Art $Pick.Art -RecipientWatchedMovies $watched')) "$($renderer.Path) lost the exact-GUID Pick hero recipient state"
     Assert-True (-not $source.Contains('$trendingTitleWithStatus')) "$($renderer.Path) marked compact footer Trending"
     Assert-True (-not $source.Contains('$trendWatchedSuffix')) "$($renderer.Path) marked compact footer Trending in plain text"
     Assert-True ($source.Contains('$watchedSuffix = Get-RecipientWatchedPlainTextSuffix -Item $_')) "$($renderer.Path) omitted main movie-card plain-text status"

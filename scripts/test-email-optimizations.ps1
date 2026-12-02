@@ -19,6 +19,8 @@ try {
             $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Root $relative), [ref]$tokens, [ref]$errors)
             Assert-True ($errors.Count -eq 0) "Parse failed: $relative"
             Invoke-Expression (Load-Function $ast 'Get-PosterPath')
+            Invoke-Expression (Load-Function $ast 'Get-OptionalStringProperty')
+            Invoke-Expression (Load-Function $ast 'Set-DesignHeroBackdrop')
             Invoke-Expression (Load-Function $ast 'Get-DesignHeroAssets')
             Invoke-Expression (Load-Function $ast 'Write-TautWeeklyStructuredResult')
             # Execute every writer rather than matching source whitespace: the
