@@ -71,10 +71,10 @@
       <div class="section-heading"><div><div class="eyebrow">Before installation</div><h2>A clear compatibility boundary</h2></div><p>This first FreeBSD track targets the host combination documented and testable today. It does not claim native PowerShell support.</p></div>
       <div class="guide-grid">
         <article class="guide-card"><b>01</b><h3>FreeBSD host</h3><p>Use FreeBSD 15.1 or newer on amd64 with a supported package repository and root access.</p></article>
-        <article class="guide-card"><b>02</b><h3>Linux container path</h3><p>The installer enables FreeBSD Linux emulation and the Podman service, then verifies the public OCI image can be pulled.</p></article>
-        <article class="guide-card"><b>03</b><h3>Network boundary</h3><p>Allow outbound access to GHCR, Tautulli, SMTP STARTTLS, and any optional Plex metadata endpoint.</p></article>
+        <article class="guide-card"><b>02</b><h3>Linux container path</h3><p>Use Podman with ocijail 0.5.0 or newer. The installer enables Linux emulation and the Podman service, then pulls the public OCI image.</p></article>
+        <article class="guide-card"><b>03</b><h3>Network boundary</h3><p>Allow outbound access to GHCR, Tautulli, SMTP STARTTLS, and optional Plex endpoints. Configure PF for host-loopback forwarding using the <a href="https://docs.freebsd.org/en/books/handbook/containers/">FreeBSD container networking guide</a>.</p></article>
       </div>
-      <div class="warning"><i>β</i><div><h3>Why this track is beta</h3><p>Static scripts, archive integrity, and the Linux OCI payload run in GitHub CI, but GitHub-hosted runners do not boot this FreeBSD service. Complete preview and TestEmail acceptance on the target host before scheduling.</p></div></div>
+      <div class="warning"><i>β</i><div><h3>Why this track is beta</h3><p>The published-package smoke test boots the service in a FreeBSD 15.1 VM. Complete preview and TestEmail acceptance on your host before scheduling.</p></div></div>
     </section>
 
     <section id="install" class="section searchable" data-search="download checksum sha256 extract install pkg podman setup">

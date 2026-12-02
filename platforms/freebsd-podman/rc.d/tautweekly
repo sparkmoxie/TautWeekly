@@ -17,17 +17,18 @@ restart_cmd="tautweekly_restart"
 
 load_rc_config "$name"
 : "${tautweekly_enable:=NO}"
-: "${tautweekly_env:=/usr/local/etc/tautweekly/tautweekly.env}"
+# Leave tautweekly_env and tautweekly_env_file to rc.subr.
+: "${tautweekly_settings_file:=/usr/local/etc/tautweekly/tautweekly.env}"
 
 tautweekly_load_env()
 {
-    if [ ! -r "$tautweekly_env" ]; then
-        echo "Required settings file is missing: $tautweekly_env" >&2
+    if [ ! -r "$tautweekly_settings_file" ]; then
+        echo "Required settings file is missing: $tautweekly_settings_file" >&2
         return 1
     fi
     # The file is root-owned mode 0600 and contains only service assignments.
     # shellcheck source=/dev/null
-    . "$tautweekly_env"
+    . "$tautweekly_settings_file"
     : "${TAUTWEEKLY_IMAGE:=ghcr.io/sparkmoxie/tautweekly:__TAUTWEEKLY_RELEASE_VERSION__}"
     : "${TAUTWEEKLY_RUNTIME_PROFILE:=server}"
     : "${TAUTWEEKLY_CONTAINER:=tautweekly}"
@@ -57,9 +58,11 @@ tautweekly_start()
     install -d -m 0700 -o "$TAUTWEEKLY_PUID" -g "$TAUTWEEKLY_PGID" "$TAUTWEEKLY_DATA_DIR"
     install -d -m 0700 -o root -g wheel "$TAUTWEEKLY_TAILSCALE_STATE_DIR"
     "$PODMAN" rm -f "$TAUTWEEKLY_CONTAINER" >/dev/null 2>&1 || true
+    # PowerShell's CoreCLR needs to lock a page in this jail.
     "$PODMAN" run --detach \
         --name "$TAUTWEEKLY_CONTAINER" \
         --os=linux \
+        --annotation 'org.freebsd.jail.allow.mlock=true' \
         --pull=never \
         --stop-timeout=1800 \
         --read-only \
