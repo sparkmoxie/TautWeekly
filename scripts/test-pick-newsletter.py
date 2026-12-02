@@ -414,7 +414,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     else:
         assert '<strong>Independent </strong>' in stacked[card:first_pick]
         assert 'href="https://status.example.test/"' in stacked[card:first_pick]
-    tables = assert_pick_display(stacked).tables
+    tables = (Features(stacked) if smoke else assert_pick_display(stacked)).tables
     assert len(tables) == 2, f"{engine}: both Pick variants are required (see {work})"
     for table in tables:
         assert "rgba(114,174,247,0.34)" in table["table"]["style"]
@@ -432,7 +432,8 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert "border:1px solid #e5a00d;" in automatic_border(stacked)
     replacement = render("replacement", show)
     assert "HOT NEW RELEASE" not in replacement
-    for table in assert_pick_display(replacement, stars=0, has_review=False, has_logo=False).tables:
+    replacement_features = Features(replacement) if smoke else assert_pick_display(replacement, stars=0, has_review=False, has_logo=False)
+    for table in replacement_features.tables:
         assert "solid #e5a00d" in table["table"]["style"]
         assert "House of the Dragon" in table["text"] and "8.3" in table["text"]
         assert all("watched" not in attr.get("class", "") for _, attr in table["elements"])
@@ -441,7 +442,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
 
     quiet = render("quiet-no-automatic", movie, scenario="quiet-no-global-history")
     assert "HOT NEW RELEASE" not in quiet and "popcorn.gif" not in quiet
-    quiet_tables = assert_pick_display(quiet).tables
+    quiet_tables = (Features(quiet) if smoke else assert_pick_display(quiet)).tables
     assert len(quiet_tables) == 2 and all("solid #e5a00d" in table["table"]["style"] for table in quiet_tables)
     disabled = render("disabled", dict(movie, Enabled=False))
     assert not Features(disabled).tables and "pick-clapper.gif" not in disabled and "HOT NEW RELEASE" in disabled

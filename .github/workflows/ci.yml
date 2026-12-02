@@ -271,7 +271,12 @@ jobs:
       - name: Test SMTP authentication protocol on PowerShell 7
         run: python3 scripts/test-smtp-transport.py --helper platforms/nas-docker/app/Smtp-Transport.ps1
       - name: Test Pick of the Week on the Linux renderer
-        run: python3 -B scripts/test-pick-newsletter.py --engine nas
+        run: |
+          if ! command -v magick >/dev/null && { ! command -v identify >/dev/null || ! command -v convert >/dev/null; }; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y imagemagick
+          fi
+          python3 -B scripts/test-pick-newsletter.py --engine nas
 
   renderer-windows:
     name: Full active/quiet renderer and privacy matrix
