@@ -371,12 +371,12 @@ Manager saves these settings under `PickOfTheWeek` in `config.json`.
 
 The selected item must still be available in an active library included in
 the newsletter at render time. If Plex cannot verify it, the newsletter
-continues with its usual feature or fallback. A verified Pick and automatic
-feature use the current poster and a readable Plex logo on desktop. Mobile
-uses the selected banner or Plex Background and keeps the title in text.
-If Plex cannot serve the logo from the configured server, desktop shows the
-title in text. The Custom Text Card has its own settings and can be used
-independently.
+continues with its usual feature or fallback. Pick uses the automatic
+feature’s Tautulli artwork proxy and logo fallbacks for verified same-item
+artwork. Desktop shows the poster and an available Plex title logo. Mobile
+uses the banner or Plex Background and keeps the title in text. Desktop
+shows the title in text if Plex cannot supply a usable logo. The Custom Text
+Card has its own settings and can be used independently.
 
 ## Branding and mail
 

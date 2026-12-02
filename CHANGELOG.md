@@ -8,7 +8,7 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Use the same current Plex poster, readable title logo, and mobile banner or background for Pick of the Week and a verified automatic feature. Keep the title readable when Plex cannot supply a usable logo.
+- Let Pick of the Week use the automatic feature’s Tautulli poster and wide-image proxy and Plex logo fallbacks for a verified title. Keep the title in text when a usable logo is unavailable.
 - Default the stacked Pick of the Week border to gold when its color is unset or invalid, while preserving saved colors and opacity.
 
 ## [0.31.0] - 2026-12-02

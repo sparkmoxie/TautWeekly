@@ -41,7 +41,7 @@ function Get-PickPlexPagingValue {
 }
 
 function Invoke-PickPlexRequest {
-    param([object]$Connection, [string]$Path, [string]$Accept, [int]$MaximumBytes = 1MB, [hashtable]$Paging)
+    param([object]$Connection, [string]$Path, [string]$Accept, [int]$MaximumBytes = 1MB, [hashtable]$Paging, [ref]$Status)
 
     Add-Type -AssemblyName System.Net.Http
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -72,6 +72,7 @@ function Invoke-PickPlexRequest {
             $target = [UriBuilder]::new([Uri]($Connection.Uri.AbsoluteUri.TrimEnd('/') + $Path))
             $target.Host = $address.ToString()
             $response = $client.GetAsync($target.Uri, [Net.Http.HttpCompletionOption]::ResponseContentRead).GetAwaiter().GetResult()
+            if ($null -ne $Status) { $Status.Value = [int]$response.StatusCode }
             if ([int]$response.StatusCode -ne 200) { return }
             if ($null -ne $Paging) {
                 $Paging.Start = Get-PickPlexPagingValue $response.Headers 'X-Plex-Container-Start'
@@ -180,7 +181,7 @@ function Test-PickPlexScopedMetadata {
 }
 
 function Get-PickPlexMetadata {
-    param([object]$Connection, [object]$Selection, [switch]$IncludeDetails, [ref]$IdentityConflict)
+    param([object]$Connection, [object]$Selection, [switch]$IncludeDetails)
 
     # Native XML preserves the provider Rating children and the scalar fallback
     # rating when PMS versions serialize both under the same JSON key.
@@ -201,7 +202,6 @@ function Get-PickPlexMetadata {
         ($row.GetAttribute('deletedAt') -notin @('', '0')) -or
         ($guid -cne '' -and $guid -cne $Selection.Guid) -or
         [string]::IsNullOrWhiteSpace($title)) {
-        if ($null -ne $IdentityConflict) { $IdentityConflict.Value = $true }
         return
     }
     if ((-not $section -or $guid -ceq '') -and
@@ -296,11 +296,17 @@ function Get-PickPlexArtworkPaths {
 }
 
 function Get-PickPlexSelectedLogo {
-    param([object]$Connection, [Xml.XmlElement]$Metadata, [string]$RatingKey, [string]$OutputName)
+    param([object]$Connection, [Xml.XmlElement]$Metadata, [string]$RatingKey, [string]$OutputName, [ref]$SelectedIsLocal)
 
     $attempted = @(Get-PickPlexArtworkPaths -Metadata $Metadata -RatingKey $RatingKey -Field 'clearLogo')
+    $selected = $Metadata.SelectSingleNode("./Image[@type='clearLogo']")
+    $selectedPath = if ($null -ne $selected) {
+        Resolve-PickPlexArtworkPath -Path $selected.GetAttribute('url') -RatingKey $RatingKey -Field 'clearLogo'
+    }
     foreach ($path in $attempted) {
-        $logo = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $OutputName -RequirePng -CheckReadability
+        $confirmed = $false
+        $logo = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $OutputName -RequirePng -ConfirmedLocal ([ref]$confirmed)
+        if ($confirmed -and $path -ceq $selectedPath) { $SelectedIsLocal.Value = $true }
         if ($logo) { return $logo }
     }
 
@@ -311,92 +317,96 @@ function Get-PickPlexSelectedLogo {
     $paths = @(Get-PickPlexArtworkPaths -Metadata $images.DocumentElement -RatingKey $RatingKey -Field 'clearLogo' |
         Where-Object { $_ -cnotin $attempted })
     foreach ($path in $paths) {
-        $logo = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $OutputName -RequirePng -CheckReadability
+        $logo = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $OutputName -RequirePng
         if ($logo) { return $logo }
     }
     return ''
 }
 
 function Save-PickPlexImage {
-    param([object]$Connection, [string]$Path, [string]$OutputName, [switch]$RequirePng, [switch]$CheckReadability)
+    param([object]$Connection, [string]$Path, [string]$OutputName, [switch]$RequirePng, [ref]$ConfirmedLocal)
 
     # Only pass paths resolved by Resolve-PickPlexArtworkPath. Fetch natively
     # since Plex's photo transcoder can follow an artwork route's redirect.
     $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $Path -Accept 'image/*' -MaximumBytes 8MB
-    $extension = Get-PickRasterExtension $bytes
+    if ($null -ne $ConfirmedLocal) { $ConfirmedLocal.Value = [bool](Get-PickRasterExtension $bytes) }
+    return (Save-PickRasterBytes -Bytes $bytes -OutputName $OutputName -RequirePng:$RequirePng)
+}
+
+function Save-PickRasterBytes {
+    param([AllowNull()][byte[]]$Bytes, [string]$OutputName, [switch]$RequirePng)
+
+    $extension = Get-PickRasterExtension $Bytes
     if ($extension -eq '' -or ($RequirePng -and $extension -cne '.png')) { return '' }
     $OutputName = [IO.Path]::ChangeExtension($OutputName, $extension)
-
-    $file = Join-Path $DesignMediaDir $OutputName
-    [IO.File]::WriteAllBytes($file, $bytes)
-    if ($CheckReadability) {
-        $visual = Get-DesignLogoVisualScore -Path $file
-        if (-not $visual.Valid -or $visual.Score -lt 0.36) {
-            Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
-            return ''
-        }
-    }
+    [IO.File]::WriteAllBytes((Join-Path $DesignMediaDir $OutputName), $Bytes)
     return ('media/' + $OutputName)
 }
 
-function Set-VerifiedPlexHeroAssets {
-    param([object]$Assets, [object]$Connection, [string]$RatingKey, [Xml.XmlElement]$Metadata, [string]$FilePrefix)
+function Get-VerifiedPickProxyRendition {
+    param([string]$Path, [string]$OutputName)
 
-    foreach ($field in @('thumb', 'banner', 'art')) {
-        $name = if ($field -ceq 'thumb') { 'poster' } else { 'banner' }
-        foreach ($path in @(Get-PickPlexArtworkPaths -Metadata $Metadata -RatingKey $ratingKey -Field $field)) {
-            $asset = Save-PickPlexImage -Connection $Connection -Path $path -OutputName "${FilePrefix}${name}_$ratingKey.jpg"
-            if (-not $asset) { continue }
-            if ($field -ceq 'thumb') { $Assets.PosterSrc = $asset }
-            else { $Assets.BannerSrc = $asset }
-            break
+    if ((Get-Item -LiteralPath $Path).Length -gt 8MB) { return }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $extension = Get-PickRasterExtension $bytes
+    if (-not $extension) { return }
+
+    if (-not $script:TautWeeklyPickArtFallbackHash) {
+        $probe = Join-Path $DesignMediaDir 'pick_default_art_probe.png'
+        try {
+            $uri = Build-TautulliUri -Command 'pms_image_proxy' -Parameters @{ fallback = 'art' }
+            Invoke-WebRequest -Uri $uri -Headers @{ 'X-Api-Key' = [string]$Config.ApiKey } -MaximumRedirection 0 `
+                -OutFile $probe -TimeoutSec 15 | Out-Null
+            if (Test-Path -LiteralPath $probe -PathType Leaf) { $script:TautWeeklyPickArtFallbackHash = Get-FileSha256 -Path $probe }
         }
-        if ($Assets.BannerSrc) { break }
+        catch { }
+        finally { Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue }
     }
+    if ($script:TautWeeklyPickArtFallbackHash) {
+        if ((Get-FileSha256 -Path $Path) -eq $script:TautWeeklyPickArtFallbackHash) { return }
+    }
+    elseif ($extension -ceq '.png') { return }
 
-    $Assets.LogoSrc = Get-PickPlexSelectedLogo -Connection $Connection -Metadata $Metadata -RatingKey $ratingKey `
-        -OutputName "${FilePrefix}logo_$ratingKey.png"
-    if (-not $Assets.LogoSrc) {
-        $logo = Get-DesignBestClearLogoAsset -RatingKey $ratingKey -PickConnection $Connection -FilePrefix $FilePrefix
-        $Assets.LogoSrc = $logo.LogoSrc
-    }
+    $resolved = Save-PickRasterBytes -Bytes $bytes -OutputName $OutputName
+    if ($resolved -cne ('media/' + $OutputName)) { Remove-Item -LiteralPath $Path -Force }
+    return $resolved
 }
 
-function Get-VerifiedAutomaticHeroPlexItem {
-    param([object]$Item, [string]$RatingKey, [object]$TautulliMetadata)
+function Get-VerifiedPickPoster {
+    param([object]$Connection, [Xml.XmlElement]$Metadata, [object]$Item, [bool]$TrustProxy)
 
-    $section = Get-OptionalStringProperty -InputObject $TautulliMetadata -Name 'section_id'
-    $type = Get-OptionalStringProperty -InputObject $Item -Name 'Type'
-    $guid = Get-OptionalStringProperty -InputObject $Item -Name 'MetadataGuid'
-    if ($RatingKey -cnotmatch '\A[0-9]{1,32}\z' -or $section -cnotmatch '\A[0-9]{1,32}\z' -or
-        $type -cnotin @('movie', 'show') -or [string]::IsNullOrWhiteSpace($guid)) { return }
-
-    try {
-        $connection = Get-PickPlexConnection
-        if ($null -eq $connection) { return }
-        $actualKey = Get-OptionalStringProperty -InputObject $TautulliMetadata -Name 'rating_key'
-        $actualType = Get-OptionalStringProperty -InputObject $TautulliMetadata -Name 'media_type'
-        $actualGuid = Get-OptionalStringProperty -InputObject $TautulliMetadata -Name 'guid'
-        if (-not $actualKey -or -not $actualType -or -not $actualGuid) { return }
-        if ($actualKey -cne $RatingKey -or $actualType -cne $type -or $actualGuid -cne $guid -or
-            @(Get-IncludedLibraryQueryScopes -CurrentContent) -cnotcontains $section) {
-            return @{ Rejected = $true }
-        }
-
-        $serverId = Get-PickPlexIdentity $connection
-        if ([string]::IsNullOrWhiteSpace($serverId)) { return }
-        $selection = @{ RatingKey = $RatingKey; SectionId = $section; Type = $type; Guid = $guid; ServerId = $serverId }
-        if (-not (Test-PickLibraryScope -Selection $selection)) { return @{ Rejected = $true } }
-        $conflict = $false
-        $metadata = Get-PickPlexMetadata -Connection $connection -Selection $selection -IncludeDetails -IdentityConflict ([ref]$conflict)
-        if ($conflict) { return @{ Rejected = $true } }
-        if ($null -ne $metadata) {
-            return @{ Connection = $connection; Metadata = $metadata; Rejected = $false }
+    $key = $Item.RatingKey
+    $name = "pick_poster_$key.jpg"
+    $paths = @(Get-PickPlexArtworkPaths -Metadata $Metadata -RatingKey $key -Field 'thumb')
+    $canonical = "/library/metadata/$key/thumb"
+    $allowProxy = $false
+    $native = ''
+    $checkedCanonical = $TrustProxy -and $canonical -cin $paths
+    if ($checkedCanonical) {
+        $status = 0
+        $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $canonical -Accept 'image/*' -MaximumBytes 8MB -Status ([ref]$status)
+        $native = Save-PickRasterBytes -Bytes $bytes -OutputName $name
+        # Some Plex routes require the timestamp that they advertise in item
+        # metadata. A missing alias can use that proof, a redirect cannot.
+        $allowProxy = $native -or $status -eq 404
+    }
+    if (-not $native) {
+        foreach ($path in $paths) {
+            if ($checkedCanonical -and $path -ceq $canonical) { continue }
+            $native = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $name
+            if ($native) { break }
         }
     }
-    catch {
-        Write-Log 'TautWeekly for Plex could not verify current Plex artwork for the automatic hero.' 'WARN'
+    if ($allowProxy -and $native) {
+        $live = $false
+        $proxy = Get-PosterPath -RatingKey $key -MetadataGuid $Item.MetadataGuid -MediaType $Item.Type `
+            -MatchTitle $Item.Title -MatchYear $Item.Year -LivePlexPoster ([ref]$live) -LiveOnly
+        if ($proxy -and (Get-Item -LiteralPath $proxy).Length -le 8MB) {
+            $asset = Save-PickRasterBytes -Bytes ([IO.File]::ReadAllBytes($proxy)) -OutputName $name
+            if ($asset) { return $asset }
+        }
     }
+    return $native
 }
 
 function Get-ConfiguredPickOfTheWeek {
@@ -517,7 +527,7 @@ function Initialize-PickOfTheWeek {
             }
         }
 
-        $art = Get-DesignHeroAssets -HotRelease @{ Item = $item } -PickConnection $connection -PickMetadata $metadata
+        $art = Get-DesignHeroAssets -HotRelease @{ Item = $item } -PickConnection $connection -PickSelection $selection -PickMetadata $metadata
         $pick | Add-Member -NotePropertyMembers @{
             Item = $item
             Art = $art

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import binascii
+from io import BytesIO
 import json
 import struct
 import time
@@ -13,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from xml.etree.ElementTree import Element, SubElement, tostring
+from zipfile import ZipFile
 
 
 DELETED_HISTORY_SCENARIOS = (
@@ -36,10 +38,19 @@ HERO_PARITY_CASES = {
     "odyssey-hero": PICK_MOVIE,
     "street-fighter-hero": STREET_FIGHTER,
     "odyssey-background": PICK_MOVIE,
+    "odyssey-export-logo": PICK_MOVIE,
+    "odyssey-generic-proxy": PICK_MOVIE,
     "odyssey-missing-art": PICK_MOVIE,
     "odyssey-conflicting-identity": PICK_MOVIE,
 }
 HERO_PARITY_POSTERS = {PICK_MOVIE: "odyssey-poster.jpg", STREET_FIGHTER: "street-fighter-poster.jpg"}
+HERO_PARITY_BACKDROPS = {
+    "odyssey-hero": ("banner/5000", "420", "spider-man-brand-new-day.jpg"),
+    "odyssey-background": ("art/5000", "600", "hadestown.jpg"),
+    "odyssey-export-logo": ("banner/5000", "420", "spider-man-brand-new-day.jpg"),
+    "street-fighter-hero": ("banner/1000", "420", "lioness.jpg"),
+}
+ODYSSEY_LOGO_EXPORT_ID = "64"
 PICK_HERO_ARTWORK = {
     "preferred-pick-art": {
         "poster": "hadestown.jpg", "banner": "lioness.jpg", "logo": "the-odyssey-logo.png",
@@ -126,8 +137,9 @@ def parity_metadata(item, mode, forbidden):
         {"type": "coverPoster", "url": f"{prefix}/thumb/3000"},
         {"type": "banner", "url": f"{prefix}/banner/3000"},
         {"type": "background", "url": f"{prefix}/art/3000"},
-        {"type": "clearLogo", "url": ODYSSEY_LOGO_PATH},
     ]
+    logo = f"{prefix}/clearLogo/6000" if mode == "odyssey-export-logo" else ODYSSEY_LOGO_PATH
+    item["Image"].append({"type": "clearLogo", "url": logo})
 
 
 def library_response(command: str, scenario: str, query: dict[str, str]) -> object:
@@ -1385,6 +1397,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def write_artwork_redirect(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", "/forbidden-art")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def pick_fixture_mode(self) -> str | None:
         missing_file = self.server.pick_missing_file
         if missing_file is None:
@@ -1527,6 +1545,11 @@ class Handler(BaseHTTPRequestHandler):
                         ]
                 if key == parity_key:
                     parity_metadata(item, missing_mode, self.server.base_url + "/forbidden-art")
+                    if missing_mode == "odyssey-export-logo" and not wants_xml:
+                        # The exact native details expose the current JPEG logo.
+                        # Ordinary JSON metadata has no clearLogo, so the
+                        # automatic hero proceeds to the established exporter.
+                        item["Image"] = [image for image in item["Image"] if image["type"] != "clearLogo"]
                     if missing_mode == "odyssey-conflicting-identity":
                         item.update(guid="plex://movie/replaced-automatic-hero", librarySectionID="98")
                         section = "98"
@@ -1587,31 +1610,47 @@ class Handler(BaseHTTPRequestHandler):
         rendition = tuple(parts[3:])
         if mode == "odyssey-missing-art":
             if rendition == ("banner", "4000"):
-                self.send_response(302)
-                self.send_header("Location", "/forbidden-art")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                self.write_artwork_redirect()
                 return
             if rendition == ("clearLogo", "4001"):
-                self.write_pick_image("the-odyssey.jpg")
+                payload = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00"
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
                 return
             if rendition == ("file",) and query.get("url") == ODYSSEY_LOGO_REFERENCE:
                 self.write_pick_image("the-odyssey-logo.png")
                 return
         elif mode == "street-fighter-hero":
-            artwork = {("thumb", "1000"): HERO_PARITY_POSTERS[STREET_FIGHTER], ("banner", "1000"): "lioness.jpg",
+            artwork = {("thumb",): HERO_PARITY_POSTERS[STREET_FIGHTER],
+                       ("thumb", "1000"): HERO_PARITY_POSTERS[STREET_FIGHTER], ("banner", "1000"): "lioness.jpg",
                        ("art", "1000"): "motor-city.jpg", ("clearLogo", "1000"): "hadestown-logo.png"}
             if rendition in artwork:
                 self.write_pick_image(artwork[rendition])
                 return
         else:
-            if rendition == ("file",) and query.get("url") == ODYSSEY_LOGO_REFERENCE:
+            if mode != "odyssey-export-logo" and rendition == ("file",) and query.get("url") == ODYSSEY_LOGO_REFERENCE:
                 self.write_pick_image("the-odyssey-logo.png")
                 return
-            artwork = {("thumb", "3000"): HERO_PARITY_POSTERS[PICK_MOVIE], ("thumb", "2000"): "odyssey-stale-poster.jpg",
-                       ("art", "3000"): "hadestown.jpg", ("art", "2000"): "motor-city.jpg"}
-            if mode == "odyssey-hero":
-                artwork[("banner", "3000")] = "spider-man-brand-new-day.jpg"
+            artwork = {("thumb",): "odyssey-stale-poster.jpg", ("thumb", "3000"): "odyssey-stale-poster.jpg",
+                       ("thumb", "2000"): "odyssey-stale-poster.jpg",
+                       ("art", "3000"): "hadestown.jpg", ("art", "2000"): "motor-city.jpg",
+                       ("art", "5000"): "motor-city.jpg"}
+            if mode == "odyssey-background":
+                # Some PMS routes require the selected image's revision.
+                del artwork[("thumb",)]
+            if mode == "odyssey-export-logo":
+                artwork[("clearLogo", "6000")] = "the-odyssey.jpg"
+            if mode == "odyssey-generic-proxy":
+                artwork[("art",)] = "lioness.jpg"
+                artwork[("banner", "5000")] = "lioness.jpg"
+            if mode in ("odyssey-hero", "odyssey-export-logo"):
+                # Direct Plex and Tautulli's proxy can return distinct bytes,
+                # even when the server-relative source is the same.
+                artwork[("banner", "3000")] = "lioness.jpg"
+                artwork[("banner", "5000")] = "motor-city.jpg"
             if rendition in artwork:
                 self.write_pick_image(artwork[rendition])
                 return
@@ -1894,6 +1933,25 @@ class Handler(BaseHTTPRequestHandler):
         command = query.get("cmd", "")
         fixture_mode = self.pick_fixture_mode() if self.server.pick_fixtures else None
         parity_key = HERO_PARITY_CASES.get(fixture_mode)
+        if fixture_mode == "odyssey-export-logo":
+            if command == "export_metadata" and query.get("rating_key") == PICK_MOVIE and query.get("logo_level") == "9":
+                self.api_success({"export_id": int(ODYSSEY_LOGO_EXPORT_ID)})
+                return
+            if command == "get_exports_table":
+                self.api_success({"data": [{"export_id": int(ODYSSEY_LOGO_EXPORT_ID), "complete": 1}]})
+                return
+            if command == "download_export" and query.get("export_id") == ODYSSEY_LOGO_EXPORT_ID:
+                buffer = BytesIO()
+                with ZipFile(buffer, "w") as archive:
+                    media = Path(__file__).resolve().parents[2] / "docs/gui-preview/media"
+                    archive.write(media / "the-odyssey-logo.png", "The Odyssey/logo.png")
+                payload = buffer.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
         if command == "download_export" and self.current_scenario() == "rating-export-fallback":
             if query.get("export_id") == "59":
                 # Current Tautulli show exports do not expose ratingImage, but
@@ -1927,18 +1985,24 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.pick_fixtures:
                 if parity_key and rating_key == parity_key:
                     if fixture_mode == "odyssey-missing-art":
-                        self.write_json({"error": "virtual hero rendition unavailable"}, status=404)
+                        if query.get("img", "").endswith("/banner/4000"):
+                            self.write_artwork_redirect()
+                        else:
+                            self.write_json({"error": "virtual hero rendition unavailable"}, status=404)
                         return
                     if query.get("fallback") == "poster":
                         artwork = HERO_PARITY_POSTERS[parity_key]
+                    elif fixture_mode == "odyssey-generic-proxy" and not query.get("img"):
+                        artwork = "hadestown.jpg"
                     else:
-                        artwork = {
-                            "street-fighter-hero": "lioness.jpg",
-                            "odyssey-hero": "spider-man-brand-new-day.jpg",
-                            "odyssey-background": "hadestown.jpg",
-                            "odyssey-conflicting-identity": "hadestown.jpg",
-                        }[fixture_mode]
+                        route, height, artwork = HERO_PARITY_BACKDROPS.get(fixture_mode, ("", "", "motor-city.jpg"))
+                        if (query.get("img") != f"/library/metadata/{parity_key}/{route}" or
+                                query.get("width") != "1200" or query.get("height") != height):
+                            artwork = "motor-city.jpg"
                     self.write_pick_image(artwork)
+                    return
+                if fixture_mode == "png-pick-artwork" and rating_key == PICK_MOVIE:
+                    self.write_json({"error": "virtual JPEG proxy rendition unavailable"}, status=404)
                     return
                 if fixture_mode == "preferred-pick-art" and rating_key == PICK_MOVIE:
                     art_kind = "banner" if query.get("img", "").endswith("/banner/2000") else "poster"
@@ -2091,7 +2155,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = []
             else:
                 rows = current_rows.get(section_id, current_rows["99"])
-            if section_id == "10" and (parity_key or fixture_mode == "preferred-pick-art"):
+            if section_id == "10" and (fixture_mode in HERO_PARITY_BACKDROPS or fixture_mode == "preferred-pick-art"):
                 key = parity_key or PICK_MOVIE
                 pick = pick_metadata(key)
                 if parity_key:
@@ -2123,9 +2187,11 @@ class Handler(BaseHTTPRequestHandler):
                 parity_metadata(pick, fixture_mode, self.server.base_url + "/forbidden-art")
                 prefix = pick["key"]
                 banner, art = {
-                    "odyssey-hero": (f"{prefix}/file?url=metadata%3A%2F%2Fbanners%2Fcurrent", f"{prefix}/art/2000"),
-                    "odyssey-background": ("", f"{prefix}/art/2000"),
-                    "odyssey-missing-art": ("", ""),
+                    "odyssey-hero": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
+                    "odyssey-background": ("", f"{prefix}/art/5000"),
+                    "odyssey-export-logo": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
+                    "odyssey-generic-proxy": (f"{prefix}/banner/5000", ""),
+                    "odyssey-missing-art": (f"{prefix}/banner/4000", self.server.base_url + "/forbidden-art"),
                     "odyssey-conflicting-identity": (f"{prefix}/banner/3000", f"{prefix}/art/3000"),
                     "street-fighter-hero": (pick.get("banner"), pick.get("art")),
                 }[fixture_mode]
