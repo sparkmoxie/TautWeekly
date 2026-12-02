@@ -35,6 +35,11 @@ PICK_MEDIA = {
     "9800": ("98", "movie", "Archived Pick Fixture", 2020, "hadestown.jpg"),
     "9900": ("99", "movie", "Private Pick Fixture", 2020, "hadestown.jpg"),
 }
+PICK_LARGE_TITLE_MEDIA = {
+    str(6000 + index): ("10", "movie", f"Harry Potter Archive {index:02d}", 2000 + index, "the-odyssey.jpg")
+    for index in range(1, 33)
+}
+PICK_LARGE_TITLE_MODES = {"large-title-response", "paged-title-response", "slow-title-library", "failed-title-libraries"}
 
 
 def pick_metadata(key: str) -> dict[str, object] | None:
@@ -45,7 +50,7 @@ def pick_metadata(key: str) -> dict[str, object] | None:
             "parentRatingKey": PICK_SHOW if key == PICK_SEASON else PICK_SEASON,
             "grandparentRatingKey": PICK_SHOW if key == PICK_EPISODE else "",
         }
-    movie = PICK_MEDIA.get(key)
+    movie = PICK_MEDIA.get(key) or PICK_LARGE_TITLE_MEDIA.get(key)
     if movie is None:
         return None
     section, kind, title, year, _ = movie
@@ -1097,19 +1102,23 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, _format: str, *_args: object) -> None:
         return
 
-    def write_json(self, data: object, status: int = 200) -> None:
+    def write_json(self, data: object, status: int = 200, *, headers: dict[str, str] | None = None) -> None:
         payload = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(payload)
 
-    def write_xml(self, payload: str, status: int = 200) -> None:
+    def write_xml(self, payload: str, status: int = 200, *, headers: dict[str, str] | None = None) -> None:
         encoded = payload.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/xml; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(encoded)
 
@@ -1144,6 +1153,8 @@ class Handler(BaseHTTPRequestHandler):
                         "has_api_key": bool(self.headers.get("X-Api-Key")),
                         "host": self.headers.get("Host", ""),
                         "accept": self.headers.get("Accept", ""),
+                        "plex_container_start": self.headers.get("X-Plex-Container-Start", ""),
+                        "plex_container_size": self.headers.get("X-Plex-Container-Size", ""),
                     }
                 )
                 + "\n"
@@ -1321,10 +1332,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def write_pick_metadata(self, items: list[dict[str, object]], section: str = "") -> None:
-        container = {"size": len(items), "librarySectionID": section}
-        if "application/xml" not in self.headers.get("Accept", ""):
-            self.write_json({"MediaContainer": {**container, "Metadata": items}})
+    def write_pick_metadata(self, items: list[dict[str, object]], section: str | None,
+                            section_key: str | None = None, *, offset: int | None = None,
+                            total: int | None = None, headers: dict[str, str] | None = None) -> None:
+        container = {"size": len(items)}
+        if offset is not None:
+            container.update(offset=offset, totalSize=total)
+        if section is not None:
+            container["librarySectionID"] = section
+        if section_key is not None:
+            container["librarySectionKey"] = section_key
+        if not self.headers.get("Accept", "").startswith("application/xml"):
+            self.write_json({"MediaContainer": {**container, "Metadata": items}}, headers=headers)
             return
         document = Element("MediaContainer", {key: str(value) for key, value in container.items()})
         for item in items:
@@ -1332,10 +1351,10 @@ class Handler(BaseHTTPRequestHandler):
                 document, "Directory" if item["type"] in ("season", "show") else "Video",
                 {key: str(value) for key, value in item.items() if not isinstance(value, list)},
             )
-            for key in ("Genre", "Rating"):
+            for key in ("Genre", "Rating", "Guid", "Image"):
                 for element in item.get(key, []):
                     SubElement(row, key, element)
-        self.write_xml(tostring(document, encoding="unicode"))
+        self.write_xml(tostring(document, encoding="unicode"), headers=headers)
 
     def handle_pick_plex(self, path: str, query: dict[str, str]) -> bool:
         parts = path.strip("/").split("/")
@@ -1348,7 +1367,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Plex-Token") != "virtual-plex-token" or "X-Plex-Token" in query:
             self.write_json({"error": "invalid virtual Plex credential"}, status=401)
             return True
-        wants_xml = "application/xml" in self.headers.get("Accept", "")
+        wants_xml = self.headers.get("Accept", "").startswith("application/xml")
         missing_file = self.server.pick_missing_file
         missing_mode = (
             missing_file.read_text(encoding="ascii")
@@ -1377,17 +1396,44 @@ class Handler(BaseHTTPRequestHandler):
             self.write_pick_image("the-odyssey-logo.png")
         elif is_section_query:
             section, title = parts[2], query.get("title", "").casefold()
+            if missing_mode == "failed-title-libraries":
+                self.write_json({"error": "virtual library unavailable"}, status=503)
+                return True
+            if missing_mode == "slow-title-library" and section == "20":
+                time.sleep(8)
+                self.write_json({"error": "virtual library unavailable"}, status=503)
+                return True
+            media = PICK_MEDIA | PICK_LARGE_TITLE_MEDIA if missing_mode in PICK_LARGE_TITLE_MODES else PICK_MEDIA
             items = []
-            for key, (library, _, name, _, _) in PICK_MEDIA.items():
+            for key, (library, _, name, _, _) in media.items():
                 if library == section and title in name.casefold() and not (key == PICK_MOVIE and missing_movie):
-                    items.append(pick_metadata(key))
-            self.write_pick_metadata(items, section)
+                    item = pick_metadata(key)
+                    if key == PICK_MOVIE and missing_mode == "scoped-identity-conflict":
+                        item["guid"] = "plex://movie/replaced-item"
+                    if key == PICK_MOVIE and missing_mode == "scoped-title-conflict":
+                        item["title"] = "Contradictory Scoped Title"
+                    items.append(item)
+            size = self.headers.get("X-Plex-Container-Size") or query.get("X-Plex-Container-Size")
+            if missing_mode == "paged-title-response" and size:
+                start = self.headers.get("X-Plex-Container-Start") or query.get("X-Plex-Container-Start", "0")
+                offset = int(start)
+                self.write_pick_metadata(items[offset:offset + int(size)], section, offset=offset, total=len(items))
+            elif missing_mode == "scoped-incomplete" and items:
+                self.write_pick_metadata(items, section, offset=0, total=len(items) + 1)
+            elif missing_mode == "scoped-incomplete-header" and items:
+                self.write_pick_metadata(items, section, headers={
+                    "X-Plex-Container-Start": "0", "X-Plex-Container-Total-Size": str(len(items) + 1),
+                })
+            else:
+                self.write_pick_metadata(items, section)
         else:
             key = parts[2]
-            item = pick_metadata(key)
+            media = PICK_MEDIA.get(key) or (PICK_LARGE_TITLE_MEDIA.get(key) if missing_mode in PICK_LARGE_TITLE_MODES else None)
+            item = pick_metadata(key) if media or key in (PICK_SEASON, PICK_EPISODE) else None
             if item is None or (key == PICK_MOVIE and missing_movie):
                 self.write_json({"error": "virtual item unavailable"}, status=404)
             elif len(parts) == 3:
+                section, section_key = item["librarySectionID"], None
                 if key == PICK_MOVIE:
                     if missing_mode == "after-second-read":
                         missing_file.write_text("after-first-read", encoding="ascii")
@@ -1399,7 +1445,22 @@ class Handler(BaseHTTPRequestHandler):
                     if missing_mode == "cross-item-art":
                         item["thumb"] = "/library/metadata/9800/thumb/1000"
                         item["art"] = "/library/metadata/9800/art/1000"
-                self.write_pick_metadata([item], item["librarySectionID"])
+                    if missing_mode == "exact-guid-list":
+                        item["Guid"] = [{"id": "imdb://tt1234567"}, {"id": "tmdb://1234567"}]
+                    if missing_mode == "exact-guid-absent":
+                        item.pop("guid")
+                    if missing_mode in {"exact-section-absent", "exact-section-key", "scoped-incomplete",
+                                        "scoped-incomplete-header",
+                                        "scoped-identity-conflict", "scoped-title-conflict"}:
+                        item.pop("librarySectionID")
+                        if missing_mode == "exact-section-key":
+                            section_key = f"/library/sections/{section}"
+                        section = None
+                    if missing_mode == "exact-section-conflict":
+                        section = "98"
+                    if missing_mode == "png-pick-artwork":
+                        item["Image"] = [{"type": "coverPoster", "url": item.pop("thumb")}]
+                self.write_pick_metadata([item], section, section_key)
             elif parts[3] == "clearLogos":
                 if key == PICK_MOVIE:
                     self.write_xml(
@@ -1408,8 +1469,9 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     self.write_xml('<MediaContainer size="0" />')
-            elif key in PICK_MEDIA and parts[3] in ("art", "thumb"):
-                self.write_pick_image(PICK_MEDIA[key][-1])
+            elif media and parts[3] in ("art", "thumb"):
+                name = "the-odyssey-logo.png" if key == PICK_MOVIE and missing_mode == "png-pick-artwork" else media[-1]
+                self.write_pick_image(name)
             else:
                 self.write_json({"error": "virtual artwork unavailable"}, status=404)
         return True

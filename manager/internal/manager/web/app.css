@@ -164,10 +164,12 @@
 .pick-editor .config-control-heading > small { display: none; }
 .pick-search > label, .pick-rating-label > strong { font-size: .82rem; font-weight: 750; }
 .pick-search-box { position: relative; }
+.pick-search-box > .pick-status { margin-top: .3rem; }
 .pick-editor #pick-search-text::placeholder { color: #a6a69d; }
 #pick-results { position: absolute; inset: calc(100% + .3rem) 0 auto; z-index: 8; max-height: 15rem; overflow: auto; padding: .25rem; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 .5rem 1.5rem #0009; }
 .pick-result { display: flex; align-items: center; gap: .65rem; min-height: 44px; padding: .35rem .5rem; cursor: pointer; border-radius: 5px; overflow-wrap: anywhere; }
-.pick-result img { flex: 0 0 auto; object-fit: cover; border-radius: 3px; }
+.pick-result img { flex: 0 0 auto; object-fit: cover; border-radius: 3px; visibility: hidden; }
+.pick-result img.pick-result-art-ready { visibility: visible; }
 .pick-result strong, .pick-result small { display: block; }
 .pick-result strong { font-size: .8rem; }
 .pick-result small, .pick-metadata { color: var(--muted); font-size: .73rem; }

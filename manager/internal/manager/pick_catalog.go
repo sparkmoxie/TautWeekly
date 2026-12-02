@@ -11,12 +11,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	pickLookupTimeout = 12 * time.Second
-	pickSearchLimit   = 12
+	pickLookupTimeout  = 12 * time.Second
+	pickSectionTimeout = 3 * time.Second
+	pickSearchWorkers  = 4
+	pickSearchLimit    = 12
 )
 
 type pickCatalog struct {
@@ -61,31 +64,45 @@ type plexPickRating struct {
 	Value json.Number `json:"value" xml:"value,attr"`
 }
 
+type plexPickImage struct {
+	Type string `json:"type" xml:"type,attr"`
+	URL  string `json:"url" xml:"url,attr"`
+}
+
 type plexPickMetadata struct {
-	Key                  plexPickID       `json:"key" xml:"key,attr"`
-	RatingKey            plexPickID       `json:"ratingKey" xml:"ratingKey,attr"`
-	ParentRatingKey      plexPickID       `json:"parentRatingKey" xml:"parentRatingKey,attr"`
-	GrandparentRatingKey plexPickID       `json:"grandparentRatingKey" xml:"grandparentRatingKey,attr"`
-	SectionID            plexPickID       `json:"librarySectionID" xml:"librarySectionID,attr"`
-	Type                 string           `json:"type" xml:"type,attr"`
-	Title                string           `json:"title" xml:"title,attr"`
-	Year                 json.Number      `json:"year" xml:"year,attr"`
-	DeletedAt            json.Number      `json:"deletedAt" xml:"deletedAt,attr"`
-	Guid                 string           `json:"guid" xml:"guid,attr"`
-	Thumb                string           `json:"thumb" xml:"thumb,attr"`
-	Rating               json.Number      `json:"rating" xml:"rating,attr"`
-	AudienceRating       json.Number      `json:"audienceRating" xml:"audienceRating,attr"`
-	RatingImage          string           `json:"ratingImage" xml:"ratingImage,attr"`
-	AudienceRatingImage  string           `json:"audienceRatingImage" xml:"audienceRatingImage,attr"`
-	Ratings              []plexPickRating `json:"Rating" xml:"Rating"`
+	Key                  plexPickID  `json:"key" xml:"key,attr"`
+	RatingKey            plexPickID  `json:"ratingKey" xml:"ratingKey,attr"`
+	ParentRatingKey      plexPickID  `json:"parentRatingKey" xml:"parentRatingKey,attr"`
+	GrandparentRatingKey plexPickID  `json:"grandparentRatingKey" xml:"grandparentRatingKey,attr"`
+	SectionID            plexPickID  `json:"librarySectionID" xml:"librarySectionID,attr"`
+	SectionKey           string      `json:"librarySectionKey" xml:"librarySectionKey,attr"`
+	Type                 string      `json:"type" xml:"type,attr"`
+	Title                string      `json:"title" xml:"title,attr"`
+	Year                 json.Number `json:"year" xml:"year,attr"`
+	DeletedAt            json.Number `json:"deletedAt" xml:"deletedAt,attr"`
+	Guid                 string      `json:"guid" xml:"guid,attr"`
+	// Plex also emits the exact-case "Guid" list alongside the scalar "guid".
+	// Claim its key to prevent Go's case-insensitive lookup from reading the
+	// list as the item's stable local identity.
+	ProviderGuids       json.RawMessage  `json:"Guid" xml:"-"`
+	Thumb               string           `json:"thumb" xml:"thumb,attr"`
+	Rating              json.Number      `json:"rating" xml:"rating,attr"`
+	AudienceRating      json.Number      `json:"audienceRating" xml:"audienceRating,attr"`
+	RatingImage         string           `json:"ratingImage" xml:"ratingImage,attr"`
+	AudienceRatingImage string           `json:"audienceRatingImage" xml:"audienceRatingImage,attr"`
+	Ratings             []plexPickRating `json:"Rating" xml:"Rating"`
+	Images              []plexPickImage  `json:"Image" xml:"Image"`
 }
 
 type plexPickContainer struct {
-	XMLName   xml.Name           `json:"-" xml:"MediaContainer"`
-	Section   plexPickID         `json:"librarySectionID" xml:"librarySectionID,attr"`
-	Metadata  []plexPickMetadata `json:"Metadata"`
-	Video     []plexPickMetadata `json:"-" xml:"Video"`
-	Directory []plexPickMetadata `json:"Directory" xml:"Directory"`
+	XMLName    xml.Name           `json:"-" xml:"MediaContainer"`
+	Section    plexPickID         `json:"librarySectionID" xml:"librarySectionID,attr"`
+	SectionKey string             `json:"librarySectionKey" xml:"librarySectionKey,attr"`
+	Offset     plexPickID         `json:"offset" xml:"offset,attr"`
+	TotalSize  plexPickID         `json:"totalSize" xml:"totalSize,attr"`
+	Metadata   []plexPickMetadata `json:"Metadata"`
+	Video      []plexPickMetadata `json:"Video" xml:"Video"`
+	Directory  []plexPickMetadata `json:"Directory" xml:"Directory"`
 }
 
 func readPlexPickContainer(body []byte) (*plexPickContainer, error) {
@@ -216,14 +233,32 @@ func (catalog *pickCatalog) readContainer(path string, params url.Values) (*plex
 	return readPlexPickContainer(body)
 }
 
-func plexPickSection(container, item plexPickID) (string, bool) {
-	if container != "" && item != "" && container != item {
-		return "", false
+func plexPickSection(container *plexPickContainer, item plexPickMetadata) (string, bool) {
+	const prefix = "/library/sections/"
+	containerKey, itemKey := container.SectionKey, item.SectionKey
+	keyIDs := []string{containerKey, itemKey}
+	for index, key := range keyIDs {
+		if key != "" {
+			if !strings.HasPrefix(key, prefix) {
+				return "", false
+			}
+			keyIDs[index] = strings.TrimPrefix(key, prefix)
+			if !validPickID(keyIDs[index]) {
+				return "", false
+			}
+		}
 	}
-	if item != "" {
-		return string(item), validPickID(string(item))
+	var result string
+	for _, id := range []string{string(container.Section), string(item.SectionID), keyIDs[0], keyIDs[1]} {
+		if id == "" {
+			continue
+		}
+		if !validPickID(id) || result != "" && result != id {
+			return "", false
+		}
+		result = id
 	}
-	return string(container), validPickID(string(container))
+	return result, true
 }
 
 func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *pickCandidate {
@@ -245,7 +280,7 @@ func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *
 	}
 	candidate := &pickCandidate{
 		pickSelection: selection, Title: title, Year: int(year), Library: library.Name,
-		posterPath: pickPosterPath(selection.RatingKey, item.Thumb),
+		posterPath: item.posterPath(selection.RatingKey),
 	}
 	candidate.addRating(item.RatingImage, "critic", item.Rating)
 	candidate.addRating(item.AudienceRatingImage, "audience", item.AudienceRating)
@@ -264,6 +299,20 @@ func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *
 
 func (item plexPickMetadata) deleted() bool {
 	return item.DeletedAt != "" && item.DeletedAt != "0"
+}
+
+func (item plexPickMetadata) posterPath(ratingKey string) string {
+	if thumb := pickPosterPath(ratingKey, item.Thumb); thumb != "" {
+		return thumb
+	}
+	for _, image := range item.Images {
+		if image.Type == "coverPoster" {
+			if poster := pickPosterPath(ratingKey, image.URL); poster != "" {
+				return poster
+			}
+		}
+	}
+	return ""
 }
 
 func (candidate *pickCandidate) addRating(image, role string, rating json.Number) {
@@ -305,71 +354,220 @@ func (catalog *pickCatalog) metadata(ratingKey string) (plexPickMetadata, string
 	if len(items) != 1 || string(items[0].RatingKey) != ratingKey || items[0].deleted() {
 		return plexPickMetadata{}, "", false, nil
 	}
-	sectionID, valid := plexPickSection(container.Section, items[0].SectionID)
+	sectionID, valid := plexPickSection(container, items[0])
 	return items[0], sectionID, valid, nil
 }
 
-func (catalog *pickCatalog) exact(ratingKey string, resolveShow bool) (*pickCandidate, error) {
+func (catalog *pickCatalog) exact(ratingKey, expectedSection string, resolveShow bool) (*pickCandidate, error) {
 	if !validPickID(ratingKey) || len(catalog.libraries) == 0 {
 		return nil, nil
 	}
 	item, sectionID, found, err := catalog.metadata(ratingKey)
-	if err != nil || !found {
+	if err != nil || !found || expectedSection != "" && sectionID != "" && expectedSection != sectionID {
 		return nil, err
 	}
-	parent := ""
-	if library, allowed := catalog.libraries[sectionID]; resolveShow && allowed && library.MediaType == "show" {
+	if resolveShow && catalog.libraries[sectionID].MediaType == "show" {
+		var parent string
 		switch item.Type {
 		case "season":
 			parent = string(item.ParentRatingKey)
 		case "episode":
 			parent = string(item.GrandparentRatingKey)
 		}
+		if validPickID(parent) {
+			show, err := catalog.exact(parent, sectionID, false)
+			if err != nil || show == nil || show.Type != "show" {
+				return nil, err
+			}
+			return show, nil
+		}
 	}
-	if validPickID(parent) {
-		show, showSection, found, err := catalog.metadata(parent)
-		if err != nil || !found || showSection != sectionID || show.Type != "show" {
+	if sectionID != "" && catalog.libraries[sectionID].MediaType != item.Type {
+		return nil, nil
+	}
+	if sectionID == "" || item.Guid == "" {
+		scopedSection := sectionID
+		if expectedSection != "" {
+			scopedSection = expectedSection
+		}
+		match, err := catalog.matchScopedPick(item, scopedSection)
+		if err != nil || match == nil {
 			return nil, err
 		}
-		return catalog.candidate(show, sectionID), nil
+		sectionID, item.Guid = match.SectionID, match.Guid
+		if item.posterPath(ratingKey) == "" {
+			item.Thumb = match.posterPath
+		}
 	}
 	return catalog.candidate(item, sectionID), nil
 }
 
-func (catalog *pickCatalog) searchTitle(query string) ([]pickCandidate, error) {
+func (catalog *pickCatalog) sortedSectionIDs() []string {
 	sectionIDs := make([]string, 0, len(catalog.libraries))
 	for id := range catalog.libraries {
 		sectionIDs = append(sectionIDs, id)
 	}
 	sort.Strings(sectionIDs)
-	var candidates []pickCandidate
-	for _, id := range sectionIDs {
-		typeID := "1"
-		if catalog.libraries[id].MediaType == "show" {
-			typeID = "2"
+	return sectionIDs
+}
+
+func (catalog *pickCatalog) searchSection(id, query string, requireComplete bool) (*plexPickContainer, error) {
+	typeID := "1"
+	if catalog.libraries[id].MediaType == "show" {
+		typeID = "2"
+	}
+	params := url.Values{
+		"type": {typeID}, "title": {query},
+		"includeOptionalElements": {"Rating"},
+	}
+	if !requireComplete {
+		params.Set("limit", strconv.Itoa(pickSearchLimit))
+	}
+	endpoint := integrationEndpoint(catalog.base, "library/sections/"+id+"/all")
+	endpoint.RawQuery = params.Encode()
+	ctx, cancel := context.WithTimeout(catalog.ctx, pickSectionTimeout)
+	defer cancel()
+	body, headers, err := requestPlexPage(ctx, catalog.client, endpoint, catalog.token, "application/json, application/xml;q=0.9", pickSearchLimit)
+	if err != nil {
+		return nil, err
+	}
+	container, err := readPlexPickContainer(body)
+	if err != nil {
+		return nil, err
+	}
+	sectionID, valid := plexPickSection(container, plexPickMetadata{})
+	if !valid || sectionID != "" && sectionID != id {
+		return nil, errIntegrationResponse
+	}
+	if requireComplete && !completePickSectionPage(container, headers) {
+		return nil, errIntegrationResponse
+	}
+	return container, nil
+}
+
+// A truncated page can still show interactive candidates. It cannot prove
+// that a rating key with incomplete detail metadata had a unique scoped match.
+func completePickSectionPage(container *plexPickContainer, headers http.Header) bool {
+	count := len(container.Metadata) + len(container.Video) + len(container.Directory)
+	if count > pickSearchLimit {
+		return false
+	}
+	offset, valid := consistentPickPageValue(container.Offset, headers.Values("X-Plex-Container-Start"))
+	if !valid || offset > 0 {
+		return false
+	}
+	total, valid := consistentPickPageValue(container.TotalSize, headers.Values("X-Plex-Container-Total-Size"))
+	return valid && (total == count || total == -1 && count < pickSearchLimit)
+}
+
+func consistentPickPageValue(bodyValue plexPickID, headerValues []string) (int, bool) {
+	value := -1
+	values := headerValues
+	if bodyValue != "" {
+		values = append([]string{string(bodyValue)}, headerValues...)
+	}
+	for _, raw := range values {
+		number, err := strconv.Atoi(raw)
+		if err != nil || number < 0 || value != -1 && value != number {
+			return 0, false
 		}
-		container, err := catalog.readContainer("library/sections/"+id+"/all", url.Values{
-			"type": {typeID}, "title": {query}, "limit": {strconv.Itoa(pickSearchLimit)},
-			"includeOptionalElements": {"Rating"},
-		})
+		value = number
+	}
+	return value, true
+}
+
+// Some PMS item responses lack their library or stable GUID. Corroborate
+// omissions only against a live, bounded query of an eligible section.
+func (catalog *pickCatalog) matchScopedPick(item plexPickMetadata, expectedSection string) (*pickCandidate, error) {
+	query := strings.TrimSpace(item.Title)
+	if item.Type != "movie" && item.Type != "show" || query == "" || len(query) > 640 {
+		return nil, nil
+	}
+	var match *pickCandidate
+	for _, id := range catalog.sortedSectionIDs() {
+		if expectedSection != "" && expectedSection != id || catalog.libraries[id].MediaType != item.Type {
+			continue
+		}
+		container, err := catalog.searchSection(id, query, true)
 		if err != nil {
 			return nil, err
 		}
-		items := container.items()
-		if len(items) > pickSearchLimit {
-			return nil, errIntegrationResponse
-		}
-		for _, item := range items {
-			sectionID, valid := plexPickSection(container.Section, item.SectionID)
-			if !valid || sectionID != id || !strings.Contains(strings.ToLower(item.Title), strings.ToLower(query)) {
+		for _, row := range container.items() {
+			if row.RatingKey != item.RatingKey {
 				continue
 			}
-			if candidate := catalog.candidate(item, sectionID); candidate != nil {
-				candidates = append(candidates, *candidate)
+			section, valid := plexPickSection(container, row)
+			if !valid || section != "" && section != id || match != nil ||
+				!strings.EqualFold(strings.TrimSpace(row.Title), query) ||
+				item.Guid != "" && item.Guid != row.Guid {
+				return nil, nil
+			}
+			match = catalog.candidate(row, id)
+			if match == nil {
+				return nil, nil
 			}
 		}
 	}
-	return candidates, nil
+	return match, nil
+}
+
+func (catalog *pickCatalog) searchTitleSection(id, query string) ([]pickCandidate, error) {
+	container, err := catalog.searchSection(id, query, false)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []pickCandidate
+	folded := strings.ToLower(query)
+	for _, item := range container.items() {
+		sectionID, valid := plexPickSection(container, item)
+		if !valid || sectionID != "" && sectionID != id || !strings.Contains(strings.ToLower(item.Title), folded) {
+			continue
+		}
+		if candidate := catalog.candidate(item, id); candidate != nil {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	return rankPickSearchResults(nil, candidates, query), nil
+}
+
+func (catalog *pickCatalog) searchTitle(query string) ([]pickCandidate, bool, error) {
+	type sectionResult struct {
+		candidates []pickCandidate
+		answered   bool
+		err        error
+	}
+	sectionIDs := catalog.sortedSectionIDs()
+	results := make([]sectionResult, len(sectionIDs))
+	workers := min(pickSearchWorkers, len(sectionIDs))
+	var group sync.WaitGroup
+	for worker := range workers {
+		group.Go(func() {
+			for index := worker; index < len(sectionIDs) && catalog.ctx.Err() == nil; index += workers {
+				candidates, err := catalog.searchTitleSection(sectionIDs[index], query)
+				results[index] = sectionResult{candidates: candidates, answered: err == nil, err: err}
+			}
+		})
+	}
+	group.Wait()
+
+	var candidates []pickCandidate
+	answered := 0
+	var failure error
+	for _, result := range results {
+		if result.answered {
+			answered++
+			candidates = append(candidates, result.candidates...)
+		} else if failure == nil {
+			failure = result.err
+			if failure == nil {
+				failure = catalog.ctx.Err()
+			}
+		}
+	}
+	if answered == 0 && failure != nil {
+		return nil, false, failure
+	}
+	return candidates, answered != len(sectionIDs), nil
 }
 
 func verifyPickConfigSelection(ctx context.Context, values map[string]any, selection pickSelection) bool {
@@ -381,6 +579,6 @@ func verifyPickConfigSelection(ctx context.Context, values map[string]any, selec
 	if err != nil || catalog.serverID != selection.ServerID {
 		return false
 	}
-	candidate, err := catalog.exact(selection.RatingKey, false)
+	candidate, err := catalog.exact(selection.RatingKey, selection.SectionID, false)
 	return err == nil && candidate != nil && candidate.pickSelection == selection
 }

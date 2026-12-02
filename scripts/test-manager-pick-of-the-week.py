@@ -126,7 +126,8 @@ class Manager:
         return eventually(complete, process, 180)
 
 
-def verify(root: Path, manager_exe: Path) -> None:
+def verify(root: Path, manager_exe: Path, *, reproduce_old_failure: bool = False,
+           reproduce_slow_title: bool = False) -> None:
     app = root / "app"
     shutil.copytree(ROOT / "platforms/windows", app)
     ready = root / "ready"
@@ -168,9 +169,47 @@ def verify(root: Path, manager_exe: Path) -> None:
             csrf, manager.csrf = manager.csrf, ""
             manager.request("/api/v1/pick/search", {"q": "Odyssey"}, expected=403)
             manager.csrf = csrf
+            if reproduce_slow_title:
+                missing.write_text("large-title-response", encoding="ascii")
+                manager.request("/api/v1/pick/search", {"q": "harry potter"}, expected=503)
+                missing.write_text("slow-title-library", encoding="ascii")
+                started = time.monotonic()
+                manager.request("/api/v1/pick/search", {"q": "odyssey"}, expected=503)
+                print(f"[REPRODUCED] Plain title search rejects 32 matching rows, then a slow library causes a 503 "
+                      f"after {time.monotonic() - started:.1f}s despite a healthy match")
+                return
+
+            if not reproduce_old_failure:
+                for shape in ("large-title-response", "paged-title-response", "slow-title-library"):
+                    missing.write_text(shape, encoding="ascii")
+                    started = time.monotonic()
+                    response = manager.request("/api/v1/pick/search", {"q": "harry potter"})
+                    elapsed = time.monotonic() - started
+                    assert len(response["items"]) == 12 and all(item["sectionId"] == "10" for item in response["items"]), shape
+                    assert bool(response.get("partial")) == (shape == "slow-title-library"), shape
+                    assert elapsed < 6, (shape, elapsed)
+                    [item, *_] = response["items"]
+                    headers, image = manager.request(item["posterUrl"], as_json=False)
+                    assert headers.get_content_type() == "image/jpeg" and image.startswith(b"\xff\xd8"), shape
+                    print(f"[PASS] Plex title results and artwork for {shape} ({elapsed:.2f}s search)")
+                missing.write_text("failed-title-libraries", encoding="ascii")
+                manager.request("/api/v1/pick/search", {"q": "harry potter"}, expected=503)
+
+            missing.write_text("exact-guid-list", encoding="ascii")
             movie, = manager.search("Odyssey")
             assert movie["ratingKey"] == MOVIE and movie["sectionId"] == "10"
             assert movie["type"] == "movie" and movie["year"] == 2026 and movie["library"] == "Selected Movies"
+            selection = {key: movie[key] for key in SELECTION_FIELDS}
+            if reproduce_old_failure:
+                # Released code decodes the exact item's Guid collection as
+                # the scalar guid. The three callers surface different errors.
+                manager.request("/api/v1/pick/search", {"q": MOVIE}, expected=503)
+                manager.request(movie["posterUrl"], expected=404, as_json=False)
+                manager.save(PickOfTheWeekEnabled=True, PickOfTheWeekSelection=selection, expected=422)
+                assert "PickOfTheWeek" not in json.loads(config_path.read_text(encoding="utf-8-sig"))
+                print("[REPRODUCED] Title search succeeds while exact ID search, poster, and save fail with Plex's Guid list")
+                return
+
             assert [item["ratingKey"] for item in manager.search(MOVIE)] == [MOVIE]
             assert [(item["ratingKey"], item["title"]) for item in manager.search("1984")] == [
                 ("1984", "The Long Way Home"), ("1985", "1984"),
@@ -185,7 +224,30 @@ def verify(root: Path, manager_exe: Path) -> None:
             headers, image = manager.request(movie["posterUrl"], as_json=False)
             assert headers.get_content_type() == "image/jpeg" and image.startswith(b"\xff\xd8")
             assert headers["Cache-Control"] == "no-store"
-            selection = {key: movie[key] for key in SELECTION_FIELDS}
+
+            reference = f"/library/metadata/{MOVIE}"
+            for shape in ("exact-section-absent", "exact-section-key", "exact-guid-absent"):
+                missing.write_text(shape, encoding="ascii")
+                [found] = manager.search(reference)
+                assert {key: found[key] for key in SELECTION_FIELDS} == selection, shape
+                manager.request(movie["posterUrl"], as_json=False)
+            for shape in ("exact-section-conflict", "scoped-identity-conflict", "scoped-title-conflict"):
+                missing.write_text(shape, encoding="ascii")
+                assert manager.search(reference) == [], shape
+                manager.request(movie["posterUrl"], expected=404, as_json=False)
+                manager.save(PickOfTheWeekEnabled=True, PickOfTheWeekSelection=selection, expected=422)
+            for shape in ("scoped-incomplete", "scoped-incomplete-header"):
+                missing.write_text(shape, encoding="ascii")
+                manager.request("/api/v1/pick/search", {"q": reference}, expected=503)
+                manager.request(movie["posterUrl"], expected=404, as_json=False)
+                manager.save(PickOfTheWeekEnabled=True, PickOfTheWeekSelection=selection, expected=422)
+            missing.write_text("png-pick-artwork", encoding="ascii")
+            headers, image = manager.request(movie["posterUrl"], as_json=False)
+            assert headers.get_content_type() == "image/png" and image.startswith(b"\x89PNG\r\n\x1a\n")
+            missing.write_text("cross-item-art", encoding="ascii")
+            manager.request(movie["posterUrl"], expected=404, as_json=False)
+
+            missing.write_text("exact-guid-list", encoding="ascii")
             manager.save(PickOfTheWeekEnabled=True, PickOfTheWeekSelection={**selection, "serverId": "other"}, expected=422)
             manager.save(
                 PickOfTheWeekEnabled=True, PickOfTheWeekSelection=selection,
@@ -195,7 +257,7 @@ def verify(root: Path, manager_exe: Path) -> None:
             assert saved["Selection"]["RatingKey"] == MOVIE
             assert saved["ShowAutomatic"] is True and saved["StackedBorderOpacity"] == 34
             assert manager.request("/api/v1/pick/selection")["item"]["ratingKey"] == MOVIE
-            print("[PASS] Authenticated search, scoped title/ID/Plex link matching, poster proxy, and saved selection")
+            print("[PASS] JSON exact lookup, scoped identity proof, poster types and refusals, and saved selection")
 
             previews = manager.previews("1", process)
             assert len(previews) == 7, previews
@@ -213,7 +275,7 @@ def verify(root: Path, manager_exe: Path) -> None:
             assert b"pick-of-the-week" in html
             print("[PASS] Manager invokes PreviewAll and produces a genuine stacked normal newsletter")
 
-            missing.touch()
+            missing.write_text("", encoding="ascii")
             assert manager.request("/api/v1/pick/selection")["item"] is None
             manager.previews("2", process)
             fallback = (app / "output/preview-all-04-normal-newsletter.html").read_text(encoding="utf-8-sig")
@@ -226,13 +288,23 @@ def verify(root: Path, manager_exe: Path) -> None:
         events = [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
         sections = {event["path"] for event in events if re.fullmatch(r"/library/sections/\d+/all", event["path"])}
         assert sections == {"/library/sections/10/all", "/library/sections/20/all"}, sections
+        title_requests = [event for event in events if event["query"].get("title") == "harry potter"]
+        assert title_requests and all(event["plex_container_start"] == "0" and event["plex_container_size"] == "12"
+                                      for event in title_requests), title_requests
         assert all("foreign.example" not in event["request_target"] for event in events)
+        assert not any("/library/metadata/9800/" in event["request_target"] for event in events)
         print("[PASS] Missing selection falls back, clear saves, and search stays within eligible libraries")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manager", type=Path)
+    reproduction = parser.add_mutually_exclusive_group()
+    reproduction.add_argument("--reproduce-old-failure", action="store_true",
+                              help="Verify the three reported symptoms against a pre-repair Manager")
+    reproduction.add_argument("--reproduce-slow-title", action="store_true",
+                              help="Verify plain-title failures against a pre-repair Manager")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="tautweekly-pick-test-") as temporary:
-        verify(Path(temporary), args.manager.resolve(strict=True))
+        verify(Path(temporary), args.manager.resolve(strict=True), reproduce_old_failure=args.reproduce_old_failure,
+               reproduce_slow_title=args.reproduce_slow_title)

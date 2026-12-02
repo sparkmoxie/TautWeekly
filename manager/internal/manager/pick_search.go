@@ -18,7 +18,8 @@ type pickSearchRequest struct {
 }
 
 type pickSearchResponse struct {
-	Items []pickCandidate `json:"items"`
+	Items   []pickCandidate `json:"items"`
+	Partial bool            `json:"partial,omitempty"`
 }
 
 type pickSelectionResponse struct {
@@ -73,24 +74,40 @@ func pickMetadataKey(path string) string {
 	return ""
 }
 
-func (catalog *pickCatalog) search(query string) ([]pickCandidate, error) {
-	urlLike := strings.Contains(query, "://") || strings.HasPrefix(query, "/")
-	ratingKey := query
-	if urlLike {
-		ratingKey = pickRatingKeyFromURL(query, catalog.serverID, catalog.base)
+func (catalog *pickCatalog) search(query string) (pickSearchResponse, error) {
+	if strings.Contains(query, "://") || strings.HasPrefix(query, "/") {
+		ratingKey := pickRatingKeyFromURL(query, catalog.serverID, catalog.base)
+		exact, err := catalog.exact(ratingKey, "", true)
+		return pickSearchResponse{Items: rankPickSearchResults(exact, nil, query)}, err
 	}
-	exact, err := catalog.exact(ratingKey, true)
-	if err != nil {
-		return nil, err
+	if utf8.RuneCountInString(query) > 160 {
+		return pickSearchResponse{Items: []pickCandidate{}}, nil
 	}
-	var results []pickCandidate
-	if !urlLike && utf8.RuneCountInString(query) <= 160 {
-		results, err = catalog.searchTitle(query)
-		if err != nil {
-			return nil, err
-		}
+
+	type exactResult struct {
+		candidate *pickCandidate
+		err       error
 	}
-	return rankPickSearchResults(exact, results, query), nil
+	var lookup chan exactResult
+	if validPickID(query) {
+		lookup = make(chan exactResult, 1)
+		go func() {
+			exact, err := catalog.exact(query, "", true)
+			lookup <- exactResult{candidate: exact, err: err}
+		}()
+	}
+	results, partial, titleErr := catalog.searchTitle(query)
+	var exact exactResult
+	if lookup != nil {
+		exact = <-lookup
+	}
+	if titleErr != nil && exact.candidate == nil {
+		return pickSearchResponse{}, titleErr
+	}
+	return pickSearchResponse{
+		Items:   rankPickSearchResults(exact.candidate, results, query),
+		Partial: partial || titleErr != nil || exact.err != nil,
+	}, nil
 }
 
 func rankPickSearchResults(exact *pickCandidate, candidates []pickCandidate, query string) []pickCandidate {
@@ -180,16 +197,16 @@ func (s *Server) handlePickSearch(w http.ResponseWriter, r *http.Request) {
 		writePickUnavailable(w)
 		return
 	}
-	items, err := catalog.search(query)
+	result, err := catalog.search(query)
 	revision := configRevision(raw, true)
 	if err != nil || !s.pickRevisionCurrent(revision) {
 		writePickUnavailable(w)
 		return
 	}
-	for index := range items {
-		items[index].includePosterURL(revision)
+	for index := range result.Items {
+		result.Items[index].includePosterURL(revision)
 	}
-	writeJSON(w, http.StatusOK, pickSearchResponse{Items: items})
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handlePickSelection(w http.ResponseWriter, r *http.Request) {
@@ -212,7 +229,7 @@ func (s *Server) handlePickSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	var candidate *pickCandidate
 	if catalog.serverID == saved.ServerID {
-		candidate, err = catalog.exact(saved.RatingKey, false)
+		candidate, err = catalog.exact(saved.RatingKey, saved.SectionID, false)
 	}
 	revision := configRevision(raw, true)
 	if err != nil || !s.pickRevisionCurrent(revision) {
@@ -245,26 +262,48 @@ func (s *Server) handlePickPoster(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	candidate, err := catalog.exact(ratingKey, false)
+	candidate, err := catalog.exact(ratingKey, "", false)
 	if err != nil || candidate == nil || candidate.posterPath == "" || r.URL.Query().Get("selection") != candidate.posterIdentity(revision) {
 		http.NotFound(w, r)
 		return
 	}
-	body, err := requestPlexResource(ctx, client, integrationEndpoint(catalog.base, candidate.posterPath), catalog.token, "image/jpeg, image/png, image/webp, image/gif")
-	kind := http.DetectContentType(body)
-	switch kind {
-	case "image/jpeg", "image/png", "image/webp", "image/gif":
-	default:
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil || !s.pickRevisionCurrent(revision) {
+	body, kind := catalog.poster(candidate.posterPath)
+	if kind == "" || !s.pickRevisionCurrent(revision) {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(body)
+}
+
+func (catalog *pickCatalog) poster(path string) ([]byte, string) {
+	const accept = "image/jpeg, image/png, image/webp, image/gif"
+	endpoint := integrationEndpoint(catalog.base, path)
+	body, err := requestPlexResource(catalog.ctx, catalog.client, endpoint, catalog.token, accept)
+	if kind := pickImageType(body); err == nil && kind != "" {
+		return body, kind
+	}
+	// The source poster can exceed the Manager response limit. Ask the same
+	// configured Plex server for a small rendition of the proven local path.
+	endpoint = integrationEndpoint(catalog.base, "photo/:/transcode")
+	endpoint.RawQuery = url.Values{
+		"url": {path}, "width": {"360"}, "height": {"540"}, "minSize": {"1"},
+	}.Encode()
+	body, err = requestPlexResource(catalog.ctx, catalog.client, endpoint, catalog.token, accept)
+	if err != nil {
+		return nil, ""
+	}
+	return body, pickImageType(body)
+}
+
+func pickImageType(body []byte) string {
+	switch kind := http.DetectContentType(body); kind {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+		return kind
+	default:
+		return ""
+	}
 }
 
 func (s *Server) pickRevisionCurrent(revision string) bool {

@@ -202,6 +202,7 @@ async function request(path, options = {}, allowSessionRecovery = true) {
       await sessionRecoveryPromise;
       return await request(path, options, false);
     } catch (recoveryError) {
+      if (recoveryError.name === "AbortError") throw recoveryError;
       if (recoveryError.status === 401 && await reloadAfterTrustedLocalRestart()) {
         const restoring = new Error("Manager restarted; restoring the trusted-local session.");
         restoring.code = "session-restoring";
@@ -1184,6 +1185,7 @@ function createPickEditor(fields) {
   const selection = input("Selection");
   const search = find("#pick-search-text");
   const list = find("#pick-results");
+  const searchStatus = find("#pick-search-status");
   const status = find("#pick-status");
   const clear = find(".pick-clear-selection");
   const artwork = find(".pick-art");
@@ -1198,8 +1200,11 @@ function createPickEditor(fields) {
   let results = [];
   let active = -1;
   let searchTimer;
+  let slowSearchTimer;
   let searchRequest;
   let searchDirection = 0;
+  let thumbnailTimer;
+  let pendingThumbnail;
 
   enabled.checked = Boolean(field("Enabled").value);
   stack.checked = field("Stack").value !== false;
@@ -1219,9 +1224,16 @@ function createPickEditor(fields) {
     title.hidden = metadata.hidden = !item;
     title.textContent = item?.title || "";
     metadata.textContent = item ? itemDetails(item) : "";
-    artwork.hidden = !item?.posterUrl;
-    if (item?.posterUrl) poster.src = item.posterUrl;
-    else poster.removeAttribute("src");
+    const posterUrl = item?.posterUrl;
+    artwork.hidden = true;
+    if (posterUrl) {
+      poster.src = posterUrl;
+      void poster.decode().then(() => {
+        if (poster.getAttribute("src") === posterUrl) artwork.hidden = false;
+      }, () => {});
+    } else {
+      poster.removeAttribute("src");
+    }
     clear.hidden = selection.value === "null";
     providers.replaceChildren();
     const ratings = item?.type === "movie"
@@ -1244,13 +1256,51 @@ function createPickEditor(fields) {
 
   function stopSearch() {
     clearTimeout(searchTimer);
+    clearTimeout(slowSearchTimer);
     searchRequest?.abort();
     searchRequest = null;
     searchDirection = 0;
+    search.removeAttribute("aria-busy");
+  }
+
+  function stopResultThumbnail() {
+    clearTimeout(thumbnailTimer);
+    if (!pendingThumbnail) return;
+    const image = pendingThumbnail;
+    pendingThumbnail = null;
+    if (!image.complete || !image.naturalWidth) image.removeAttribute("src");
+  }
+
+  function requestResultThumbnail(option) {
+    const image = option.querySelector("img[data-poster]");
+    if (image && image === pendingThumbnail) return;
+    stopResultThumbnail();
+    if (!image || image.hasAttribute("src")) return;
+    pendingThumbnail = image;
+    thumbnailTimer = setTimeout(() => {
+      if (!option.isConnected || list.hidden) {
+        pendingThumbnail = null;
+        return;
+      }
+      image.src = image.dataset.poster;
+    }, 120);
+  }
+
+  function requestVisibleResultThumbnail() {
+    if (list.hidden || pendingThumbnail) return;
+    const bounds = list.getBoundingClientRect();
+    for (const option of list.children) {
+      const row = option.getBoundingClientRect();
+      if (row.bottom <= bounds.top || row.top >= bounds.bottom || !option.querySelector("img[data-poster]:not([src])")) continue;
+      requestResultThumbnail(option);
+      break;
+    }
   }
 
   function closeResults() {
     stopSearch();
+    stopResultThumbnail();
+    searchStatus.textContent = "";
     list.hidden = true;
     list.replaceChildren();
     results = [];
@@ -1259,7 +1309,7 @@ function createPickEditor(fields) {
     search.removeAttribute("aria-activedescendant");
   }
 
-  function openResults(items, direction) {
+  function openResults(items, direction, partial) {
     results = items;
     for (const [index, item] of items.entries()) {
       const option = document.createElement("div");
@@ -1272,8 +1322,20 @@ function createPickEditor(fields) {
         image.alt = "";
         image.width = 26;
         image.height = 39;
-        image.loading = "lazy";
-        image.src = item.posterUrl;
+        image.fetchPriority = "low";
+        image.dataset.poster = item.posterUrl;
+        image.addEventListener("load", () => {
+          image.classList.add("pick-result-art-ready");
+          if (pendingThumbnail !== image) return;
+          pendingThumbnail = null;
+          requestVisibleResultThumbnail();
+        });
+        image.addEventListener("error", () => {
+          if (pendingThumbnail !== image) return;
+          pendingThumbnail = null;
+          image.remove();
+          requestVisibleResultThumbnail();
+        });
         option.append(image);
       }
       const detail = document.createElement("span");
@@ -1283,14 +1345,21 @@ function createPickEditor(fields) {
       description.textContent = `${itemDetails(item)} · #${item.ratingKey}`;
       detail.append(name, description);
       option.append(detail);
+      option.addEventListener("pointerenter", (event) => {
+        if (event.pointerType !== "touch") requestResultThumbnail(option);
+      });
       option.addEventListener("mousedown", (event) => event.preventDefault());
       option.addEventListener("click", () => choose(item));
       list.append(option);
     }
     list.hidden = items.length === 0;
     search.setAttribute("aria-expanded", String(!list.hidden));
-    status.textContent = items.length ? `${items.length} matching ${items.length === 1 ? "title" : "titles"}.` : "No matching titles in the saved newsletter libraries.";
+    const matches = `${items.length} matching ${items.length === 1 ? "title" : "titles"}.`;
+    searchStatus.textContent = partial
+      ? `${items.length ? matches : "No matches in the libraries that responded."} Some saved libraries could not be searched.`
+      : items.length ? matches : "No matching titles in the saved newsletter libraries.";
     if (items.length && direction) highlight(direction === 1 ? 0 : items.length - 1);
+    else requestVisibleResultThumbnail();
   }
 
   function highlight(index) {
@@ -1299,6 +1368,7 @@ function createPickEditor(fields) {
     const option = list.children[active];
     search.setAttribute("aria-activedescendant", option.id);
     option.scrollIntoView({ block: "nearest" });
+    requestResultThumbnail(option);
   }
 
   function choose(item) {
@@ -1321,20 +1391,29 @@ function createPickEditor(fields) {
       searchDirection = direction || searchDirection;
       return;
     }
-    closeResults();
+    clearTimeout(searchTimer);
     const query = search.value.trim();
-    if (!query || !section.isConnected || !enabled.checked) return;
+    if (!query || !section.isConnected || document.activeElement !== search || !enabled.checked) return;
     const controller = new AbortController();
     searchRequest = controller;
     searchDirection = direction;
-    status.textContent = "Searching saved newsletter libraries…";
+    search.setAttribute("aria-busy", "true");
+    searchStatus.textContent = "Searching saved newsletter libraries…";
+    slowSearchTimer = setTimeout(() => {
+      if (searchRequest === controller) searchStatus.textContent = "Plex is taking longer to respond. You can edit your search while it runs.";
+    }, 1500);
     try {
-      const { items } = await request("/api/v1/pick/search", { method: "POST", body: JSON.stringify({ q: query }), signal: controller.signal });
-      if (!controller.signal.aborted && section.isConnected && document.activeElement === search) openResults(items, searchDirection);
-    } catch (_) {
-      if (!controller.signal.aborted && section.isConnected) status.textContent = "Plex title lookup is unavailable. Check the saved Plex and newsletter library settings.";
+      const { items, partial } = await request("/api/v1/pick/search", { method: "POST", body: JSON.stringify({ q: query }), signal: controller.signal });
+      if (searchRequest === controller && section.isConnected && document.activeElement === search && search.value.trim() === query) {
+        openResults(items, searchDirection, partial);
+      }
+    } catch (error) {
+      if (searchRequest === controller && section.isConnected) {
+        searchStatus.textContent = error.code === "invalid-pick-query" ? "Enter a Plex title, ratingKey, or item link."
+          : "Plex title lookup is unavailable. Check the saved Plex and newsletter library settings.";
+      }
     } finally {
-      if (searchRequest === controller) searchRequest = null;
+      if (searchRequest === controller) stopSearch();
     }
   }
 
@@ -1369,11 +1448,15 @@ function createPickEditor(fields) {
     }
   }
 
-  search.addEventListener("input", () => {
+  function scheduleSearch(event) {
     closeResults();
-    status.textContent = "";
-    if (search.value.trim()) searchTimer = setTimeout(runSearch, 275);
-  });
+    if (!search.value.trim() || event.isComposing) return;
+    searchStatus.textContent = "Searching saved newsletter libraries…";
+    searchTimer = setTimeout(runSearch, 275);
+  }
+  search.addEventListener("input", scheduleSearch);
+  search.addEventListener("focus", scheduleSearch);
+  list.addEventListener("scroll", requestVisibleResultThumbnail, { passive: true });
   search.addEventListener("blur", () => window.setTimeout(() => {
     if (document.activeElement !== search) closeResults();
   }, 0));
@@ -1392,7 +1475,6 @@ function createPickEditor(fields) {
     if (!results.length) void runSearch(direction);
     else highlight(active < 0 ? (direction === 1 ? 0 : results.length - 1) : (active + direction + results.length) % results.length);
   });
-  poster.addEventListener("error", () => { artwork.hidden = true; });
   clear.addEventListener("click", () => choose(null));
   enabled.addEventListener("change", updateEnabled);
   stack.addEventListener("change", () => { border.disabled = !stack.checked; });

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,14 +19,20 @@ type pickMockState struct {
 	reused           atomic.Bool
 	deleted          atomic.Bool
 	oversized        atomic.Bool
+	transcode        atomic.Bool
 	redirect         atomic.Bool
+	detailMode       atomic.Int32
+	noNumericTitle   atomic.Bool
+	titleMode        atomic.Int32
+	incompleteProof  atomic.Bool
+	showSearchStart  chan struct{}
 	metadataRequests atomic.Int64
 	outOfScopeSearch atomic.Bool
 }
 
 func setupPickAPI(t *testing.T) (*Server, string, *http.Cookie, string, *pickMockState) {
 	t.Helper()
-	state := &pickMockState{}
+	state := &pickMockState{showSearchStart: make(chan struct{})}
 	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Plex-Token") != "fictional-pick-auth" || r.URL.Query().Has("X-Plex-Token") {
 			t.Error("Plex lookup did not keep credentials in the header")
@@ -65,19 +72,74 @@ func setupPickAPI(t *testing.T) (*Server, string, *http.Cookie, string, *pickMoc
 			}}})
 		case "/library/sections/1/all":
 			title := r.URL.Query().Get("title")
-			if title == "" || r.URL.Query().Get("type") != "1" || r.URL.Query().Get("limit") != "12" {
+			limit := r.URL.Query().Get("limit")
+			if title == "" || r.URL.Query().Get("type") != "1" || (limit != "" && limit != "12") ||
+				r.Header.Get("X-Plex-Container-Start") != "0" || r.Header.Get("X-Plex-Container-Size") != "12" {
 				t.Error("Movie search was not explicitly limited and title-filtered")
 			}
+			switch state.titleMode.Load() {
+			case 1, 2:
+				total := 18
+				count := total
+				if state.titleMode.Load() == 2 {
+					count = 12
+					w.Header().Set("X-Plex-Container-Start", "0")
+					w.Header().Set("X-Plex-Container-Total-Size", strconv.Itoa(total))
+				}
+				var items []map[string]any
+				for i := range count {
+					suffix := strconv.Itoa(i)
+					name := "Synthetic Saga " + suffix
+					if i == count-1 {
+						name = "Synthetic Saga"
+					}
+					items = append(items, map[string]any{"ratingKey": 2000 + i, "type": "movie", "title": name, "guid": "plex://movie/saga-" + suffix})
+				}
+				send(1, items...)
+				return
+			case 4:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			case 5:
+				// The mock waits for the other eligible library to verify that
+				// independent title requests actually run in parallel.
+				select {
+				case <-state.showSearchStart:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if title == pickTestMovieID {
+				if state.noNumericTitle.Load() {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				send(1, numericTitle)
 			} else if title == "9" {
 				send(1, map[string]any{"type": "movie", "ratingKey": "190", "title": "9", "guid": "plex://movie/one-digit-title"})
 			} else {
+				if limit == "" && state.incompleteProof.Load() {
+					w.Header().Set("X-Plex-Container-Total-Size", "2")
+				}
+				if state.detailMode.Load() == 4 {
+					delete(movie, "guid")
+					movie["Guid"] = []map[string]string{{"id": "imdb://tt123"}}
+				}
 				send(1, movie)
 			}
 		case "/library/sections/2/all":
-			if r.URL.Query().Get("title") == "" || r.URL.Query().Get("type") != "2" {
+			if r.URL.Query().Get("title") == "" || r.URL.Query().Get("type") != "2" ||
+				r.Header.Get("X-Plex-Container-Start") != "0" || r.Header.Get("X-Plex-Container-Size") != "12" {
 				t.Error("TV search was not explicitly title-filtered")
+			}
+			switch state.titleMode.Load() {
+			case 3, 4:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			case 5:
+				close(state.showSearchStart)
+				<-r.Context().Done()
+				return
 			}
 			send(2, show)
 		case "/library/metadata/" + pickTestMovieID:
@@ -86,7 +148,24 @@ func setupPickAPI(t *testing.T) (*Server, string, *http.Cookie, string, *pickMoc
 				http.Redirect(w, r, "/should-not-follow", http.StatusTemporaryRedirect)
 				return
 			}
-			send(1, movie)
+			movie["Guid"] = []map[string]string{{"id": "imdb://tt123"}, {"id": "tmdb://456"}}
+			switch state.detailMode.Load() {
+			case 1, 4:
+				delete(movie, "guid")
+				writeJSON(w, http.StatusOK, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{movie}}})
+			case 2:
+				movie["librarySectionKey"] = "/library/sections/3"
+				send(1, movie)
+			case 3:
+				thumb := movie["thumb"]
+				delete(movie, "thumb")
+				movie["Image"] = []map[string]any{{"type": "coverPoster", "url": thumb}}
+				writeJSON(w, http.StatusOK, map[string]any{"MediaContainer": map[string]any{
+					"librarySectionKey": "/library/sections/1", "Video": []any{movie},
+				}})
+			default:
+				send(1, movie)
+			}
 		case "/library/metadata/140":
 			send(1, numericTitle)
 		case "/library/metadata/220":
@@ -97,6 +176,10 @@ func setupPickAPI(t *testing.T) (*Server, string, *http.Cookie, string, *pickMoc
 			send(2, map[string]any{"type": "episode", "ratingKey": "222", "grandparentRatingKey": 220})
 		case "/library/metadata/223":
 			send(3, map[string]any{"type": "episode", "ratingKey": "223", "grandparentRatingKey": 220})
+		case "/library/metadata/224":
+			writeJSON(w, http.StatusOK, map[string]any{"MediaContainer": map[string]any{
+				"Metadata": []any{map[string]any{"type": "episode", "ratingKey": "224", "grandparentRatingKey": 220}},
+			}})
 		case "/library/metadata/330":
 			send(3, map[string]any{"type": "movie", "ratingKey": "330", "title": "Excluded Private Title", "guid": "plex://movie/excluded"})
 		case "/library/metadata/" + pickTestMovieID + "/thumb/42":
@@ -105,6 +188,17 @@ func setupPickAPI(t *testing.T) (*Server, string, *http.Cookie, string, *pickMoc
 			if state.oversized.Load() {
 				_, _ = w.Write([]byte(strings.Repeat("x", maximumIntegrationResponseBytes)))
 			}
+		case "/photo/:/transcode":
+			if !state.transcode.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			params := r.URL.Query()
+			if params.Get("url") != "/library/metadata/"+pickTestMovieID+"/thumb/42" ||
+				params.Get("width") != "360" || params.Get("height") != "540" || params.Get("minSize") != "1" {
+				t.Error("Plex transcode was not constrained to a small rendition of the selected poster")
+			}
+			_, _ = w.Write([]byte("GIF89a"))
 		case "/library/sections/3/all", "/hubs/search", "/search":
 			state.outOfScopeSearch.Store(true)
 			http.NotFound(w, r)
@@ -220,7 +314,7 @@ func TestPickSearchAndSavedSelectionAPI(t *testing.T) {
 			t.Fatalf("allowed child query did not resolve its show: %+v", items)
 		}
 	}
-	for _, query := range []string{"330", "223", "https://app.plex.tv/desktop/#!/server/other-machine/details?key=%2Flibrary%2Fmetadata%2F222",
+	for _, query := range []string{"330", "223", "224", "https://app.plex.tv/desktop/#!/server/other-machine/details?key=%2Flibrary%2Fmetadata%2F222",
 		"https://example.org/library/metadata/" + pickTestMovieID,
 		"https://app.plex.tv/desktop/#!/server/pick-machine/details?ratingKey=220&ratingKey=330"} {
 		if items = search(query, http.StatusOK); len(items) != 0 {
@@ -245,6 +339,9 @@ func TestPickSearchAndSavedSelectionAPI(t *testing.T) {
 	state.reused.Store(false)
 	state.oversized.Store(true)
 	getPoster(movie.PosterURL, http.StatusNotFound)
+	state.transcode.Store(true)
+	getPoster(movie.PosterURL, http.StatusOK)
+	state.transcode.Store(false)
 	state.oversized.Store(false)
 	if response := requestForTest(server, http.MethodGet, movie.PosterURL, nil, nil); response.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous poster request returned %d", response.Code)
@@ -259,7 +356,7 @@ func TestPickSearchAndSavedSelectionAPI(t *testing.T) {
 	search("Synthetic", http.StatusServiceUnavailable)
 	state.switched.Store(false)
 	state.redirect.Store(true)
-	search(pickTestMovieID, http.StatusServiceUnavailable)
+	search("/library/metadata/"+pickTestMovieID, http.StatusServiceUnavailable)
 	state.redirect.Store(false)
 	state.deleted.Store(true)
 	if len(search("Synthetic Movie", http.StatusOK)) != 0 {
@@ -327,6 +424,137 @@ func TestPickSearchAndSavedSelectionAPI(t *testing.T) {
 	if state.metadataRequests.Load() != before || editorField(t, afterClear, "PickOfTheWeekSelection").Value != nil ||
 		editorField(t, afterClear, "PickOfTheWeekStars").Value != int64(0) {
 		t.Fatal("disabling or clearing required a Plex lookup or retained cleared fields")
+	}
+}
+
+func TestPickExactLookupCorroboratesOmissionsOnly(t *testing.T) {
+	server, root, cookie, csrf, state := setupPickAPI(t)
+	search := func(query string) []pickCandidate {
+		t.Helper()
+		body, _ := json.Marshal(pickSearchRequest{Query: query})
+		response := mutationRequestForTest(server, http.MethodPost, "/api/v1/pick/search", body, cookie, csrf)
+		var result pickSearchResponse
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil {
+			t.Fatalf("search returned %d: %s", response.Code, response.Body)
+		}
+		return result.Items
+	}
+	if items := search("Synthetic Movie"); len(items) != 1 || items[0].RatingKey != pickTestMovieID {
+		t.Fatalf("title lookup did not find the movie: %+v", items)
+	}
+	for _, mode := range []int32{1, 3} {
+		state.detailMode.Store(mode)
+		state.noNumericTitle.Store(true)
+		items := search(pickTestMovieID)
+		if len(items) != 1 || items[0].RatingKey != pickTestMovieID || items[0].SectionID != "1" ||
+			items[0].Guid != "plex://movie/synthetic" || items[0].Critic == nil || *items[0].Critic != 95 {
+			t.Fatalf("mode %d lost the exact movie or its ratings: %+v", mode, items)
+		}
+		if response := requestForTest(server, http.MethodGet, items[0].PosterURL, nil, cookie); response.Code != http.StatusOK {
+			t.Fatalf("mode %d lost the bound poster: %d", mode, response.Code)
+		}
+	}
+	state.noNumericTitle.Store(false)
+	for _, mode := range []int32{2, 4} {
+		state.detailMode.Store(mode)
+		items := search("/library/metadata/" + pickTestMovieID)
+		if len(items) != 0 {
+			t.Fatalf("mode %d accepted conflicting or incomplete provenance: %+v", mode, items)
+		}
+	}
+	state.detailMode.Store(1)
+	state.incompleteProof.Store(true)
+	incompleteProof := mutationRequestForTest(server, http.MethodPost, "/api/v1/pick/search",
+		[]byte(`{"q":"/library/metadata/`+pickTestMovieID+`"}`), cookie, csrf)
+	if incompleteProof.Code != http.StatusServiceUnavailable {
+		t.Fatalf("incomplete section page was accepted as identity evidence: %d %s", incompleteProof.Code, incompleteProof.Body)
+	}
+	state.incompleteProof.Store(false)
+	items := search("/library/metadata/" + pickTestMovieID)
+	if len(items) != 1 {
+		t.Fatal("expected one candidate corroborated in its eligible Plex section")
+	}
+	request := validConfigSaveRequest(t, ReadConfigEditor(root))
+	request.Values["PickOfTheWeekEnabled"] = json.RawMessage(`true`)
+	request.Values["PickOfTheWeekSelection"], _ = json.Marshal(items[0].pickSelection)
+	body, _ := json.Marshal(request)
+	response := mutationRequestForTest(server, http.MethodPut, "/api/v1/config", body, cookie, csrf)
+	if response.Code != http.StatusOK {
+		t.Fatalf("validated candidate could not be saved: %d %s", response.Code, response.Body)
+	}
+	if state.outOfScopeSearch.Load() {
+		t.Fatal("corroboration queried excluded libraries or server-wide results")
+	}
+}
+
+func TestPickTitleSearchHandlesPlexPagingAndUnavailableLibraries(t *testing.T) {
+	server, _, cookie, csrf, state := setupPickAPI(t)
+	search := func(query string, wantStatus int) pickSearchResponse {
+		t.Helper()
+		body, _ := json.Marshal(pickSearchRequest{Query: query})
+		response := mutationRequestForTest(server, http.MethodPost, "/api/v1/pick/search", body, cookie, csrf)
+		var result pickSearchResponse
+		if response.Code != wantStatus || wantStatus == http.StatusOK && json.Unmarshal(response.Body.Bytes(), &result) != nil {
+			t.Fatalf("%q returned HTTP %d: %s", query, response.Code, response.Body)
+		}
+		return result
+	}
+	for _, mode := range []int32{1, 2} {
+		state.titleMode.Store(mode)
+		result := search("synthetic saga", http.StatusOK)
+		if len(result.Items) != pickSearchLimit || result.Partial || result.Items[0].Title != "Synthetic Saga" {
+			t.Fatalf("Plex page mode %d, want a bounded result with exact title first: %+v", mode, result)
+		}
+	}
+	state.titleMode.Store(3)
+	if result := search("Synthetic Movie", http.StatusOK); len(result.Items) != 1 || !result.Partial {
+		t.Fatalf("healthy movie library was discarded when TV lookup failed: %+v", result)
+	}
+	if result := search("Missing Movie", http.StatusOK); len(result.Items) != 0 || !result.Partial {
+		t.Fatalf("empty healthy response needs a partial status: %+v", result)
+	}
+	state.titleMode.Store(4)
+	search("Synthetic Movie", http.StatusServiceUnavailable)
+	if result := search(pickTestMovieID, http.StatusOK); len(result.Items) != 1 || !result.Partial || result.Items[0].RatingKey != pickTestMovieID {
+		t.Fatalf("independently verified exact ID was discarded when title lookups failed: %+v", result)
+	}
+	state.titleMode.Store(5)
+	if result := search("Synthetic Movie", http.StatusOK); len(result.Items) != 1 || !result.Partial {
+		t.Fatalf("parallel healthy movie lookup did not survive TV timeout: %+v", result)
+	}
+	if state.outOfScopeSearch.Load() {
+		t.Fatal("title lookup queried an excluded library or the server-wide index")
+	}
+}
+
+func TestPickSectionProofRequiresCompletePage(t *testing.T) {
+	size := pickSearchLimit
+	for _, test := range []struct {
+		name     string
+		count    int
+		offset   plexPickID
+		total    plexPickID
+		header   string
+		complete bool
+	}{
+		{name: "short unpaginated", count: size - 1, complete: true},
+		{name: "full with confirmed total", count: size, total: plexPickID(strconv.Itoa(size)), header: strconv.Itoa(size), complete: true},
+		{name: "full without proof", count: size},
+		{name: "too many rows", count: size + 1},
+		{name: "reported truncation", count: size - 1, total: plexPickID(strconv.Itoa(size))},
+		{name: "conflicting reported totals", count: size, total: plexPickID(strconv.Itoa(size)), header: strconv.Itoa(size + 1)},
+		{name: "wrong page offset", count: size - 1, offset: "1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			container := &plexPickContainer{Metadata: make([]plexPickMetadata, test.count), Offset: test.offset, TotalSize: test.total}
+			headers := make(http.Header)
+			if test.header != "" {
+				headers.Set("X-Plex-Container-Total-Size", test.header)
+			}
+			if got := completePickSectionPage(container, headers); got != test.complete {
+				t.Fatalf("complete page = %v, want %v", got, test.complete)
+			}
+		})
 	}
 }
 

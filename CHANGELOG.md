@@ -6,6 +6,14 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.30.2] - 2026-12-02
+
+### Fixed
+
+- Restore Pick of the Week rating-key searches, poster loading, and selection validation when Plex item details include a separate list of provider GUIDs. Exact lookups verify the item against its active newsletter library when Plex omits identity details.
+- Keep title search responsive across large Plex libraries. Manager limits the result list and shows matches from responding newsletter libraries if another library times out.
+- Display a title without a broken image when Plex cannot provide artwork, and preserve supported artwork types in newsletter previews and email.
+
 ## [0.30.1] - 2026-12-02
 
 ### Added
