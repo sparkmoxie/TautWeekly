@@ -6,6 +6,16 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-02
+
+### Added
+
+- Format the Custom Text Card body in Manager with labeled links, emphasis, color, text size, alignment, emoji, and local inline images. The card appears near the top of welcome and weekly emails. Plain-text alternatives include link destinations and image descriptions.
+
+### Fixed
+
+- Preserve executable permissions on the macOS ZIP install launcher and the Tailscale Funnel helper in Unix ZIP packages.
+
 ## [0.29.0] - 2026-12-02
 
 ### Added

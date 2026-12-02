@@ -884,14 +884,367 @@ function Get-CustomTextCardTitleGifAsset {
     }
 }
 
+function Get-CustomTextCardProperty {
+    param([object]$InputObject, [string]$Name)
+
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property) { return $null }
+    return ,($property.Value)
+}
+
+function Test-CustomTextCardObject {
+    param([AllowNull()][object]$Value, [string[]]$Properties)
+
+    if ($Value -isnot [pscustomobject]) { return $false }
+    foreach ($property in $Value.PSObject.Properties) {
+        if ($property.Name -cnotin $Properties -or $null -eq $property.Value) { return $false }
+    }
+    return $true
+}
+
+function Test-CustomTextCardHasText {
+    param([string]$Text)
+
+    return -not [string]::IsNullOrWhiteSpace(($Text -replace '[\u200B\u200C\u200D\u2060\uFEFF]', ''))
+}
+
+function Get-CustomTextCardJpegDimensions {
+    param([byte[]]$Bytes)
+
+    $offset = 2
+    while ($offset + 8 -lt $Bytes.Length) {
+        if ($Bytes[$offset] -ne 0xff) { break }
+        while ($offset -lt $Bytes.Length -and $Bytes[$offset] -eq 0xff) { $offset++ }
+        if ($offset + 7 -ge $Bytes.Length) { break }
+        $marker = $Bytes[$offset]
+        $offset++
+        if ($marker -eq 0xda -or $marker -eq 0xd9) { break }
+
+        $length = ([int]$Bytes[$offset] -shl 8) + $Bytes[$offset + 1]
+        if ($length -lt 2 -or $offset + $length -gt $Bytes.Length) { break }
+        if ($marker -in @(0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf)) {
+            if ($length -lt 8) { break }
+            return @{
+                Width = ([int]$Bytes[$offset + 5] -shl 8) + $Bytes[$offset + 6]
+                Height = ([int]$Bytes[$offset + 3] -shl 8) + $Bytes[$offset + 4]
+            }
+        }
+        $offset += $length
+    }
+    return $null
+}
+
+function Read-CustomTextCardImage {
+    param([string]$Digest, [AllowNull()][object]$Image)
+
+    if ($Digest -cnotmatch '^[a-f0-9]{64}$' -or -not (Test-CustomTextCardObject $Image @('data', 'type'))) { return $null }
+    $encoded = Get-CustomTextCardProperty $Image 'data'
+    $mediaType = Get-CustomTextCardProperty $Image 'type'
+    if ($encoded -isnot [string] -or $mediaType -isnot [string]) { return $null }
+
+    # At most 128 KiB of decoded data per image.
+    if ($encoded.Length -gt 174764 -or $encoded -cnotmatch '^[A-Za-z0-9+/]+={0,2}$') { return $null }
+    try { $bytes = [Convert]::FromBase64String($encoded) }
+    catch { return $null }
+    if ($bytes.Length -lt 14 -or $bytes.Length -gt 131072 -or [Convert]::ToBase64String($bytes) -cne $encoded) { return $null }
+
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $actualDigest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+    finally { $hash.Dispose() }
+    if ($actualDigest -cne $Digest) { return $null }
+
+    $dimensions = $null
+    $extension = switch -CaseSensitive ($mediaType) {
+        'image/png' {
+            if ($bytes.Length -lt 45 -or [BitConverter]::ToString($bytes, 0, 16) -cne '89-50-4E-47-0D-0A-1A-0A-00-00-00-0D-49-48-44-52' -or
+                [BitConverter]::ToString($bytes, $bytes.Length - 12, 12) -cne '00-00-00-00-49-45-4E-44-AE-42-60-82') { return $null }
+            $dimensions = @{
+                Width = ([int]$bytes[16] -shl 24) + ([int]$bytes[17] -shl 16) + ([int]$bytes[18] -shl 8) + $bytes[19]
+                Height = ([int]$bytes[20] -shl 24) + ([int]$bytes[21] -shl 16) + ([int]$bytes[22] -shl 8) + $bytes[23]
+            }
+            'png'
+        }
+        'image/jpeg' {
+            if ([BitConverter]::ToString($bytes, 0, 3) -cne 'FF-D8-FF' -or
+                [BitConverter]::ToString($bytes, $bytes.Length - 2, 2) -cne 'FF-D9') { return $null }
+            $dimensions = Get-CustomTextCardJpegDimensions -Bytes $bytes
+            'jpg'
+        }
+        'image/gif' {
+            if ([Text.Encoding]::ASCII.GetString($bytes, 0, 6) -cnotin @('GIF87a', 'GIF89a') -or $bytes[$bytes.Length - 1] -ne 0x3b) { return $null }
+            $dimensions = @{
+                Width = [int]$bytes[6] + ([int]$bytes[7] -shl 8)
+                Height = [int]$bytes[8] + ([int]$bytes[9] -shl 8)
+            }
+            'gif'
+        }
+        default { return $null }
+    }
+    if ($null -eq $dimensions -or $dimensions.Width -lt 1 -or $dimensions.Width -gt 2048 -or
+        $dimensions.Height -lt 1 -or $dimensions.Height -gt 2048) { return $null }
+
+    return [PSCustomObject]@{
+        Bytes = $bytes
+        MediaType = $mediaType
+        File = "custom-card-$Digest.$extension"
+        Cid = "custom_card_$Digest"
+        Width = [Math]::Min(520, $dimensions.Width)
+    }
+}
+
+function Read-CustomTextCardDocument {
+    param([AllowNull()][object]$Document)
+
+    if (-not (Test-CustomTextCardObject $Document @('version', 'paragraphs', 'images'))) { return $null }
+    $version = Get-CustomTextCardProperty $Document 'version'
+    $sourceParagraphs = Get-CustomTextCardProperty $Document 'paragraphs'
+    if (($version -isnot [int] -and $version -isnot [long]) -or $version -ne 1 -or
+        $sourceParagraphs -isnot [array] -or $sourceParagraphs.Count -lt 1 -or $sourceParagraphs.Count -gt 100) { return $null }
+
+    $images = @{}
+    $sourceImages = Get-CustomTextCardProperty $Document 'images'
+    if ($null -ne $sourceImages) {
+        if ($sourceImages -isnot [pscustomobject] -or @($sourceImages.PSObject.Properties).Count -gt 3) { return $null }
+        foreach ($property in $sourceImages.PSObject.Properties) {
+            $image = Read-CustomTextCardImage -Digest $property.Name -Image $property.Value
+            if ($null -eq $image) { return $null }
+            $images.Add($property.Name, $image)
+        }
+    }
+
+    $paragraphs = New-Object System.Collections.Generic.List[object]
+    $usedImages = @{}
+    $textLength = $sourceParagraphs.Count - 1
+    $runCount = 0
+    $hasContent = $false
+    foreach ($paragraph in $sourceParagraphs) {
+        if (-not (Test-CustomTextCardObject $paragraph @('align', 'runs'))) { return $null }
+        $alignment = Get-CustomTextCardProperty $paragraph 'align'
+        $sourceRuns = Get-CustomTextCardProperty $paragraph 'runs'
+        if ($null -eq $alignment) { $alignment = 'left' }
+        if ($alignment -isnot [string] -or $alignment -cnotin @('left', 'center', 'right') -or $sourceRuns -isnot [array]) { return $null }
+        $runCount += $sourceRuns.Count
+        if ($runCount -gt 500) { return $null }
+
+        $runs = New-Object System.Collections.Generic.List[object]
+        foreach ($run in $sourceRuns) {
+            if ($run -isnot [pscustomobject]) { return $null }
+            $imageID = Get-CustomTextCardProperty $run 'image'
+            if ($null -ne $imageID) {
+                if (-not (Test-CustomTextCardObject $run @('image', 'alt'))) { return $null }
+                $alt = Get-CustomTextCardProperty $run 'alt'
+                if ($imageID -isnot [string] -or $imageID -cnotmatch '^[a-f0-9]{64}$' -or -not $images.ContainsKey($imageID) -or
+                    $alt -isnot [string] -or -not (Test-CustomTextCardHasText $alt) -or $alt -match '\p{Cc}' -or
+                    ($alt -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]', 'x').Length -gt 160) { return $null }
+                $textLength += ($alt -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]', 'x').Length
+                if ($textLength -gt 2000) { return $null }
+                $usedImages[$imageID] = $images[$imageID]
+                $runs.Add([PSCustomObject]@{ Image = $images[$imageID]; Alt = $alt; Text = ''; Href = '' })
+                $hasContent = $true
+                continue
+            }
+
+            if (-not (Test-CustomTextCardObject $run @('text', 'href', 'size', 'color', 'bold', 'italic'))) { return $null }
+            $text = Get-CustomTextCardProperty $run 'text'
+            $href = Get-CustomTextCardProperty $run 'href'
+            $size = Get-CustomTextCardProperty $run 'size'
+            $color = Get-CustomTextCardProperty $run 'color'
+            $bold = Get-CustomTextCardProperty $run 'bold'
+            $italic = Get-CustomTextCardProperty $run 'italic'
+            if ($text -isnot [string] -or $text.Length -eq 0 -or $text -match '[\x00-\x08\x0B-\x1F\x7F-\x9F]' -or
+                ($null -ne $size -and ($size -isnot [string] -or $size -cnotin @('sm', 'md', 'lg'))) -or
+                ($null -ne $color -and ($color -isnot [string] -or $color -cnotin @('#e5a00d', '#72aef7', '#82d5a5', '#f99ca5', '#c8adff'))) -or
+                ($null -ne $bold -and $bold -isnot [bool]) -or ($null -ne $italic -and $italic -isnot [bool])) { return $null }
+            $textLength += ($text -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]', 'x').Length
+            if ($textLength -gt 2000) { return $null }
+
+            if ($null -ne $href) {
+                [Uri]$parsed = $null
+                if ($href -isnot [string] -or [Text.Encoding]::UTF8.GetByteCount($href) -gt 2048 -or
+                    $href -notmatch '^https?://' -or $href -match '[\s\p{Cc}\\]|^https?://[^/?#]*@' -or
+                    -not [Uri]::TryCreate($href, [UriKind]::Absolute, [ref]$parsed) -or
+                    $parsed.Host -eq '' -or $parsed.UserInfo -ne '') { return $null }
+            }
+
+            $runs.Add([PSCustomObject]@{
+                Image = $null; Alt = ''; Text = $text; Href = [string]$href
+                Size = [string]$size; Color = [string]$color; Bold = [bool]$bold; Italic = [bool]$italic
+            })
+            $hasContent = $hasContent -or (Test-CustomTextCardHasText $text)
+        }
+        $paragraphs.Add([PSCustomObject]@{ Align = $alignment; Runs = $runs.ToArray() })
+    }
+    if (-not $hasContent -or $usedImages.Count -ne $images.Count) { return $null }
+
+    return [PSCustomObject]@{ Paragraphs = $paragraphs.ToArray(); Images = $usedImages }
+}
+
+function Get-CustomTextCardPreviewImageSource {
+    param([object]$Image)
+
+    # Keep generated images private in the same output root as preview
+    # artwork. A content-addressed file works locally and in Manager.
+    $directory = Join-Path $OutputDir 'custom-card'
+    $path = Join-Path $directory $Image.File
+    $temporaryPath = Join-Path $directory ('.' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $folder = $null
+    try {
+        $output = Get-Item -LiteralPath $OutputDir -Force -ErrorAction Stop
+        if (($output.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return '' }
+
+        [void][IO.Directory]::CreateDirectory($directory)
+        $folder = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+        if (($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return '' }
+        $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($null -ne $existing -and ($existing.PSIsContainer -or
+            ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) { return '' }
+
+        [IO.File]::WriteAllBytes($temporaryPath, $Image.Bytes)
+        Move-Item -LiteralPath $temporaryPath -Destination $path -Force -ErrorAction Stop
+        # Retain the recent images used by earlier previews while bounding
+        # storage, even across repeated edits or previews for different users.
+        Get-ChildItem -LiteralPath $directory -File -Filter 'custom-card-*' |
+            Where-Object {
+                $_.Name -cmatch '^custom-card-[a-f0-9]{64}\.(png|jpg|gif)$' -and
+                    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0
+            } |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -Skip 24 |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        return 'custom-card/' + $Image.File
+    }
+    catch {
+        return ''
+    }
+    finally {
+        if ($null -ne $folder -and ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+            Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function ConvertTo-CustomTextCardBodyHtml {
+    param([object]$Document, [string]$ImageMode)
+
+    $html = New-Object System.Text.StringBuilder
+    $previewSources = @{}
+    foreach ($paragraph in $Document.Paragraphs) {
+        $margin = if ($html.Length -eq 0) { '0' } else { '7px 0 0' }
+        [void]$html.Append('<div align="' + $paragraph.Align + '" style="margin:' + $margin + ';text-align:' + $paragraph.Align + ';">')
+        $activeLink = ''
+        foreach ($run in $paragraph.Runs) {
+            if ($run.Href -cne $activeLink) {
+                if ($activeLink -ne '') { [void]$html.Append('</a>') }
+                $activeLink = $run.Href
+                if ($activeLink -ne '') {
+                    [void]$html.Append('<a href="' + (HtmlEncode $activeLink) + '" style="color:#72aef7;text-decoration:underline;">')
+                }
+            }
+            if ($null -ne $run.Image) {
+                $source = 'cid:' + $run.Image.Cid
+                if ($ImageMode -eq 'Preview') {
+                    if (-not $previewSources.ContainsKey($run.Image.Cid)) {
+                        $previewSources[$run.Image.Cid] = Get-CustomTextCardPreviewImageSource -Image $run.Image
+                    }
+                    $source = $previewSources[$run.Image.Cid]
+                }
+                $alt = HtmlEncode $run.Alt
+                if ($source -eq '') { [void]$html.Append($alt); continue }
+                $width = $run.Image.Width
+                [void]$html.Append('<img src="' + (HtmlEncode $source) + '" alt="' + $alt + '" width="' + $width + '" style="display:inline-block;border:0;width:' + $width + 'px;max-width:100%;height:auto;vertical-align:middle;">')
+                continue
+            }
+
+            $text = (HtmlEncode $run.Text) -replace '\n', '<br>'
+            if ($run.Bold) { $text = '<strong>' + $text + '</strong>' }
+            if ($run.Italic) { $text = '<em>' + $text + '</em>' }
+            $size = switch ($run.Size) {
+                'sm' { 'font-size:11px;' }
+                'md' { 'font-size:13px;' }
+                'lg' { 'font-size:16px;' }
+                default { '' }
+            }
+            $style = $size
+            if ($run.Color -ne '') { $style += 'color:' + $run.Color + ';' }
+            if ($style -ne '') { $text = '<span style="' + $style + '">' + $text + '</span>' }
+            [void]$html.Append($text)
+        }
+        if ($activeLink -ne '') { [void]$html.Append('</a>') }
+        if ($paragraph.Runs.Count -eq 0) { [void]$html.Append('<br>') }
+        [void]$html.Append('</div>')
+    }
+    return $html.ToString()
+}
+
+function ConvertTo-CustomTextCardBodyPlainText {
+    param([object]$Document)
+
+    $paragraphs = foreach ($paragraph in $Document.Paragraphs) {
+        $line = New-Object System.Text.StringBuilder
+        $activeLink = ''
+        foreach ($run in $paragraph.Runs) {
+            if ($run.Href -cne $activeLink) {
+                if ($activeLink -ne '') { [void]$line.Append(' (' + $activeLink + ')') }
+                $activeLink = $run.Href
+            }
+            if ($null -ne $run.Image) { [void]$line.Append('[' + $run.Alt + ']') }
+            else { [void]$line.Append($run.Text) }
+        }
+        if ($activeLink -ne '') { [void]$line.Append(' (' + $activeLink + ')') }
+        $line.ToString()
+    }
+    return ($paragraphs -join "`r`n") -replace '(?<!\r)\n', "`r`n"
+}
+
+function Add-CustomTextCardLinkedImages {
+    param([System.Net.Mail.AlternateView]$View, [string]$Html)
+
+    $card = Get-ConfiguredCustomTextCard
+    if (-not $card.Enabled -or $null -eq $card.Document) { return }
+
+    foreach ($image in $card.Document.Images.Values) {
+        if ($Html.IndexOf(('src="cid:' + $image.Cid + '"'), [StringComparison]::Ordinal) -lt 0) { continue }
+
+        $stream = [IO.MemoryStream]::new([byte[]]$image.Bytes, $false)
+        try {
+            $linked = [System.Net.Mail.LinkedResource]::new($stream, $image.MediaType)
+            $linked.ContentId = $image.Cid
+            $linked.ContentLink = [Uri]::new('cid:' + $image.Cid)
+            $linked.TransferEncoding = [System.Net.Mime.TransferEncoding]::Base64
+            $View.LinkedResources.Add($linked)
+            # The alternate view now owns the image stream.
+            $stream = $null
+        }
+        finally {
+            if ($null -ne $stream) { $stream.Dispose() }
+        }
+    }
+}
+
+# The loaded config is a snapshot for this invocation. Share its normalized
+# card while keeping preview file checks and MIME streams scoped to each output.
+$script:ConfiguredCustomTextCard = $null
+
 function Get-ConfiguredCustomTextCard {
+    if ($null -eq $script:ConfiguredCustomTextCard) {
+        $script:ConfiguredCustomTextCard = Read-ConfiguredCustomTextCard
+    }
+    return $script:ConfiguredCustomTextCard
+}
+
+function Read-ConfiguredCustomTextCard {
     $enabled = (
         $null -ne $Config.PSObject.Properties["CustomTextCardEnabled"] -and
         [bool]$Config.CustomTextCardEnabled
     )
+    if (-not $enabled) {
+        return [PSCustomObject]@{ Enabled = $false }
+    }
+
     $bodyValue = if ($null -ne $Config.PSObject.Properties["CustomTextCardBody"]) { $Config.CustomTextCardBody } else { "" }
     $body = Get-BoundedCustomTextValue -Value $bodyValue -MaximumLength 2000 -AllowLineBreaks $true
-    if (-not $enabled -or [string]::IsNullOrWhiteSpace($body)) {
+    $document = Read-CustomTextCardDocument -Document (Get-CustomTextCardProperty $Config 'CustomTextCardDocument')
+    if ($null -eq $document -and [string]::IsNullOrWhiteSpace($body)) {
         return [PSCustomObject]@{ Enabled = $false }
     }
 
@@ -920,6 +1273,7 @@ function Get-ConfiguredCustomTextCard {
         TitleGif      = Get-CustomTextCardTitleGifAsset -Value $titleGifValue
         Subheading    = Get-BoundedCustomTextValue -Value $subheadingValue -MaximumLength 200 -AllowLineBreaks $false
         Body          = $body
+        Document      = $document
         BorderColor   = $borderColor.ToLowerInvariant()
         BorderOpacity = $opacity
     }
@@ -951,7 +1305,12 @@ function Get-CustomTextCardTableHtml {
         $subheadingHtml = '<div style="padding-top:' + $subheadingPadding + ';font-size:22px;line-height:1.2;color:#ffffff;font-weight:800;">' + (HtmlEncode $card.Subheading) + '</div>'
     }
     $bodyPadding = if ([string]::IsNullOrWhiteSpace($titleHtml) -and [string]::IsNullOrWhiteSpace($subheadingHtml)) { "0" } else { "7px" }
-    $bodyHtml = (HtmlEncode $card.Body) -replace '(\r\n|\r|\n)', '<br>'
+    $bodyHtml = if ($null -ne $card.Document) {
+        ConvertTo-CustomTextCardBodyHtml -Document $card.Document -ImageMode $ImageMode
+    }
+    else {
+        (HtmlEncode $card.Body) -replace '(\r\n|\r|\n)', '<br>'
+    }
     $hex = $card.BorderColor.TrimStart('#')
     $red = [Convert]::ToInt32($hex.Substring(0, 2), 16)
     $green = [Convert]::ToInt32($hex.Substring(2, 2), 16)
@@ -995,7 +1354,12 @@ function Get-CustomTextCardPlainText {
     if (-not [string]::IsNullOrWhiteSpace($card.Subheading)) {
         $lines.Add($card.Subheading)
     }
-    $lines.Add($card.Body)
+    if ($null -ne $card.Document) {
+        $lines.Add((ConvertTo-CustomTextCardBodyPlainText -Document $card.Document))
+    }
+    else {
+        $lines.Add($card.Body)
+    }
     $newline = [string][char]13 + [string][char]10
     return (($lines -join $newline) + $newline + $newline)
 }
@@ -9769,6 +10133,7 @@ function Send-NewsletterMail {
             }
         }
 
+        Add-CustomTextCardLinkedImages -View $htmlView -Html $Html
         $mail.AlternateViews.Add($plainView)
         $mail.AlternateViews.Add($htmlView)
 

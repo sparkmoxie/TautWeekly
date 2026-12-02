@@ -127,6 +127,8 @@ $existingCustomTextCardTitle = ''
 $existingCustomTextCardTitleGif = 'none'
 $existingCustomTextCardSubheading = ''
 $existingCustomTextCardBody = ''
+$existingCustomTextCardDocument = $null
+$existingPickOfTheWeek = $null
 if (Test-Path $configPath) {
     Write-Host "An existing config.json was found:" -ForegroundColor Yellow
     Write-Host "  $configPath"
@@ -159,6 +161,8 @@ if (Test-Path $configPath) {
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardTitleGif"] -and ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() -in @('celebrate','construction','rocket','tickets','warning','alert')) { $existingCustomTextCardTitleGif = ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardSubheading"]) { $existingCustomTextCardSubheading = [string]$existingConfig.CustomTextCardSubheading }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardBody"]) { $existingCustomTextCardBody = [string]$existingConfig.CustomTextCardBody }
+        if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardDocument"]) { $existingCustomTextCardDocument = $existingConfig.CustomTextCardDocument }
+        if ($null -ne $existingConfig.PSObject.Properties["PickOfTheWeek"]) { $existingPickOfTheWeek = $existingConfig.PickOfTheWeek }
     }
     catch {
         Write-Host "WARNING: Existing user exclusions and library selection could not be read and will not be carried forward." -ForegroundColor Yellow
@@ -304,13 +308,15 @@ $config = [ordered]@{
     CustomTextCardTitleGif = $existingCustomTextCardTitleGif
     CustomTextCardSubheading = $existingCustomTextCardSubheading
     CustomTextCardBody = $existingCustomTextCardBody
+    CustomTextCardDocument = $existingCustomTextCardDocument
     IncludedLibraryIds = @($includedLibraryIds)
     ExcludedUserIds = @($excludedUserIds)
     ExcludedEmails = @($existingExcludedEmails)
     RecentAccessDays = 7
 }
 
-$config | ConvertTo-Json -Depth 5 | Set-Content -Path $configPath -Encoding UTF8
+if ($null -ne $existingPickOfTheWeek) { $config.PickOfTheWeek = $existingPickOfTheWeek }
+$config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath -Encoding UTF8
 
 # Best-effort credential-file hardening for NTFS. The scheduled task runs as
 # SYSTEM, so retain access for the current user, SYSTEM, and local Administrators.

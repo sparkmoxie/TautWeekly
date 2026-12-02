@@ -20,8 +20,9 @@ var secretConfigKeys = map[string]struct{}{
 }
 
 var privateConfigKeys = map[string]struct{}{
-	"useremailoverrides": {},
-	"userbccaddresses":   {},
+	"useremailoverrides":     {},
+	"userbccaddresses":       {},
+	"customtextcarddocument": {},
 }
 
 type SecretStatus struct {

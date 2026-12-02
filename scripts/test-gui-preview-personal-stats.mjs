@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -7,11 +8,17 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rendererPath = path.join(root, "docs", "gui-preview", "rich-preview.js");
 const source = fs.readFileSync(rendererPath, "utf8");
+const customCardSource = fs.readFileSync(path.join(root, "docs", "gui-preview", "custom-card-demo.js"), "utf8");
+function loadCustomCardDemo(context) {
+  Object.assign(context, { Blob, Event, URL, TextEncoder, URLSearchParams, atob, structuredClone });
+  vm.runInContext(customCardSource, context);
+}
 const inputs = new Map();
 const context = vm.createContext({
   window: {},
   document: { getElementById: (name) => inputs.get(name) || null },
 });
+loadCustomCardDemo(context);
 vm.runInContext(source.replace("  window.TautWeeklyPreviewDemo = {", "  window.fixture = { showCard, movies, shows };\n  window.TautWeeklyPreviewDemo = {"), context, { filename: rendererPath });
 
 const preview = context.window.TautWeeklyPreviewDemo;
@@ -104,6 +111,8 @@ for (const episodes of [[], [["S01 EP01", "Episode", null]]]) {
 const gallerySource = fs.readFileSync(path.join(root, "docs/examples/preview-all-00-INDEX.html"), "utf8");
 const galleryScript = gallerySource.match(/<script>([\s\S]*?)<\/script>/)[1];
 const galleryContext = vm.createContext({ window: {}, document: { getElementById: () => null } });
+loadCustomCardDemo(galleryContext);
+vm.runInContext(fs.readFileSync(path.join(root, "docs/examples/pick-feature-samples.js"), "utf8"), galleryContext);
 vm.runInContext(galleryScript.slice(0, galleryScript.indexOf("    function nav(){")) +
   "window.gallery = { states, email, statsBlock, heroBlock, tvCard, asset, movies, shows };})();", galleryContext);
 const gallery = galleryContext.window.gallery;
@@ -128,6 +137,15 @@ const galleryTvOnly = gallery.states.find(({ id }) => id === "tv-only-releases")
 assertReleaseLine(galleryNormal, "4 NEW MOVIES • 4 TV TITLES", "gallery mixed week");
 assertReleaseLine(gallery.email(galleryTvOnly), "4 TV TITLES", "gallery TV-only week");
 assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE • 3 RECENT MOVIE RELEASES", "gallery quiet week");
+const galleryRichState = gallery.states.find(({ id }) => id === "custom-text-card-stacked");
+const galleryRich = gallery.email(galleryRichState);
+const galleryWelcomePosition = galleryRich.indexOf("WELCOME ABOARD");
+const galleryCardPosition = galleryRich.indexOf("SERVER NOTES");
+const galleryPickPosition = galleryRich.indexOf('class="email-card pick-of-the-week"');
+assert.ok(galleryWelcomePosition >= 0 && galleryWelcomePosition < galleryCardPosition &&
+  galleryCardPosition < galleryPickPosition, "gallery rich body lost welcome and stacked Pick ordering");
+assert.match(galleryRich, /href="https:\/\/seerr\.dev\/"[^>]*color:#72aef7[^>]*><strong>Seerr Requests &amp; Issues/);
+assert.match(galleryRich, /href="https:\/\/www\.githubstatus\.com\/"[^>]*color:#82d5a5[^>]*><strong>Status Page/);
 gallery.movies.splice(1);
 assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE", "gallery Trending-only fallback");
 gallery.shows.splice(0);
@@ -145,6 +163,7 @@ const mockContext = vm.createContext({
   URL, Response, Date: FixtureDate, setTimeout: (callback) => { callback(); return 1; },
 });
 const mockSource = fs.readFileSync(path.join(root, "docs/gui-preview/mock-api.js"), "utf8");
+loadCustomCardDemo(mockContext);
 vm.runInContext(mockSource, mockContext);
 const controls = mockContext.window.TautWeeklyDemoControls;
 for (const [scenario, expected] of Object.entries({
@@ -308,3 +327,108 @@ assert.equal((await api("/api/v1/pick/selection")).data.item, null);
 assert.equal((await savePick(null)).data.editor.fields.find(({ name }) => name === "PickOfTheWeekSelection").value, null);
 
 console.log("[PASS] GUI demo lookup, exact identity, saved and cleared picks, layered and solo borders, per-viewer watched marks, both rating providers, and unavailable fallback.");
+
+const customCardFixture = context.window.TautWeeklyCustomCardDemo;
+const setCardField = (name, value) => inputs.set(`config-CustomTextCard${name}`, value);
+setCardField("Enabled", { checked: true });
+setCardField("Body", { value: customCardFixture.plainBody });
+setCardField("Document", { value: JSON.stringify(customCardFixture.sample()) });
+setCardField("TitleGif", { value: "tickets" });
+for (const id of previewIds) {
+  const html = preview.html(id);
+  const renderedCard = html.match(/<section class="panel custom-text-card"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(renderedCard && html.indexOf(renderedCard) < html.indexOf('<div class="release-meta">'), `${id} lost the top card`);
+  assert.equal(occurrences(renderedCard, 'align="center"'), 2);
+  assert.match(renderedCard, /<em>Having trouble connecting\?<\/em>/);
+  assert.match(renderedCard, /href="https:\/\/seerr\.dev\/"[^>]*color:#72aef7[^>]*><strong>Seerr Requests &amp; Issues/);
+  assert.match(renderedCard, /href="https:\/\/www\.githubstatus\.com\/"[^>]*color:#82d5a5[^>]*><strong>Status Page/);
+  assert.ok(renderedCard.includes('src="media/tickets.gif"'));
+}
+const unchangedSignature = preview.signature();
+const editedDocument = customCardFixture.sample();
+editedDocument.paragraphs[0].runs = [
+  { text: "<script>literal</script>", href: "javascript:blocked", color: "red;background:url(https://external.demo.invalid)" },
+  { text: " 🔧", size: "lg", href: "https://user@external.demo.invalid/" },
+  { image: "a".repeat(64), alt: "Local <image>" },
+];
+setCardField("Document", { value: JSON.stringify(editedDocument) });
+assert.notEqual(preview.signature(), unchangedSignature, "unsaved formatting did not invalidate the preview");
+const editedCard = preview.html("demo-normal").match(/<section class="panel custom-text-card"[\s\S]*?<\/section>/)[0];
+assert.match(editedCard, /&lt;script&gt;literal&lt;\/script&gt;/);
+assert.match(editedCard, /font-size:16px[^>]*> 🔧/);
+assert.match(editedCard, /Local &lt;image&gt;/);
+assert.doesNotMatch(editedCard, /href="javascript:|external\.demo|src="data:/);
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGxkAAAAASUVORK5CYII=", "base64");
+const hashImage = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const imageId = hashImage(png);
+const raster = { type: "image/png", data: png.toString("base64") };
+let decoded = 0;
+let refreshed = 0;
+context.window.sha256 = hashImage;
+context.window.createImageBitmap = async (blob) => {
+  decoded += 1;
+  if (blob.size !== png.length) throw new Error("Browser rejected corrupt raster bytes.");
+  return { width: 1, height: 1, close() {} };
+};
+context.window.dispatchEvent = (event) => { if (event.type === "demo-card-images-ready") refreshed += 1; };
+const rasterCard = {
+  version: 1, paragraphs: [{ runs: [{ image: imageId, alt: 'Square "one"' }, { image: imageId, alt: "Square two" }] }],
+  images: { [imageId]: raster },
+};
+setCardField("Document", { value: JSON.stringify(rasterCard) });
+const pendingSignature = preview.signature();
+assert.doesNotMatch(pendingSignature, /iVBOR/);
+await new Promise(setImmediate);
+assert.notEqual(preview.signature(), pendingSignature);
+assert.equal(decoded, 1);
+assert.equal(refreshed, 1);
+const previewRaster = preview.html("demo-normal");
+const imageSource = previewRaster.match(/src="(blob:[^"]+)" alt="Square &quot;one&quot;" width="1"/)?.[1];
+assert.ok(imageSource);
+assert.equal(occurrences(previewRaster, imageSource), 2);
+assert.ok(preview.html("demo-welcome").includes(imageSource));
+assert.deepEqual(Buffer.from(await (await fetch(imageSource)).arrayBuffer()), png);
+rasterCard.images[imageId] = { ...raster, type: "image/gif" };
+setCardField("Document", { value: JSON.stringify(rasterCard) });
+assert.match(preview.html("demo-normal"), /\[Image: Square &quot;one&quot;\]/);
+await assert.rejects(fetch(imageSource), "inactive raster object URL was not revoked");
+await new Promise(setImmediate);
+assert.equal(decoded, 1, "mismatched media was passed to the raster decoder");
+const truncatedPNG = png.subarray(0, 24);
+const truncatedId = hashImage(truncatedPNG);
+rasterCard.paragraphs[0].runs = [{ image: truncatedId, alt: "Corrupt image" }];
+rasterCard.images = { [truncatedId]: { ...raster, data: truncatedPNG.toString("base64") } };
+setCardField("Document", { value: JSON.stringify(rasterCard) });
+assert.match(preview.html("demo-normal"), /\[Image: Corrupt image\]/);
+await new Promise(setImmediate);
+assert.equal(decoded, 2);
+assert.equal(refreshed, 1, "a failed decode refreshed the iframe");
+assert.doesNotMatch(preview.html("demo-normal"), /src="blob:|src="data:/);
+
+setCardField("Document", { value: "null" });
+setCardField("Body", { value: "  **Literal**\n<&>\n" });
+assert.ok(preview.html("demo-normal").includes('  **Literal**<br>&lt;&amp;&gt;<br>'));
+setCardField("Enabled", { checked: false });
+assert.ok(!preview.html("demo-normal").includes('class="panel custom-text-card"'));
+
+const query = "?demo=custom-card";
+const richMock = vm.createContext({
+  window: { location: { href: `https://preview.demo.invalid/TautWeekly/gui-preview/${query}#configuration`, search: query } },
+  Response,
+});
+loadCustomCardDemo(richMock);
+vm.runInContext(mockSource, richMock);
+const readRichMock = async () => (await richMock.window.fetch("/api/v1/config/editor")).json();
+const richFields = Object.fromEntries((await readRichMock()).fields.map(({ name, value }) => [name, value]));
+assert.equal(richFields.CustomTextCardDocument.version, 1);
+assert.equal(richFields.CustomTextCardDocument.paragraphs.length, 2);
+assert.equal(richFields.CustomTextCardBody, customCardFixture.plainBody);
+assert.equal(richFields.CustomTextCardTitleGif, "tickets");
+const cleared = await richMock.window.fetch("/api/v1/config", { method: "PUT", body: JSON.stringify({
+  values: { CustomTextCardDocument: null, CustomTextCardBody: "Legacy-style text" },
+}) });
+assert.equal(cleared.status, 200);
+assert.equal((await readRichMock()).fields.find(({ name }) => name === "CustomTextCardDocument").value, null);
+
+console.log("[PASS] Editable rich-card fixture, all six newsletter states, literal fallback, safe links, verified local image source lifecycle, and gallery placement.");

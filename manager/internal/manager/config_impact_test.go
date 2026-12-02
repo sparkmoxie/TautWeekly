@@ -62,6 +62,7 @@ func TestEveryConfigFieldHasExplicitSaveImpact(t *testing.T) {
 		"CustomTextCardTitleGif":            {category: "custom-text-card", preview: true},
 		"CustomTextCardSubheading":          {category: "custom-text-card", preview: true},
 		"CustomTextCardBody":                {category: "custom-text-card", preview: true},
+		"CustomTextCardDocument":            {category: "custom-text-card", preview: true},
 		"PickOfTheWeekEnabled":              {category: "pick-of-the-week", preview: true},
 		"PickOfTheWeekStack":                {category: "pick-of-the-week", preview: true},
 		"PickOfTheWeekSelection":            {category: "pick-of-the-week", preview: true},

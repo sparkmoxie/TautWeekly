@@ -17,7 +17,7 @@ $parseErrors = $null
 $parseTokens = $null
 $builder = [Management.Automation.Language.Parser]::ParseFile($builderPath, [ref]$parseTokens, [ref]$parseErrors)
 Assert-True ($parseErrors.Count -eq 0) 'Release builder must parse before its token helpers can be tested.'
-foreach ($functionName in @('Copy-Platform', 'Test-UnixTextReleaseFile', 'Set-ReleaseVersionTokens')) {
+foreach ($functionName in @('Copy-Platform', 'Test-ReleaseExecutable', 'Test-UnixTextReleaseFile', 'Convert-ToUnixLineEndings', 'Set-ReleaseVersionTokens')) {
     $function = $builder.Find({
         param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
@@ -47,6 +47,19 @@ function Assert-TokenRefused([string]$Name, [byte[]]$Bytes) {
 }
 
 try {
+    foreach ($entry in @('INSTALL-MAC.command', 'app\bin\tautweekly-funnel', 'install-linux.sh', 'rc.d/tautweekly', 'manager/tautweekly-manager-linux-arm64')) {
+        Assert-True (Test-ReleaseExecutable -RelativePath $entry) "Unix packages must mark $entry executable."
+    }
+    foreach ($entry in @('README.md', 'app/config.example.json', 'app/bin/tautweekly-funnel.example', 'manager/tautweekly-manager.exe')) {
+        Assert-True (-not (Test-ReleaseExecutable -RelativePath $entry)) "Unix packages must leave $entry non-executable."
+    }
+    $funnelFixture = Join-Path $testRoot 'tautweekly-funnel'
+    [IO.File]::WriteAllText($funnelFixture, "#!/bin/sh`r`nexit 0`r`n", $utf8)
+    Assert-True (Test-UnixTextReleaseFile -RelativePath 'app/bin/tautweekly-funnel') 'Packaging must recognize the extensionless Funnel script as Unix text.'
+    Convert-ToUnixLineEndings -Path $funnelFixture
+    Assert-True ([IO.File]::ReadAllText($funnelFixture) -ceq "#!/bin/sh`nexit 0`n") 'Packaging must remove CRLF from the Funnel script without changing its content.'
+    Write-Host '[PASS] Unix package launchers are executable, regular payloads retain regular modes, and the extensionless Funnel script uses LF.'
+
     $destination = Copy-Platform -SourceName 'freebsd-podman' -FolderName 'TautWeekly-freebsd-podman' -GuidePath 'docs/freebsd/README.md'
     foreach ($name in @('compose.yaml', 'fixture.json', 'fixture.sh', 'fixture.example', 'fixture.md')) {
         [IO.File]::WriteAllText((Join-Path $destination $name), "before $token after`n", $utf8)

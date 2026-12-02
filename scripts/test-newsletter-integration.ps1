@@ -281,6 +281,71 @@ foreach ($engine in $engines) {
                 CustomTextCardSubheading = 'Assessment & notes'
                 CustomTextCardBody = "Synthetic <notice> & safe`nSecond line"
             }
+            $richCardMimeArgs = @()
+            $richCardHtmlMarkers = @()
+            $richPreviewImages = @{}
+            if ($scenario -eq 'active') {
+                $cardAssets = if ($engine.Container) { 'assets-default' } else { 'assets' }
+                # The built-in graphics and a tiny generated JPEG exercise
+                # all approved MIME types without reaching a public image host.
+                $png = [IO.File]::ReadAllBytes((Join-Path $appRoot "$cardAssets/platform-linux.png"))
+                $gif = [IO.File]::ReadAllBytes((Join-Path $appRoot "$cardAssets/rocket.gif"))
+                $jpeg = [Convert]::FromBase64String('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AL+AD//Z')
+                $richAssets = @(
+                    @{ Bytes = $png; Type = 'image/png'; Extension = 'png'; Alt = 'Example <badge>' },
+                    @{ Bytes = $gif; Type = 'image/gif'; Extension = 'gif'; Alt = 'Example animation' },
+                    @{ Bytes = $jpeg; Type = 'image/jpeg'; Extension = 'jpg'; Alt = 'Example still' }
+                )
+                $imageRuns = New-Object System.Collections.Generic.List[object]
+                $images = @{}
+                $sha256 = [Security.Cryptography.SHA256]::Create()
+                try {
+                    foreach ($asset in $richAssets) {
+                        $digest = [BitConverter]::ToString($sha256.ComputeHash($asset.Bytes)).Replace('-', '').ToLowerInvariant()
+                        $cid = "custom_card_$digest"
+                        $images[$digest] = @{ type = $asset.Type; data = [Convert]::ToBase64String($asset.Bytes) }
+                        $imageRuns.Add(@{ image = $digest; alt = $asset.Alt })
+                        $richPreviewImages["custom-card-$digest.$($asset.Extension)"] = $digest
+                        $richCardMimeArgs += @(
+                            '--require-cid-sha256', "$cid=$digest",
+                            '--require-related-cid-type', "$cid=$($asset.Type)",
+                            '--require-plain', "[$($asset.Alt)]"
+                        )
+                    }
+                }
+                finally { $sha256.Dispose() }
+                $imageRuns.Add($imageRuns[0]) # Two references to one MIME part.
+                $rocket = [char]::ConvertFromUtf32(0x1f680)
+                $requestsLink = 'https://requests.example.test/seerr?a=1&b=2'
+                $statusLink = 'https://status.example.test/'
+                $configOverrides['CustomTextCardDocument'] = @{
+                    version = 1
+                    paragraphs = @(
+                        @{ align = 'center'; runs = @(
+                            @{ text = "$rocket Visit "; bold = $true },
+                            @{ text = 'Seerr Requests & Issues'; href = $requestsLink; color = '#e5a00d'; size = 'lg' },
+                            @{ text = ' or check ' },
+                            @{ text = 'Status Page'; href = $statusLink; color = '#82d5a5'; italic = $true; size = 'sm' },
+                            @{ text = ".`nSecond <line>"; size = 'md' }
+                        ) },
+                        @{ align = 'center'; runs = $imageRuns.ToArray() }
+                    )
+                    images = $images
+                }
+                $richCardHtmlMarkers = @(
+                    'text-align:center;', 'font-size:16px;color:#e5a00d;', 'font-size:11px;color:#82d5a5;',
+                    'Seerr Requests &amp; Issues', '<em>Status Page</em>', 'Second &lt;line&gt;',
+                    'https://requests.example.test/seerr?a=1&amp;b=2', $statusLink
+                )
+                foreach ($marker in $richCardHtmlMarkers) { $richCardMimeArgs += @('--require-html', $marker) }
+                $richCardMimeArgs += @(
+                    '--require-plain', "$rocket Visit Seerr Requests & Issues ($requestsLink) or check Status Page ($statusLink).",
+                    '--require-plain', 'Second <line>',
+                    '--forbid-html', 'custom-card/custom-card-',
+                    '--forbid-html', 'data:image/',
+                    '--forbid-html', 'Synthetic &lt;notice&gt;'
+                )
+            }
             if ($scenario -eq $quietNoHistoryScenario) {
                 $configOverrides['IncludedLibraryIds'] = @()
             }
@@ -550,7 +615,18 @@ foreach ($engine in $engines) {
                 Assert-True ($previewHtml.Contains('CUSTOM &lt;TITLE&gt;') -and $previewHtml.Contains('Assessment &amp; notes')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely render the custom text card headings."
                 Assert-True ($previewHtml.Contains('<span>CUSTOM &lt;TITLE&gt;</span><img src="../assets/celebrate.gif"')) "$($engine.Name)/$scenario $($previewPath.Name) did not append the selected title GIF in every newsletter state."
                 Assert-True ($previewHtml.Contains('width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px;"')) "$($engine.Name)/$scenario $($previewPath.Name) changed the approved title GIF dimensions or alignment."
-                Assert-True ($previewHtml.Contains('Synthetic &lt;notice&gt; &amp; safe<br>Second line')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely preserve custom text body formatting."
+                if ($scenario -eq 'active') {
+                    foreach ($marker in $richCardHtmlMarkers) {
+                        Assert-True ($previewHtml.Contains($marker)) "$($engine.Name)/$scenario $($previewPath.Name) lost formatted card content: $marker"
+                    }
+                    foreach ($file in $richPreviewImages.Keys) {
+                        Assert-True ($previewHtml.Contains("custom-card/$file")) "$($engine.Name)/$scenario $($previewPath.Name) did not reference a local card image."
+                    }
+                    Assert-True (-not $previewHtml.Contains('cid:custom_card_') -and -not $previewHtml.Contains('data:image/')) "$($engine.Name)/$scenario $($previewPath.Name) leaked an email image reference or embedded bytes."
+                }
+                else {
+                    Assert-True ($previewHtml.Contains('Synthetic &lt;notice&gt; &amp; safe<br>Second line')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely preserve legacy plain card text."
+                }
                 Assert-True ($previewHtml.Contains('border-color:rgba(114,174,247,0.34)')) "$($engine.Name)/$scenario $($previewPath.Name) lost the configured custom card border opacity."
                 $customCardIndex = $previewHtml.IndexOf('class="email-card custom-text-card"', [StringComparison]::Ordinal)
                 $releaseCountIndex = $previewHtml.IndexOf('font-size:12px;color:#e5a00d;font-weight:800;letter-spacing:0.8px;', [StringComparison]::Ordinal)
@@ -560,6 +636,14 @@ foreach ($engine in $engines) {
                 Assert-True (-not $previewHtml.Contains('background:#0f0f0f')) "$($engine.Name)/$scenario $($previewPath.Name) retained the outer background shorthand."
                 Assert-True (-not $previewHtml.Contains('background:#181818')) "$($engine.Name)/$scenario $($previewPath.Name) retained the card background shorthand."
                 Assert-True (-not $previewHtml.Contains('color-scheme:dark only')) "$($engine.Name)/$scenario $($previewPath.Name) retained the incompatible dark-only declaration."
+            }
+            if ($scenario -eq 'active') {
+                $cardPreviewRoot = Join-Path $outputRoot 'custom-card'
+                $writtenCardImages = @(Get-ChildItem -LiteralPath $cardPreviewRoot -File)
+                Assert-True ($writtenCardImages.Count -eq $richPreviewImages.Count) "$($engine.Name)/$scenario preview wrote a duplicate or unreferenced card image."
+                foreach ($asset in $writtenCardImages) {
+                    Assert-True ((Get-FileHash -LiteralPath $asset.FullName).Hash -eq $richPreviewImages[$asset.Name]) "$($engine.Name)/$scenario preview changed card image bytes."
+                }
             }
             if ($scenario -eq $platformScenario) {
                 $expectedPlatformPreviewSource = if ($engine.Container) { 'assets/platform-android.png' } else { '../assets/platform-android.png' }
@@ -1325,6 +1409,7 @@ foreach ($engine in $engines) {
                     '--forbid-html', 'Sample Series',
                     '--forbid-html', 'Toy Story 5'
                 )
+                $emailThemeArgs += $richCardMimeArgs
                 if ($scenario -eq $platformScenario) {
                     $emailThemeArgs += @(
                         '--require-html', 'Platform: Android',
@@ -1740,6 +1825,7 @@ foreach ($engine in $engines) {
                             $stateArgs += @('--forbid-html', $forbiddenMarker)
                         }
                         $stateArgs += $sharedLifecycleArgs
+                        $stateArgs += $richCardMimeArgs
                         $releaseEndMarker = if ($stateIndex -in @(0, 1)) { 'FRIDAY DROPS' } else { 'YOUR WEEK ON PLEX' }
                         if ($scenario -eq 'active') {
                             $stateArgs += @(
@@ -1941,6 +2027,7 @@ foreach ($engine in $engines) {
                             '--require-cid-png-dimensions', 'hero_logo=320x96'
                         )
                     }
+                    $welcomeArgs += $richCardMimeArgs
                     & $PythonPath $emailThemeAssertion @welcomeArgs
                     Assert-True ($LASTEXITCODE -eq 0) "$($engine.Name)/$scenario SendWelcome MIME diverged from the shared Preview/SendTest release contract."
                 }

@@ -2,31 +2,45 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "e76fd11734c4e208d99efd7bfb0940e1ff7278b92547aa1b2249ebbfb4e95914",
-      "bytes": 92337,
+      "sha256": "44f6852fb2b788c93861c9cdcd77f2d384637ec6dfc6f3d82d66cbaac77ffe9b",
+      "bytes": 96236,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 16933,
-        "sha256": "a2a9fd29b22d127385b420ec76b5fdcd3352e3df5b61fbf68c107c04a74290da"
+        "bytes": 17715,
+        "sha256": "0db331e9f1b312c5a2518015ba235101e83d077bf6781997b84d8ec21bebee66"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 14443,
-        "sha256": "fd1ef4f0d643248fbcd28ca0cb1a7e0d83a14f8d426d913350f6731c6a2e4e9c"
+        "bytes": 15129,
+        "sha256": "79e8adeb4e7bdf0c55d97ce8d1ea6cbd8a129bffca99c691b75b2f422d124088"
       }
     },
     "app.js": {
-      "sha256": "81eed8692af4d175804fcc1f31b41c1f4f6da59c8cf51e9883608158b6dd3012",
-      "bytes": 268296,
+      "sha256": "eb6889e684121a30533884facd52c128206419bb026fa455c149f6a3264ca498",
+      "bytes": 269780,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 58726,
-        "sha256": "ce55ca61515a584a1e7e9e012707762f41c4298532e3823e76aa625afa12ebb8"
+        "bytes": 59149,
+        "sha256": "49b6940fa367a70340f72617bf057ab1552e852fd9b51977a1e2905be32d0836"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 47701,
-        "sha256": "97224d8da47222edb337cba8aa50f3d6cc9ae977aa2eec30c7f0b83e247aac64"
+        "bytes": 48024,
+        "sha256": "eaabd15ca70ea8d18516ed2b05cd88b4638f6f0419ee61e35e11245b396fa1b1"
+      }
+    },
+    "dompurify-3.5.0.min.js": {
+      "sha256": "f69a46022ab1f53e969c8ebbca98172c8995785a9b3be72ea4a12d25b1a1bf67",
+      "bytes": 30839,
+      "gzip": {
+        "file": "precompressed/dompurify-3.5.0.min.js.gz",
+        "bytes": 12313,
+        "sha256": "db8c778ff6619dd8295e3e6ab5c99f23b14aa93ace94b9b07132f13932de69d4"
+      },
+      "br": {
+        "file": "precompressed/dompurify-3.5.0.min.js.br",
+        "bytes": 10970,
+        "sha256": "29cde42131cad4439ea205890b0a97d67a0a73714ac260e60234c8876cf31944"
       }
     },
     "favicon.ico": {
@@ -88,6 +102,48 @@
     "media/warning.gif": {
       "sha256": "ae9913885c0b0579a9548f30c0d06629a007175628f24d715e63e572feb749b8",
       "bytes": 19796
+    },
+    "rich-card.js": {
+      "sha256": "fde779b36f5f58434475245625a10f0b7f60dde1bcfef74077431b2938dd16a6",
+      "bytes": 27805,
+      "gzip": {
+        "file": "precompressed/rich-card.js.gz",
+        "bytes": 7754,
+        "sha256": "df661a6e771632d080e58736fa269027f8189853a9789bd676a780caa59dc4af"
+      },
+      "br": {
+        "file": "precompressed/rich-card.js.br",
+        "bytes": 6839,
+        "sha256": "10df01a3b277a926086d1db7d4313bf688af844b946444d5a2be072cd9822240"
+      }
+    },
+    "sha256-0.11.1.min.js": {
+      "sha256": "b0c3db7bc8b83fac1a608b85a7eba3a55fef5d9dcfa6c2fd4d040944640f5a47",
+      "bytes": 9210,
+      "gzip": {
+        "file": "precompressed/sha256-0.11.1.min.js.gz",
+        "bytes": 3647,
+        "sha256": "18409d6597fce416f58e988e45ac3ecfb42cc38d9c752553381fd1621ebfcc5d"
+      },
+      "br": {
+        "file": "precompressed/sha256-0.11.1.min.js.br",
+        "bytes": 3022,
+        "sha256": "632f89f2a21b9ae687bbc9f2580031607d6a3560819742df56178730c21ff1c2"
+      }
+    },
+    "squire-2.4.11.min.js": {
+      "sha256": "c0d71ca85c640d2b4ed889b9188cd8ec203c2c7f36ff41a59503bd991ec457cc",
+      "bytes": 60451,
+      "gzip": {
+        "file": "precompressed/squire-2.4.11.min.js.gz",
+        "bytes": 18615,
+        "sha256": "466ec27cced995b36dfbe3598351186c742e0f7c762bb9acdcba8418106171bb"
+      },
+      "br": {
+        "file": "precompressed/squire-2.4.11.min.js.br",
+        "bytes": 16627,
+        "sha256": "899a19275af2a51f22a94644f0d87d6d8eea9c088bb817a422db389f6a9830ed"
+      }
     },
     "tautweekly-icon-180.png": {
       "sha256": "e6430053355b69afb04e714a05e33a911aa3215d846f6afb09d43935508b4631",

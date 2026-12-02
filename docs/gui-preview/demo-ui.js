@@ -38,6 +38,38 @@
     if (state.updateChecking) setText("update-settings-summary", "Checking fictional release information.");
     byId("update-settings-message").textContent = "Fictional release metadata only. No GitHub request, download, installer, or host update runs.";
   });
+  if (window.TautWeeklyCustomCardDemo.enabled(window.location.search)) {
+    let openedCustomCard = false;
+    selectView = wrap(selectView, (name) => {
+      if (name !== "configuration" || openedCustomCard) return;
+      const field = document.querySelector('[data-config-field="CustomTextCardBody"]');
+      if (!field) return;
+      openedCustomCard = true;
+      requestAnimationFrame(() => {
+        field.tabIndex = -1;
+        field.scrollIntoView({ block: "start" });
+        field.focus({ preventScroll: true });
+      });
+    });
+    renderConfigEditor = wrap(renderConfigEditor, () => {
+      const field = document.querySelector('[data-config-field="CustomTextCardBody"]');
+      if (!field) return;
+      field.classList.add("demo-card-body");
+      const button = document.createElement("button");
+      button.className = "button button-secondary";
+      button.type = "button";
+      button.textContent = "See card in newsletter";
+      button.addEventListener("click", () => {
+        selectView("previews");
+        const preview = byId("preview-list").querySelector('[data-preview-id="demo-normal"]');
+        if (preview) {
+          openPreview("demo-normal", preview);
+          preview.focus();
+        }
+      });
+      field.append(button);
+    });
+  }
   const funnelFixture = new URLSearchParams(window.location.search).get("funnel") || "off";
   if (["off", "active", "pending", "blocked", "not-configured", "unsupported"].includes(funnelFixture)) {
     window.TautWeeklyDemoControls.setFunnelScenario(funnelFixture);
@@ -57,6 +89,9 @@
     const button = byId("preview-list").querySelector(`[data-preview-id="${CSS.escape(state.selectedPreviewID)}"]`);
     if (button) openPreview(state.selectedPreviewID, button);
   }
+  window.addEventListener("demo-card-images-ready", () => {
+    if (!byId("view-previews").hidden) reloadNewsletter();
+  });
   openPreview = wrap(openPreview, () => {
     setText("demo-preview-viewer", window.TautWeeklyDemoControls.previewViewer()?.name || "Demo Viewer");
   });

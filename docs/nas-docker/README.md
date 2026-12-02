@@ -294,13 +294,13 @@ before the newsletter release-count/date block. It is disabled by default.
 | Border opacity | `34` | Integer 0-100; 0 hides the border |
 | Title | empty | Optional gold uppercase text, 0-120 characters |
 | Subheading | empty | Optional large white text, 0-200 characters |
-| Body | empty | Required plain text, 1-2000 characters when enabled |
+| Body | empty | Text with optional formatting, labeled links, and local images, up to 2,000 characters |
 
-Title and subheading are independently optional, and the layout rebalances
-when either is omitted. Line breaks are preserved, and content is escaped for
-normal and welcome HTML, the plain-text alternative, and generated previews.
-An empty or whitespace-only body blocks browser and Manager API validation,
-save, and verification. See the
+Use the toolbar in **Card body** to format text, add labeled HTTP or HTTPS
+links, or insert a local image with a description. The HTML email embeds
+selected images, and the plain-text alternative includes link destinations
+and image descriptions. An enabled card needs text or a valid described image.
+See the
 [configuration reference](https://github.com/sparkmoxie/TautWeekly/blob/main/docs/CONFIGURATION.md#optional-custom-text-card).
 
 The following release-archive commands are expert/recovery fallbacks. Run them

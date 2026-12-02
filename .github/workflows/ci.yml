@@ -166,13 +166,16 @@ jobs:
           node scripts/precompress-manager-assets.mjs --check
           node scripts/precompress-manager-assets.mjs --self-test
           node --check docs/assets/site.js
+          node --check docs/gui-preview/custom-card-demo.js
           node --check docs/gui-preview/mock-api.js
           node --check docs/gui-preview/rich-preview.js
           node --check docs/gui-preview/update-ui.js
           node --check docs/gui-preview/app.js
           node --check manager/internal/manager/web/update-ui.js
           node --check manager/internal/manager/web/app.js
+          node --check manager/internal/manager/web/rich-card.js
           node --check scripts/test-recipient-watched-visuals.mjs
+          node --check scripts/test-manager-custom-card-browser.mjs
           node scripts/test-gui-preview-personal-stats.mjs
           node scripts/test-manager-update-indicator.mjs
           node scripts/test-manager-header-refresh.mjs

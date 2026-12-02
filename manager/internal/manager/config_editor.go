@@ -133,7 +133,7 @@ func configDefinitions() []configDefinition {
 	_, buttonLabelMax := integerBounds(0, 64)
 	_, customTitleMax := integerBounds(0, 120)
 	_, customSubheadingMax := integerBounds(0, 200)
-	_, customBodyMax := integerBounds(0, 2000)
+	_, customBodyMax := integerBounds(0, customCardBodyMax)
 	_, daysMax := integerBounds(1, 3650)
 	opacityMin, opacityMax := integerBounds(0, 100)
 	percentMin, percentMax := integerBounds(1, 100)
@@ -184,7 +184,8 @@ func configDefinitions() []configDefinition {
 		{Name: "CustomTextCardTitle", Label: "Optional title", Group: "Custom text card", Type: "text", Default: "", Max: customTitleMax, Help: "Gold uppercase label using the Welcome Aboard title size."},
 		{Name: "CustomTextCardTitleGif", Label: "Optional title GIF", Group: "Custom text card", Type: "asset-id", Default: "none", Options: []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert"}, Help: "Optional allowlisted GIF displayed beside the uppercase title."},
 		{Name: "CustomTextCardSubheading", Label: "Optional subheading", Group: "Custom text card", Type: "text", Default: "", Max: customSubheadingMax, Help: "Large white heading using the Welcome Aboard heading size."},
-		{Name: "CustomTextCardBody", Label: "Card body (required when enabled)", Group: "Custom text card", Type: "textarea", Default: "", Max: customBodyMax, Help: "Plain text only. Line breaks are preserved and HTML is always escaped."},
+		{Name: customCardBodyKey, Label: "Card body (required when enabled)", Group: "Custom text card", Type: "textarea", Default: "", Max: customBodyMax, Help: "Format text, add named links, or insert a local PNG, JPEG, or GIF. Existing plain text keeps its line breaks."},
+		{Name: customCardDocumentKey, Group: "Custom text card", Type: "rich-document"},
 		{Name: "PickOfTheWeekEnabled", Label: "Enable Pick of the Week", Group: "Pick of the Week", Type: "boolean", Default: false},
 		{Name: "PickOfTheWeekStack", Label: "Also show Hot New Release or Trending below my pick", Group: "Pick of the Week", Type: "boolean", Default: true},
 		{Name: "PickOfTheWeekSelection", Label: "Plex movie or TV show", Group: "Pick of the Week", Type: "pick-selection"},
@@ -307,7 +308,7 @@ func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now
 	for name, definition := range knownValues {
 		rawValue, ok := request.Values[name]
 		if !ok {
-			if pickConfigField(name) {
+			if pickConfigField(name) || name == customCardDocumentKey {
 				continue
 			}
 			fieldErrors[name] = "A value is required in the submitted configuration."
@@ -318,7 +319,15 @@ func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now
 			fieldErrors[name] = message
 			continue
 		}
-		if pickConfigField(name) {
+		if name == customCardDocumentKey {
+			if value == nil {
+				delete(next, name)
+			} else if !configComparisonEqual(value, current[name]) && !decodeCustomCardImages(value) {
+				fieldErrors[name] = "A card image could not be decoded. Choose a complete PNG, JPEG, or GIF file."
+			} else {
+				next[name] = value
+			}
+		} else if pickConfigField(name) {
 			nextPick[pickStorageName(name)] = storedPickValue(value)
 		} else {
 			next[name] = value
@@ -357,6 +366,9 @@ func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now
 		_ = definition
 	}
 
+	if document, fallback, _ := validateCustomCardDocument(next[customCardDocumentKey]); document != nil {
+		next[customCardBodyKey] = fallback
+	}
 	validateConfigRelationships(next, fieldErrors)
 	if len(fieldErrors) > 0 {
 		return ConfigSaveResult{}, fieldErrors, nil
@@ -383,6 +395,10 @@ func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now
 		return ConfigSaveResult{}, nil, fmt.Errorf("encode configuration: %w", err)
 	}
 	encoded = append(encoded, '\n')
+	if len(encoded) > maximumConfigBytes {
+		fieldErrors[customCardBodyKey] = "The configuration exceeds its storage limit. Reduce large card images or other saved content."
+		return ConfigSaveResult{}, fieldErrors, nil
+	}
 	if exists && bytes.Equal(raw, encoded) {
 		return ConfigSaveResult{
 			Saved:            false,
@@ -681,6 +697,12 @@ func editorValue(value any, definition configDefinition) any {
 	if definition.Type == "asset-id" {
 		return normalizeCustomTextCardTitleGif(value)
 	}
+	if definition.Type == "rich-document" {
+		if document, _, _ := validateCustomCardDocument(value); document != nil {
+			return document
+		}
+		return nil
+	}
 	if definition.Type == "string-list" || definition.Type == "email-list" {
 		result := []string{}
 		if values, ok := value.([]any); ok {
@@ -714,7 +736,16 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 	if err := decoder.Decode(&value); err != nil {
 		return nil, "The submitted value is not valid JSON."
 	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return nil, "The submitted value is not valid JSON."
+	}
 	switch definition.Type {
+	case "rich-document":
+		document, _, message := validateCustomCardDocument(value)
+		if document == nil {
+			return nil, message
+		}
+		return document, ""
 	case "boolean":
 		parsed, ok := value.(bool)
 		if !ok {
@@ -815,7 +846,9 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 		if !ok {
 			return nil, "Enter a text value."
 		}
-		text = strings.TrimSpace(text)
+		if definition.Name != customCardBodyKey {
+			text = strings.TrimSpace(text)
+		}
 		if definition.Type == "asset-id" {
 			normalized := strings.ToLower(text)
 			if normalized == "none" || containsFold(definition.Options, normalized) {
@@ -840,12 +873,20 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 				if strings.IndexFunc(text, func(r rune) bool { return unicode.IsControl(r) && r != '\r' && r != '\n' && r != '\t' }) >= 0 {
 					return nil, "Use plain text with line breaks only."
 				}
-				text = strings.ReplaceAll(text, "\r\n", "\n")
-				text = strings.ReplaceAll(text, "\r", "\n")
+				if definition.Name != customCardBodyKey {
+					text = strings.ReplaceAll(text, "\r\n", "\n")
+					text = strings.ReplaceAll(text, "\r", "\n")
+				}
 			} else if strings.IndexFunc(text, unicode.IsControl) >= 0 {
 				return nil, "Use a single line without control characters."
 			}
-			if definition.Max != nil && int64(utf8.RuneCountInString(text)) > *definition.Max {
+			lengthText := text
+			if definition.Name == customCardBodyKey {
+				// Apply the legacy length limit without changing stored whitespace
+				// or converting the line endings of an existing plain body.
+				lengthText = strings.ReplaceAll(strings.TrimSpace(text), "\r\n", "\n")
+			}
+			if definition.Max != nil && int64(utf8.RuneCountInString(lengthText)) > *definition.Max {
 				return nil, fmt.Sprintf("Use %d characters or fewer.", *definition.Max)
 			}
 		}
@@ -891,8 +932,12 @@ func normalizeCustomTextCardTitleGif(value any) string {
 
 func validateConfigRelationships(values map[string]any, fieldErrors map[string]string) {
 	customTextCardEnabled, _ := values["CustomTextCardEnabled"].(bool)
-	if customTextCardEnabled && strings.TrimSpace(fmt.Sprint(values["CustomTextCardBody"])) == "" {
-		fieldErrors["CustomTextCardBody"] = "Card body text is required when the custom text card is enabled."
+	body, _ := values[customCardBodyKey].(string)
+	if document, fallback, _ := validateCustomCardDocument(values[customCardDocumentKey]); document != nil {
+		body = fallback
+	}
+	if customTextCardEnabled && !customCardHasText(body) && fieldErrors[customCardBodyKey] == "" && fieldErrors[customCardDocumentKey] == "" {
+		fieldErrors[customCardBodyKey] = "Card body text is required when the custom text card is enabled."
 	}
 	if !secretConfigured(values, "ApiKey") {
 		fieldErrors["ApiKey"] = "A Tautulli API key is required."
