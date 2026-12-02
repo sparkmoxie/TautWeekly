@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,8 @@ ENGINES = {
 }
 MOVIE = "9007199254740993"
 SHOW = "9007199254740995"
+DISPLAY_HEADING = "BEVERLY’S PICK OF THE WEEK"
+ART_FIXTURES = ROOT / "docs" / "gui-preview" / "media"
 
 
 @contextmanager
@@ -55,6 +58,7 @@ class Features(HTMLParser):
     def __init__(self, source):
         super().__init__(convert_charrefs=True)
         self.tables = []
+        self.blocks = []
         self.depth = 0
         self.current = None
         self.feed(source)
@@ -62,10 +66,13 @@ class Features(HTMLParser):
     def handle_starttag(self, tag, values):
         attr = dict(values)
         if tag == "table":
-            if "pick-of-the-week" in attr.get("class", "").split():
+            classes = attr.get("class", "").split()
+            if self.current is None and ("email-card" in classes or "design-hero-caption" in classes):
                 self.depth = 1
                 self.current = {"table": attr, "elements": [], "text": []}
-                self.tables.append(self.current)
+                self.blocks.append(self.current)
+                if "pick-of-the-week" in classes:
+                    self.tables.append(self.current)
             elif self.current is not None:
                 self.depth += 1
         if self.current is not None:
@@ -101,8 +108,75 @@ def get_media_parts(path):
     }
 
 
+def inline_style(element):
+    return dict(piece.strip().split(":", 1) for piece in element.get("style", "").split(";") if ":" in piece)
+
+
+def has_class(element, name):
+    return name in element.get("class", "").split()
+
+
+def hero_footers(features):
+    return [
+        [attr for tag, attr in table["elements"] if tag == "td" and has_class(attr, "pick-reading")]
+        for table in features.tables
+    ]
+
+def rendition_style(features, cid):
+    return next(
+        inline_style(attr)
+        for block in features.blocks for tag, attr in block["elements"]
+        if tag == "img" and attr.get("src") == "cid:" + cid
+    )
+
+
+def assert_pick_display(html, *, stars=4, has_review=True, mail=False, has_logo=None):
+    features = Features(html)
+    assert len(features.tables) == 2, "Both responsive Pick cards must render"
+    desktop, mobile = features.tables
+    captions = [block for block in features.blocks if has_class(block["table"], "design-hero-caption")
+                and DISPLAY_HEADING in "".join(block["text"])]
+    assert len(captions) == 1 and features.blocks[features.blocks.index(mobile) - 1] is captions[0]
+    assert DISPLAY_HEADING in "".join(desktop["text"]) and DISPLAY_HEADING not in "".join(mobile["text"])
+    src = "cid:icon_pick_clapper" if mail else "pick-clapper.gif"
+    assert any(tag == "img" and attr.get("src", "").endswith(src) and attr.get("width") == "42"
+               for tag, attr in desktop["elements"])
+    assert any(tag == "img" and attr.get("src", "").endswith(src) and attr.get("width") == "34"
+               for tag, attr in captions[0]["elements"])
+    assert not any(attr.get("src", "").endswith(src) for _, attr in mobile["elements"])
+    assert not any(has_class(attr, "design-desktop-logo") for _, attr in mobile["elements"])
+    if has_logo is not None:
+        assert any(has_class(attr, "design-desktop-logo") for _, attr in desktop["elements"]) == has_logo
+
+    for index, (table, footers) in enumerate(zip(features.tables, hero_footers(features))):
+        if not (stars or has_review):
+            assert not footers
+            assert all(not (has_class(attr, "pick-stars") or has_class(attr, "pick-review"))
+                       for _, attr in table["elements"])
+            continue
+        footer, = footers
+        if index == 0:
+            assert footer.get("colspan") == "2"
+        footer_style = inline_style(footer)
+        assert footer_style["border-top"] == inline_style(table["table"])["border"]
+        assert footer.get("bgcolor") == footer_style["background-color"] == "#211e18"
+        rating_src = "cid:icon_pick_star" if mail else "pick-star.gif"
+        filled = [attr for tag, attr in table["elements"] if tag == "img" and attr.get("src", "").endswith(rating_src)]
+        empty = [attr for _, attr in table["elements"] if has_class(attr, "pick-star-empty")]
+        assert len(filled) == stars and len(empty) == (5 - stars if stars else 0)
+        if stars:
+            assert any(has_class(attr, "pick-stars") and attr.get("aria-label") == f"Personal rating {stars} out of 5 stars"
+                       for _, attr in table["elements"])
+            assert f"{stars} out of 5" not in "".join(table["text"])
+        reviews = [attr for _, attr in table["elements"] if has_class(attr, "pick-review")]
+        assert bool(reviews) == has_review
+        if has_review:
+            assert len(reviews) == 1 and inline_style(reviews[0])["font-size"] == "12px"
+    return features
+
+
 def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive,
-               *, smoke=False, lookup_repair_only=False, app_root=None, legacy_card=False):
+               *, smoke=False, lookup_repair_only=False, display_repair_only=False, app_root=None, legacy_card=False):
     relative, program, container = ENGINES[engine]
     executable = shutil.which(program)
     if executable is None:
@@ -155,7 +229,11 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             config["IncludedLibraryIds"] = libraries
         config_path = data / "config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
-        env = dict(os.environ, TAUTWEEKLY_DATA_DIR=str(data), TAUTWEEKLY_CONFIG=str(config_path))
+        env = dict(
+            os.environ, TAUTWEEKLY_DATA_DIR=str(data), TAUTWEEKLY_CONFIG=str(config_path),
+            TAUTWEEKLY_TEST_PLEX_WATCH_URL=taur_url + "/watch",
+            TAUTWEEKLY_TEST_PLEX_METADATA_PROVIDER_URL=taur_url + "/hosted",
+        )
         args = [executable, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-File", str(app / "TautWeekly.ps1"), "-ConfigPath", str(config_path),
                 "-Mode", mode, "-UserId", user, "-NoOpen"]
@@ -188,6 +266,15 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             assert len(pick_requests) == 3, "The renderer did not recheck the pick before the second delivery"
         if name == "cross-item-art":
             assert not any("9800" in call["request_target"] for call in calls), "Plex gave artwork for a different item"
+        if name == "fallback-pick-art":
+            assert not any(
+                call["path"].endswith(("/thumb/2000", "/banner/2000")) or
+                call["query"].get("url", "").endswith(("/thumb/2000", "/banner/2000")) or
+                "9800" in call["request_target"]
+                for call in calls
+            ), "Conflicting Tautulli or cross-item Plex artwork hints were used"
+            logo_calls = [call["path"] for call in calls if call["path"].startswith(f"/library/metadata/{MOVIE}/")]
+            assert logo_calls.index(f"/library/metadata/{MOVIE}/clearLogo/2001") < logo_calls.index(f"/library/metadata/{MOVIE}/images")
         scoped_lookup = [
             call for call in calls
             if call["path"].startswith("/library/sections/") and call["path"].endswith("/all")
@@ -265,9 +352,57 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         finally:
             missing.unlink()
 
+    def assert_artwork_parity(movie):
+        for name, poster, banner, logo, stars, review in (
+            ("preferred-pick-art", "hadestown.jpg", "lioness.jpg", "the-odyssey-logo.png", 5, movie["Review"]),
+            ("fallback-pick-art", "the-odyssey.jpg", "spider-man-brand-new-day.jpg", "hadestown-logo.png", 1, ""),
+        ):
+            missing.write_text(name, encoding="ascii")
+            try:
+                cids, parts = render(name, dict(movie, Stars=stars, Review=review), mode="SendTest")
+                features = assert_pick_display(parts["text/html"], stars=stars, has_review=bool(review), mail=True)
+                assert cids["pick_poster"].get_content_type() == "image/jpeg"
+                assert cids["pick_poster"].get_payload(decode=True) == (ART_FIXTURES / poster).read_bytes()
+                assert cids["pick_banner"].get_content_type() == "image/jpeg"
+                assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / banner).read_bytes()
+                assert "recipient_watched" in cids and "recipient_watched_desktop" in cids
+                if name == "preferred-pick-art":
+                    assert cids[f"poster_{MOVIE}"].get_payload(decode=True) == cids["pick_poster"].get_payload(decode=True)
+                    assert cids["hero_banner"].get_payload(decode=True) == cids["pick_banner"].get_payload(decode=True)
+                    assert rendition_style(features, f"poster_{MOVIE}") == rendition_style(features, "pick_poster")
+                    assert rendition_style(features, "hero_banner") == rendition_style(features, "pick_banner")
+                if name == "fallback-pick-art" or engine == "windows" or shutil.which("magick") or shutil.which("identify"):
+                    png = cids["pick_logo"]
+                    assert png.get_content_type() == "image/png"
+                    assert png.get_payload(decode=True)[:8] == b"\x89PNG\r\n\x1a\n"
+                    logo_size = struct.unpack(">II", (ART_FIXTURES / logo).read_bytes()[16:24])
+                    assert struct.unpack(">II", png.get_payload(decode=True)[16:24]) == logo_size
+                    if name == "preferred-pick-art":
+                        assert cids["hero_logo"].get_payload(decode=True) == png.get_payload(decode=True)
+                        assert rendition_style(features, "hero_logo") == rendition_style(features, "pick_logo")
+            finally:
+                missing.unlink()
+
+    def assert_display_variants(movie):
+        quiet_stacked = render("quiet-stacked", dict(movie, StackedBorderOpacity=0), scenario="quiet")
+        assert "popcorn.gif" in quiet_stacked
+        transparent = assert_pick_display(quiet_stacked).tables
+        assert all("solid transparent" in table["table"]["style"] for table in transparent)
+
+        custom_border = render("custom-border", dict(movie, StackedBorderColor="#B36DF1", StackedBorderOpacity=60))
+        custom_tables = assert_pick_display(custom_border).tables
+        assert all("rgba(179,109,241,0.6)" in table["table"]["style"] for table in custom_tables)
+
+        missing.touch()
+        try:
+            fallback = render("unavailable", dict(movie, ShowAutomatic=False))
+            assert not Features(fallback).tables and "HOT NEW RELEASE" in fallback
+        finally:
+            missing.unlink()
+
     movie = choice(MOVIE, "movie", "10")
     show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
-    if not smoke:
+    if not smoke and not display_repair_only:
         assert_lookup_compatibility(movie)
     if lookup_repair_only:
         return
@@ -279,7 +414,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     else:
         assert '<strong>Independent </strong>' in stacked[card:first_pick]
         assert 'href="https://status.example.test/"' in stacked[card:first_pick]
-    tables = Features(stacked).tables
+    tables = assert_pick_display(stacked).tables
     assert len(tables) == 2, f"{engine}: both Pick variants are required (see {work})"
     for table in tables:
         assert "rgba(114,174,247,0.34)" in table["table"]["style"]
@@ -297,7 +432,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert "border:1px solid #e5a00d;" in automatic_border(stacked)
     replacement = render("replacement", show)
     assert "HOT NEW RELEASE" not in replacement
-    for table in Features(replacement).tables:
+    for table in assert_pick_display(replacement, stars=0, has_review=False, has_logo=False).tables:
         assert "solid #e5a00d" in table["table"]["style"]
         assert "House of the Dragon" in table["text"] and "8.3" in table["text"]
         assert all("watched" not in attr.get("class", "") for _, attr in table["elements"])
@@ -306,10 +441,17 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
 
     quiet = render("quiet-no-automatic", movie, scenario="quiet-no-global-history")
     assert "HOT NEW RELEASE" not in quiet and "popcorn.gif" not in quiet
-    quiet_tables = Features(quiet).tables
+    quiet_tables = assert_pick_display(quiet).tables
     assert len(quiet_tables) == 2 and all("solid #e5a00d" in table["table"]["style"] for table in quiet_tables)
     disabled = render("disabled", dict(movie, Enabled=False))
     assert not Features(disabled).tables and "pick-clapper.gif" not in disabled and "HOT NEW RELEASE" in disabled
+    if not smoke:
+        review_only = render("review-without-stars", dict(movie, Stars=0))
+        assert_pick_display(review_only, stars=0)
+        assert_display_variants(movie)
+        assert_artwork_parity(movie)
+    if display_repair_only:
+        return
 
     if smoke:
         assert_welcome(movie)
@@ -334,14 +476,6 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     other_user = render("other-recipient", movie, user="2")
     assert "recipient-watched" not in str(Features(other_user).tables)
 
-    quiet_stacked = render("quiet-stacked", dict(movie, StackedBorderOpacity=0), scenario="quiet")
-    assert "popcorn.gif" in quiet_stacked
-    transparent = Features(quiet_stacked).tables
-    assert len(transparent) == 2 and all("solid transparent" in table["table"]["style"] for table in transparent)
-    custom_border = render("custom-border", dict(movie, StackedBorderColor="#B36DF1", StackedBorderOpacity=60))
-    custom_tables = Features(custom_border).tables
-    assert len(custom_tables) == 2 and all("rgba(179,109,241,0.6)" in table["table"]["style"] for table in custom_tables)
-
     unavailable_states = [
         ("blank", dict(movie, Selection=None), None),
         ("excluded", movie, ["20"]),
@@ -354,12 +488,6 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         assert not Features(previous).tables and "pick-clapper.gif" not in previous
         if libraries is None:
             assert "HOT NEW RELEASE" in previous
-    missing.touch()
-    try:
-        previous = render("unavailable", dict(movie, ShowAutomatic=False))
-        assert not Features(previous).tables and "HOT NEW RELEASE" in previous
-    finally:
-        missing.unlink()
     missing.write_text("after-first-read", encoding="ascii")
     try:
         previous = render("late-unavailable", dict(movie, ShowAutomatic=False))
@@ -382,6 +510,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     assert cids["icon_pick_star"].get_content_type() == "image/gif"
     assert "pick_poster" in cids and "pick_banner" in cids and "icon_hot" in cids
     assert cids["pick_poster"].get_content_type() == "image/jpeg"
+    assert_pick_display(text_parts["text/html"], mail=True)
     if "pick_logo" in cids:
         assert cids["pick_logo"].get_content_type() == "image/png"
     assert text_parts["text/html"].count('src="cid:icon_pick_star"') == 8
@@ -419,6 +548,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
     selection.add_argument("--lookup-repair-only", action="store_true", help="Run the Plex lookup compatibility scenarios")
+    selection.add_argument("--display-repair-only", action="store_true", help="Run the focused Pick email layout and artwork scenarios")
     args = parser.parse_args()
 
     if args.app_root is not None:
@@ -451,6 +581,7 @@ def main():
         for engine in args.engine:
             run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive,
                        smoke=args.smoke, lookup_repair_only=args.lookup_repair_only,
+                       display_repair_only=args.display_repair_only,
                        app_root=args.app_root, legacy_card=args.legacy_card)
             print(f"[PASS] Pick of the Week: {engine}", flush=True)
         if args.keep:

@@ -7014,10 +7014,37 @@ function Get-DesignLogoFromExporter {
     return ""
 }
 
+function Set-DesignHeroBackdrop {
+    param([object]$Assets, [string]$RatingKey, [string[]]$Banners, [string[]]$Art, [object]$PickConnection)
+
+    $safeKey = Get-SafeFilePart $RatingKey
+    foreach ($source in @(
+        @{ Paths = $Banners; Height = 420; Prefix = 'banner_' },
+        @{ Paths = $Art; Height = 600; Prefix = 'art_' }
+    )) {
+        foreach ($path in $source.Paths) {
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            $asset = if ($null -eq $PickConnection) {
+                Get-DesignPmsImage -ImagePath $path -RatingKey $RatingKey -OutputName ($source.Prefix + $safeKey + '.jpg') `
+                    -Fallback 'art' -Width 1200 -Height $source.Height -Format 'jpg'
+            } else {
+                Save-PickPlexImage -Connection $PickConnection -Path $path -RatingKey $RatingKey `
+                    -OutputName "pick_banner_$safeKey.jpg" -Width 1200 -Height $source.Height
+            }
+            if ($asset) {
+                $Assets.BannerSrc = $asset
+                if ($source.Prefix -eq 'art_') { $Assets.ArtSrc = $asset }
+                return
+            }
+        }
+    }
+}
+
 function Get-DesignHeroAssets {
-    param([object]$HotRelease)
+    param([object]$HotRelease, [object]$PickConnection, [object]$PickSelection, [Xml.XmlElement]$PickMetadata)
 
     $result = [PSCustomObject]@{
+        PosterSrc    = ""
         BannerSrc    = ""
         ArtSrc       = ""
         LogoSrc      = ""
@@ -7035,52 +7062,49 @@ function Get-DesignHeroAssets {
     if ([string]::IsNullOrWhiteSpace($ratingKey)) { return $result }
 
     $tautMeta = $null
-
     try {
         $tautMeta = Invoke-TautulliApi -Command "get_metadata" -Parameters @{ rating_key = $ratingKey }
-        $metaName = "metadata_" + (Get-SafeFilePart $ratingKey) + ".json"
-        $metaPath = Join-Path $DesignMediaDir $metaName
-        $tautMeta | ConvertTo-Json -Depth 15 | Set-Content -Path $metaPath -Encoding UTF8
-        $result.MetadataFile = "media/" + $metaName
-
-        $banner = [string]$tautMeta.banner
-        $art = [string]$tautMeta.art
-
-        if (-not [string]::IsNullOrWhiteSpace($banner)) {
-            $result.BannerSrc = Get-DesignPmsImage `
-                -ImagePath $banner `
-                -RatingKey $ratingKey `
-                -OutputName ("banner_" + (Get-SafeFilePart $ratingKey) + ".jpg") `
-                -Fallback "art" `
-                -Width 1200 `
-                -Height 420 `
-                -Format "jpg"
-        }
-
-        if ([string]::IsNullOrWhiteSpace($result.BannerSrc) -and -not [string]::IsNullOrWhiteSpace($art)) {
-            $result.ArtSrc = Get-DesignPmsImage `
-                -ImagePath $art `
-                -RatingKey $ratingKey `
-                -OutputName ("art_" + (Get-SafeFilePart $ratingKey) + ".jpg") `
-                -Fallback "art" `
-                -Width 1200 `
-                -Height 600 `
-                -Format "jpg"
-        }
-
-        if ([string]::IsNullOrWhiteSpace($result.BannerSrc)) {
-            $result.BannerSrc = $result.ArtSrc
+        if ($null -eq $PickConnection) {
+            $metaName = "metadata_" + (Get-SafeFilePart $ratingKey) + ".json"
+            $tautMeta | ConvertTo-Json -Depth 15 | Set-Content -Path (Join-Path $DesignMediaDir $metaName) -Encoding UTF8
+            $result.MetadataFile = "media/" + $metaName
         }
     }
     catch {
-        Write-Log "TautWeekly for Plex metadata/art lookup failed: $($_.Exception.Message)" "WARN"
+        Write-Log 'TautWeekly for Plex hero metadata lookup failed.' 'WARN'
     }
+
+    $banners = @(Get-OptionalStringProperty -InputObject $tautMeta -Name 'banner')
+    $art = @(Get-OptionalStringProperty -InputObject $tautMeta -Name 'art')
+    if ($null -ne $PickConnection) {
+        # Use Tautulli's artwork hints only for the verified item. All artwork
+        # requests travel through the pinned Plex connection and path checks.
+        $guid = Get-OptionalStringProperty -InputObject $tautMeta -Name 'guid'
+        $section = Get-OptionalStringProperty -InputObject $tautMeta -Name 'section_id'
+        if ((Get-OptionalStringProperty -InputObject $tautMeta -Name 'rating_key') -cne $ratingKey -or
+            (Get-OptionalStringProperty -InputObject $tautMeta -Name 'media_type') -cne $PickSelection.Type -or
+            ($guid -cne '' -and $guid -cne $PickSelection.Guid) -or
+            ($section -cne '' -and $section -cne $PickSelection.SectionId)) {
+            $tautMeta = $null
+        }
+        $thumb = Get-OptionalStringProperty -InputObject $tautMeta -Name 'thumb'
+        foreach ($path in @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'thumb' -Hint $thumb)) {
+            $result.PosterSrc = Save-PickPlexImage -Connection $PickConnection -Path $path -RatingKey $ratingKey `
+                -OutputName "pick_poster_$ratingKey.jpg" -Width 300 -Height 450
+            if ($result.PosterSrc) { break }
+        }
+        $banners = @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'banner' `
+            -Hint (Get-OptionalStringProperty -InputObject $tautMeta -Name 'banner'))
+        $art = @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'art' `
+            -Hint (Get-OptionalStringProperty -InputObject $tautMeta -Name 'art'))
+    }
+    Set-DesignHeroBackdrop -Assets $result -RatingKey $ratingKey -Banners $banners -Art $art -PickConnection $PickConnection
 
     # Plex may select a clearLogo that works on its own artwork but becomes
     # unreadable on TautWeekly for Plex's #181818 hero card. Evaluate every available
     # clearLogo and choose the brightest/highest-contrast variant for email.
     try {
-        $logoSelection = Get-DesignBestClearLogoAsset -RatingKey $ratingKey
+        $logoSelection = Get-DesignBestClearLogoAsset -RatingKey $ratingKey -PickConnection $PickConnection
         $result.LogoSrc = [string]$logoSelection.LogoSrc
         $result.SuppressLogoFallback = $false
 
@@ -7090,6 +7114,13 @@ function Get-DesignHeroAssets {
     }
     catch {
         Write-Log "TautWeekly for Plex email-aware /clearLogos lookup failed: $($_.Exception.Message)" "WARN"
+    }
+
+    if ($null -ne $PickConnection) {
+        if (-not $result.LogoSrc) {
+            $result.LogoSrc = Get-PickPlexLogoFallback -Connection $PickConnection -Metadata $PickMetadata -RatingKey $ratingKey
+        }
+        return $result
     }
 
     # Secondary direct Plex metadata/image-array fallback.
@@ -8998,65 +9029,9 @@ $tvCards
     $hotBlock = ""
     if ($showAutomatic) {
         $hotItem = $HotRelease.Item
-        $hotTitle = HtmlEncode $hotItem.Title
-        $hotTitleWithStatus = Get-RecipientWatchedTitleHtml -EncodedTitle $hotTitle -Item $hotItem -RecipientWatchedMovies $RecipientWatchedMovies -ImageMode $ImageMode -PreviewAssetBase $previewAssetBase
-        $hotPosterSrc = Get-ImageSource -RatingKey ([string]$hotItem.PosterRatingKey) -PosterAssets $PosterAssets -ImageMode $ImageMode
-
-        $hotPosterHtml = Get-RecipientWatchedDesktopHeroPosterHtml -Item $hotItem -RecipientWatchedMovies $RecipientWatchedMovies -ImageMode $ImageMode -PreviewAssetBase $previewAssetBase -PosterSource $hotPosterSrc -PosterAlt ($hotItem.Title + ' poster')
-        $hotPosterTopPadding = if (-not [string]::IsNullOrWhiteSpace($hotPosterSrc) -and (Test-RecipientHasWatchedMovie -Item $hotItem -RecipientWatchedMovies $RecipientWatchedMovies)) { 11 } else { 16 }
-
-        $hotMeta = Get-DesignRatingLine -Item $hotItem -ImageMode $ImageMode
-        if ([string]$hotItem.Type -eq "show" -and $hotItem.EpisodeCount -gt 0) {
-            $epText = if ($hotItem.EpisodeCount -eq 1) { "1 new episode" } else { "$($hotItem.EpisodeCount) new episodes" }
-            if ([string]::IsNullOrWhiteSpace($hotMeta)) {
-                $hotMeta = $epText
-            }
-            else {
-                $hotMeta = $hotMeta + "  " + $epText
-            }
-        }
-        # Genre is displayed globally for movie heroes: desktop clearLogo,
-        # desktop text-title fallback, and mobile text-title layout.
-        $hotGenreText = ""
-        $hotGenreDesktopHtml = ""
-        $hotGenreMobileHtml = ""
-        $hotMetaDesktopTop = 8
-        $hotMetaMobileTop = 7
-
-        if ([string]$hotItem.Type -eq "movie") {
-            $hotGenreText = Get-DesignGenreLine -Item $hotItem
-
-            if (-not [string]::IsNullOrWhiteSpace($hotGenreText)) {
-                $encodedHotGenre = HtmlEncode $hotGenreText
-
-                $hotGenreDesktopHtml = '<div style="padding-top:4px;color:#969696;font-size:13px;font-weight:500;line-height:1.35;">' +
-                    $encodedHotGenre +
-                    '</div>'
-
-                $hotGenreMobileHtml = '<div style="padding-top:4px;color:#969696;font-size:13px;font-weight:500;line-height:1.35;text-align:left;">' +
-                    $encodedHotGenre +
-                    '</div>'
-
-                $hotMetaDesktopTop = 11
-                $hotMetaMobileTop = 11
-            }
-        }
-
-        # For movies, Get-DesignRatingLine returns safe HTML. Do not encode it.
-        # TV episode text is constructed internally and contains no user HTML.
-
-        # Match the New Releases movie-card summary treatment.
-        $hotSummary = Truncate-Text ([string]$hotItem.Summary) 150
-        $hotSummaryText = if ([string]::IsNullOrWhiteSpace($hotSummary)) {
-            "&nbsp;"
-        }
-        else {
-            HtmlEncode $hotSummary
-        }
-
+        $posterSrc = Get-ImageSource -RatingKey ([string]$hotItem.PosterRatingKey) -PosterAssets $PosterAssets -ImageMode $ImageMode
         $playCount = Safe-Int $HotRelease.Plays
         $playWord = if ($playCount -eq 1) { "play" } else { "plays" }
-
         $hotStatus = if ($trendingHeroMode) {
             "Most watched across $footerServerName this week • $playCount $playWord"
         }
@@ -9067,79 +9042,9 @@ $tvCards
             "Freshly added!"
         }
 
-        $heroArtwork = Get-NewsletterHeroArtworkHtml -Art $designHero -Title $hotTitle -ImageMode $ImageMode -CidPrefix 'hero'
-        $designBannerHtml = $heroArtwork.Banner
-        $designDesktopIdentityHtml = $heroArtwork.DesktopIdentity
-
-        $hotBlock = @"
-<tr class="design-hot-desktop">
-<td class="pad" style="padding:4px 20px 26px;">
-  <table class="email-card" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:1px solid $hotBorderColor;border-radius:10px;border-collapse:separate;">
-    <tr>
-      <td width="205" valign="top" style="padding:${hotPosterTopPadding}px 0 16px 16px;">
-        $hotPosterHtml
-      </td>
-      <td valign="top" style="padding:16px 20px;">
-        <table width="100%" height="270" cellspacing="0" cellpadding="0" border="0" style="width:100%;height:270px;">
-          <tr>
-            <td valign="top">
-              <img src="$heroIconSrc" width="42" height="42" alt="$(HtmlEncode $heroIconAlt)" style="display:block;width:42px;height:42px;border:0;">
-              <div style="padding-top:8px;font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;">$heroLabel</div>
-              $designDesktopIdentityHtml
-              $hotGenreDesktopHtml
-              <div style="padding-top:${hotMetaDesktopTop}px;font-size:12px;color:#e5a00d;font-weight:700;">$hotMeta</div>
-              <div style="padding-top:10px;font-size:13px;line-height:1.45;color:#969696;">$hotSummaryText</div>
-            </td>
-          </tr>
-          <tr>
-            <td valign="bottom" style="padding-top:12px;font-size:12px;line-height:1.4;color:#e5a00d;">
-              $(HtmlEncode $hotStatus)
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</td>
-</tr>
-<tr class="design-hot-mobile" style="display:none;">
-<td class="pad" style="padding:4px 12px 15px;">
-  <table cellspacing="0" cellpadding="0" border="0">
-    <tr>
-      <td valign="middle" style="padding-right:9px;">
-        <img src="$heroIconSrc" width="34" height="34" alt="$(HtmlEncode $heroIconAlt)" style="display:block;width:34px;height:34px;border:0;">
-      </td>
-      <td valign="middle" style="font-size:11px;line-height:34px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;white-space:nowrap;">
-        $heroLabel
-      </td>
-    </tr>
-  </table>
-</td>
-</tr>
-
-<tr class="design-hot-mobile" style="display:none;">
-<td class="pad" style="padding:0 12px 26px;">
-  <table class="email-card" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:1px solid $hotBorderColor;border-radius:10px;border-collapse:separate;overflow:hidden;">
-    <tr>
-      <td style="padding:0;">
-        <div class="design-mobile-banner-wrap" style="position:relative;overflow:hidden;">
-          $designBannerHtml
-        </div>
-      </td>
-    </tr>
-    <tr>
-      <td style="padding:16px 18px 20px;">
-        <div style="font-size:23px;line-height:1.2;color:#ffffff;font-weight:800;text-align:left;">$hotTitleWithStatus</div>
-        $hotGenreMobileHtml
-        <div style="padding-top:${hotMetaMobileTop}px;font-size:12px;color:#e5a00d;font-weight:700;">$hotMeta</div>
-        <div style="padding-top:14px;font-size:13px;line-height:1.5;color:#969696;">$hotSummaryText</div>
-        <div style="padding-top:22px;font-size:12px;line-height:1.4;color:#e5a00d;">$(HtmlEncode $hotStatus)</div>
-      </td>
-    </tr>
-  </table>
-</td>
-</tr>
-"@
+        $hotBlock = Get-NewsletterHeroHtml -Item $hotItem -Art $designHero -RecipientWatchedMovies $RecipientWatchedMovies `
+            -PosterSource $posterSrc -Heading $heroLabel -IconSrc $heroIconSrc -IconAlt $heroIconAlt -BorderAccent $hotBorderColor `
+            -ImageMode $ImageMode -PreviewAssetBase $previewAssetBase -Status $hotStatus
     }
 
     # Server-wide Trending appears once:

@@ -185,7 +185,8 @@ function Get-PickPlexMetadata {
     # Native XML preserves the provider Rating children and the scalar fallback
     # rating when PMS versions serialize both under the same JSON key.
     $path = '/library/metadata/' + $Selection.RatingKey
-    $xml = Get-PickPlexXml -Connection $Connection -Path ($path + '?includeOptionalElements=Rating')
+    $elements = if ($IncludeDetails) { 'Rating,Image' } else { 'Rating' }
+    $xml = Get-PickPlexXml -Connection $Connection -Path ($path + '?includeOptionalElements=' + $elements)
     if ($null -eq $xml -or $xml.DocumentElement.Name -cne 'MediaContainer') { return }
     $container = $xml.DocumentElement
     $rows = @($container.SelectNodes('./Video | ./Directory'))
@@ -225,30 +226,75 @@ function Get-PickImageMediaType {
     return 'image/jpeg'
 }
 
-function Get-PickPlexArtworkPath {
-    param([Xml.XmlElement]$Metadata, [string]$RatingKey, [switch]$Backdrop)
+function Test-PickCompletePng {
+    param([byte[]]$Bytes)
+
+    # Signature is checked by Get-PickRasterExtension. Require the header,
+    # image data, and final trailer before treating a logo as title artwork.
+    if ($Bytes.Length -lt 57 -or [BitConverter]::ToString($Bytes, 8, 8) -cne '00-00-00-0D-49-48-44-52' -or
+        [BitConverter]::ToUInt32($Bytes, 16) -eq 0 -or [BitConverter]::ToUInt32($Bytes, 20) -eq 0) { return $false }
+
+    $offset = 8
+    $hasData = $false
+    while ($offset -le $Bytes.Length - 12) {
+        $length = 16777216L * $Bytes[$offset] + 65536L * $Bytes[$offset + 1] + 256L * $Bytes[$offset + 2] + $Bytes[$offset + 3]
+        if ($length -gt $Bytes.Length - $offset - 12) { return $false }
+        $kind = [Text.Encoding]::ASCII.GetString($Bytes, $offset + 4, 4)
+        $offset += 12 + [int]$length
+        if ($kind -ceq 'IEND') { return ($hasData -and $length -eq 0 -and $offset -eq $Bytes.Length) }
+        if ($kind -ceq 'IDAT' -and $length -gt 0) { $hasData = $true }
+    }
+    return $false
+}
+
+function Get-PickPlexArtworkPaths {
+    param([Xml.XmlElement]$Metadata, [string]$RatingKey, [string]$Field, [string]$Hint)
 
     $prefix = '/library/metadata/' + $RatingKey + '/'
-    $fields = if ($Backdrop) { @('banner', 'art') } else { @('thumb') }
-    $imageType = if ($Backdrop) { 'background' } else { 'coverPoster' }
-    $allowedPath = '\A' + [regex]::Escape($prefix) + '(?:' + ($fields -join '|') + ')(?:/[0-9]{1,32})?\z'
-    foreach ($field in $fields) {
-        $path = $Metadata.GetAttribute($field)
-        if ($path -cmatch $allowedPath) { return $path }
-        if ($path -match '\A/library/metadata/([^/]+)(?:/|$)' -and $Matches[1] -cne $RatingKey) { return '' }
+    $imageType = switch ($Field) {
+        'art' { 'background' }
+        'thumb' { 'coverPoster' }
     }
-    foreach ($image in $Metadata.SelectNodes('./Image')) {
-        $path = $image.GetAttribute('url')
-        if ($image.GetAttribute('type') -ceq $imageType -and $path -cmatch $allowedPath) { return $path }
+    $allowedPath = '\A' + [regex]::Escape($prefix + $Field) + '(?:/[0-9]{1,32})?\z'
+    $path = $Metadata.GetAttribute($Field)
+    if ($path -match '\A/library/metadata/([^/]+)(?:/|$)' -and $Matches[1] -cne $RatingKey) { return }
+    $paths = @($Hint, $path)
+    if ($null -ne $imageType) {
+        $paths += @($Metadata.SelectNodes('./Image') | Where-Object { $_.GetAttribute('type') -ceq $imageType } |
+            ForEach-Object { $_.GetAttribute('url') })
     }
-    # A verified item can ask PMS for its default poster directly. Never
-    # request provider URLs or unrelated metadata paths supplied as artwork.
-    if (-not $Backdrop) { return ($prefix + 'thumb') }
+    if ($Field -ceq 'thumb') { $paths += $prefix + 'thumb' }
+    $paths | Where-Object { $_ -cmatch $allowedPath } | Select-Object -Unique -First 3
+}
+
+function Get-PickPlexLogoFallback {
+    param([object]$Connection, [Xml.XmlElement]$Metadata, [string]$RatingKey)
+
+    $name = "pick_logo_$RatingKey.png"
+    $allowed = '\A' + [regex]::Escape("/library/metadata/$RatingKey/") + 'clearLogos?(?:/[0-9]{1,32})?\z'
+    $fields = @($Metadata.SelectNodes('./Image') | Where-Object { $_.GetAttribute('type') -ceq 'clearLogo' } |
+        ForEach-Object { $_.GetAttribute('url') }) + @($Metadata.GetAttribute('clearLogo'))
+    $attempted = @($fields | Where-Object { $_ -cmatch $allowed } | Select-Object -Unique -First 3)
+    foreach ($path in $attempted) {
+        $logo = Save-PickPlexImage -Connection $Connection -Path $path -RatingKey $RatingKey -OutputName $name -RequirePng
+        if ($logo) { return $logo }
+    }
+
+    # Some PMS versions return the selected clearLogo only from the item image list.
+    try { $images = Get-PickPlexXml -Connection $Connection -Path ("/library/metadata/$RatingKey/images") }
+    catch { return '' }
+    if ($null -eq $images -or $images.DocumentElement.Name -cne 'MediaContainer') { return '' }
+    $paths = @($images.DocumentElement.SelectNodes('./Image') | Where-Object { $_.GetAttribute('type') -ceq 'clearLogo' } |
+        ForEach-Object { $_.GetAttribute('url') } | Where-Object { $_ -cmatch $allowed -and $_ -cnotin $attempted } | Select-Object -Unique -First 3)
+    foreach ($path in $paths) {
+        $logo = Save-PickPlexImage -Connection $Connection -Path $path -RatingKey $RatingKey -OutputName $name -RequirePng
+        if ($logo) { return $logo }
+    }
     return ''
 }
 
 function Save-PickPlexImage {
-    param([object]$Connection, [string]$Path, [string]$OutputName, [string]$RatingKey, [int]$Width, [int]$Height)
+    param([object]$Connection, [string]$Path, [string]$OutputName, [string]$RatingKey, [int]$Width, [int]$Height, [switch]$RequirePng)
 
     # Only current, local Plex artwork enters this card. ClearLogo candidates
     # can also use safe server-relative provider routes.
@@ -265,10 +311,18 @@ function Save-PickPlexImage {
         $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $Path -Accept 'image/*' -MaximumBytes 8MB
         $extension = Get-PickRasterExtension $bytes
     }
-    if ($extension -eq '') { return '' }
+    if ($extension -eq '' -or ($RequirePng -and ($extension -cne '.png' -or -not (Test-PickCompletePng $bytes)))) { return '' }
     if ($Width -gt 0) { $OutputName = [IO.Path]::ChangeExtension($OutputName, $extension) }
 
-    [IO.File]::WriteAllBytes((Join-Path $DesignMediaDir $OutputName), $bytes)
+    $file = Join-Path $DesignMediaDir $OutputName
+    [IO.File]::WriteAllBytes($file, $bytes)
+    if ($RequirePng -and $env:OS -eq 'Windows_NT') {
+        $visual = Get-DesignLogoVisualScore -Path $file
+        if (-not $visual.Valid -or $visual.Score -lt 0.36) {
+            Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+            return ''
+        }
+    }
     return ('media/' + $OutputName)
 }
 
@@ -389,15 +443,10 @@ function Initialize-PickOfTheWeek {
             }
         }
 
-        $key = $selection.RatingKey
-        $posterPath = Get-PickPlexArtworkPath -Metadata $metadata -RatingKey $key
-        $poster = Save-PickPlexImage -Connection $connection -Path $posterPath -RatingKey $key -OutputName "pick_poster_$key.jpg" -Width 360 -Height 540
-        $backdrop = Get-PickPlexArtworkPath -Metadata $metadata -RatingKey $key -Backdrop
-        $banner = Save-PickPlexImage -Connection $connection -Path $backdrop -RatingKey $key -OutputName "pick_banner_$key.jpg" -Width 1200 -Height 420
-        $logo = (Get-DesignBestClearLogoAsset -RatingKey $key -PickConnection $connection).LogoSrc
+        $art = Get-DesignHeroAssets -HotRelease @{ Item = $item } -PickConnection $connection -PickSelection $selection -PickMetadata $metadata
         $pick | Add-Member -NotePropertyMembers @{
             Item = $item
-            Art = [PSCustomObject]@{ PosterSrc = $poster; BannerSrc = $banner; LogoSrc = $logo }
+            Art = $art
         }
         return $pick
     }
@@ -474,6 +523,179 @@ function Get-NewsletterHeroArtworkHtml {
     return [PSCustomObject]@{ Banner = $banner; DesktopIdentity = $desktopIdentity }
 }
 
+function Get-PickOfTheWeekFooterHtml {
+    param([object]$Pick, [string]$ImageMode, [string]$PreviewAssetBase)
+
+    $starsHtml = ''
+    if ($Pick.Stars -gt 0) {
+        $src = if ($ImageMode -eq 'Email') { 'cid:icon_pick_star' } else { "$PreviewAssetBase/pick-star.gif" }
+        $filled = '<img src="' + (HtmlEncode $src) + '" width="22" height="22" alt="" style="display:inline-block;width:22px;height:22px;border:0;vertical-align:middle;margin-right:3px;">'
+        $empty = '<span class="pick-star-empty" style="display:inline-block;width:22px;font-size:22px;line-height:22px;vertical-align:middle;margin-right:3px;">☆</span>'
+        $starsHtml = '<div class="pick-stars" role="img" aria-label="Personal rating ' + $Pick.Stars + ' out of 5 stars" style="color:#e5a00d;">' +
+            '<span aria-hidden="true">' + ($filled * $Pick.Stars) + ($empty * (5 - $Pick.Stars)) + '</span></div>'
+    }
+
+    $reviewHtml = ''
+    if ($Pick.Review -ne '') {
+        $review = (HtmlEncode $Pick.Review) -replace '\r\n?|\n', '<br>'
+        $reviewPadding = if ($starsHtml -ne '') { 'padding-top:7px;' } else { '' }
+        $reviewHtml = '<div class="pick-review" style="' + $reviewPadding + 'font-size:12px;line-height:1.65;color:#e1dfd9;overflow-wrap:anywhere;">' + $review + '</div>'
+    }
+    return ($starsHtml + $reviewHtml)
+}
+
+function Get-NewsletterHeroHtml {
+    param(
+        [object]$Item,
+        [AllowNull()][object]$Art,
+        [AllowNull()][object]$RecipientWatchedMovies,
+        [string]$PosterSource,
+        [string]$Heading,
+        [string]$IconSrc,
+        [string]$IconAlt,
+        [string]$BorderAccent,
+        [string]$ImageMode,
+        [string]$PreviewAssetBase,
+        [string]$Status,
+        [AllowNull()][object]$Pick = $null
+    )
+
+    $isPick = ($null -ne $Pick)
+    $title = HtmlEncode $Item.Title
+    $headingHtml = HtmlEncode $Heading.ToUpperInvariant()
+    $icon = HtmlEncode $IconSrc
+    $iconLabel = HtmlEncode $IconAlt
+    $mobileTitle = Get-RecipientWatchedTitleHtml -EncodedTitle $title -Item $Item -RecipientWatchedMovies $RecipientWatchedMovies -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase
+    $poster = Get-RecipientWatchedDesktopHeroPosterHtml -Item $Item -RecipientWatchedMovies $RecipientWatchedMovies -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase -PosterSource $PosterSource -PosterAlt ($Item.Title + ' poster')
+    $posterTopPadding = if ($PosterSource -and (Test-RecipientHasWatchedMovie -Item $Item -RecipientWatchedMovies $RecipientWatchedMovies)) { 11 } else { 16 }
+    $cidPrefix = if ($isPick) { 'pick' } else { 'hero' }
+    $artwork = Get-NewsletterHeroArtworkHtml -Art $Art -Title $title -ImageMode $ImageMode -CidPrefix $cidPrefix
+
+    $meta = Get-DesignRatingLine -Item $Item -ImageMode $ImageMode
+    if (-not $isPick -and [string]$Item.Type -eq 'show' -and $Item.EpisodeCount -gt 0) {
+        $episodes = if ($Item.EpisodeCount -eq 1) { '1 new episode' } else { "$($Item.EpisodeCount) new episodes" }
+        $meta = if ([string]::IsNullOrWhiteSpace($meta)) { $episodes } else { "$meta  $episodes" }
+    }
+
+    $genreHtml = ''
+    $metaDesktopTop = 8
+    $metaMobileTop = 7
+    if ($isPick -or [string]$Item.Type -eq 'movie') {
+        $genre = Get-DesignGenreLine -Item $Item
+        if (-not [string]::IsNullOrWhiteSpace($genre)) {
+            $genreHtml = '<div style="padding-top:4px;color:#969696;font-size:13px;font-weight:500;line-height:1.35;text-align:left;">' + (HtmlEncode $genre) + '</div>'
+            $metaDesktopTop = 11
+            $metaMobileTop = 11
+        }
+    }
+
+    $summary = Truncate-Text ([string]$Item.Summary) 150
+    $summaryText = if ([string]::IsNullOrWhiteSpace($summary)) { '&nbsp;' } else { HtmlEncode $summary }
+    $cardClass = if ($isPick) { 'email-card pick-of-the-week' } else { 'email-card' }
+    $captionLine = if ($isPick) { 'line-height:1.35;overflow-wrap:anywhere;' } else { 'line-height:34px;white-space:nowrap;' }
+
+    $desktopStatus = ''
+    $mobileStatus = ''
+    if ($Status) {
+        $statusHtml = HtmlEncode $Status
+        $desktopStatus = @"
+          <tr>
+            <td valign="bottom" style="padding-top:12px;font-size:12px;line-height:1.4;color:#e5a00d;">
+              $statusHtml
+            </td>
+          </tr>
+"@
+        $mobileStatus = '<div style="padding-top:22px;font-size:12px;line-height:1.4;color:#e5a00d;">' + $statusHtml + '</div>'
+    }
+
+    $mobileBanner = ''
+    if ($artwork.Banner) {
+        $mobileBanner = @"
+    <tr>
+      <td style="padding:0;">
+        <div class="design-mobile-banner-wrap" style="position:relative;overflow:hidden;">
+          $($artwork.Banner)
+        </div>
+      </td>
+    </tr>
+"@
+    }
+
+    $desktopFooter = ''
+    $mobileFooter = ''
+    if ($isPick) {
+        $footer = Get-PickOfTheWeekFooterHtml -Pick $Pick -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase
+        if ($footer) {
+            $footerCell = ' bgcolor="#211e18" style="border-top:1px solid ' + $BorderAccent +
+                ';padding:12px 16px 16px;background-color:#211e18;background-image:linear-gradient(110deg,#231f17,#1a1a18);border-radius:0 0 9px 9px;">' + $footer + '</td></tr>'
+            $desktopFooter = '<tr><td class="pick-reading" colspan="2"' + $footerCell
+            $mobileFooter = '<tr><td class="pick-reading"' + $footerCell
+        }
+    }
+
+    return @"
+<tr class="design-hot-desktop">
+<td class="pad" style="padding:4px 20px 26px;">
+  <table class="$cardClass" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:1px solid $BorderAccent;border-radius:10px;border-collapse:separate;">
+    <tr>
+      <td width="205" valign="top" style="padding:${posterTopPadding}px 0 16px 16px;">
+        $poster
+      </td>
+      <td valign="top" style="padding:16px 20px;">
+        <table width="100%" height="270" cellspacing="0" cellpadding="0" border="0" style="width:100%;height:270px;">
+          <tr>
+            <td valign="top">
+              <img src="$icon" width="42" height="42" alt="$iconLabel" style="display:block;width:42px;height:42px;border:0;">
+              <div style="padding-top:8px;font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;overflow-wrap:anywhere;">$headingHtml</div>
+              $($artwork.DesktopIdentity)
+              $genreHtml
+              <div style="padding-top:${metaDesktopTop}px;font-size:12px;color:#e5a00d;font-weight:700;">$meta</div>
+              <div style="padding-top:10px;font-size:13px;line-height:1.45;color:#969696;">$summaryText</div>
+            </td>
+          </tr>
+          $desktopStatus
+        </table>
+      </td>
+    </tr>
+    $desktopFooter
+  </table>
+</td>
+</tr>
+<tr class="design-hot-mobile" style="display:none;">
+<td class="pad" style="padding:4px 12px 15px;">
+  <table class="design-hero-caption" cellspacing="0" cellpadding="0" border="0">
+    <tr>
+      <td valign="middle" style="padding-right:9px;">
+        <img src="$icon" width="34" height="34" alt="$iconLabel" style="display:block;width:34px;height:34px;border:0;">
+      </td>
+      <td valign="middle" style="font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;$captionLine">
+        $headingHtml
+      </td>
+    </tr>
+  </table>
+</td>
+</tr>
+
+<tr class="design-hot-mobile" style="display:none;">
+<td class="pad" style="padding:0 12px 26px;">
+  <table class="$cardClass" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:1px solid $BorderAccent;border-radius:10px;border-collapse:separate;overflow:hidden;">
+    $mobileBanner
+    <tr>
+      <td style="padding:16px 18px 20px;">
+        <div style="font-size:23px;line-height:1.2;color:#ffffff;font-weight:800;text-align:left;">$mobileTitle</div>
+        $genreHtml
+        <div style="padding-top:${metaMobileTop}px;font-size:12px;color:#e5a00d;font-weight:700;">$meta</div>
+        <div style="padding-top:14px;font-size:13px;line-height:1.5;color:#969696;">$summaryText</div>
+        $mobileStatus
+      </td>
+    </tr>
+    $mobileFooter
+  </table>
+</td>
+</tr>
+"@
+}
+
 function Get-PickOfTheWeekHtml {
     param(
         [AllowNull()][object]$Pick,
@@ -484,15 +706,9 @@ function Get-PickOfTheWeekHtml {
     )
 
     if ($null -eq $Pick) { return '' }
-    $item = $Pick.Item
     $watched = Get-PickRecipientWatchedState $RecipientWatchedMovies
-    $title = HtmlEncode $item.Title
-    $mobileTitle = Get-RecipientWatchedTitleHtml -EncodedTitle $title -Item $item -RecipientWatchedMovies $watched -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase
-    $posterSrc = if ($ImageMode -eq 'Email' -and $Pick.Art.PosterSrc) { 'cid:pick_poster' } else { $Pick.Art.PosterSrc }
-    $poster = Get-RecipientWatchedDesktopHeroPosterHtml -Item $item -RecipientWatchedMovies $watched -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase -PosterSource $posterSrc -PosterAlt ($item.Title + ' poster')
-    $artwork = Get-NewsletterHeroArtworkHtml -Art $Pick.Art -Title $title -ImageMode $ImageMode -CidPrefix 'pick'
-
-    $borderStyle = '1px solid #e5a00d'
+    $poster = if ($ImageMode -eq 'Email' -and $Pick.Art.PosterSrc) { 'cid:pick_poster' } else { $Pick.Art.PosterSrc }
+    $accent = '#e5a00d'
     if ($Stacked) {
         $opacity = [int]$Pick.StackedBorderOpacity
         $color = [string]$Pick.StackedBorderColor
@@ -500,92 +716,11 @@ function Get-PickOfTheWeekHtml {
         $red = [Convert]::ToInt32($color.Substring(1, 2), 16)
         $green = [Convert]::ToInt32($color.Substring(3, 2), 16)
         $blue = [Convert]::ToInt32($color.Substring(5, 2), 16)
-        $borderStyle = "1px solid rgba($red,$green,$blue,$alpha)"
-        if ($opacity -eq 0) { $borderStyle = '1px solid transparent' }
+        $accent = if ($opacity -eq 0) { 'transparent' } else { "rgba($red,$green,$blue,$alpha)" }
     }
 
-    $clapperSrc = if ($ImageMode -eq 'Email') { 'cid:icon_pick_clapper' } else { "$PreviewAssetBase/pick-clapper.gif" }
-    $heading = HtmlEncode $Pick.Heading
-    $genre = Get-DesignGenreLine -Item $item
-    $genreHtml = if ($genre -ne '') {
-        '<div style="padding-top:4px;color:#969696;font-size:13px;font-weight:500;line-height:1.35;">' + (HtmlEncode $genre) + '</div>'
-    }
-    $meta = Get-DesignRatingLine -Item $item -ImageMode $ImageMode
-    $metaHtml = if ($meta -ne '') {
-        '<div style="padding-top:11px;font-size:12px;color:#e5a00d;font-weight:700;">' + $meta + '</div>'
-    }
-    $summaryHtml = if ($item.Summary -ne '') {
-        '<div style="padding-top:10px;font-size:13px;line-height:1.45;color:#969696;">' + (HtmlEncode (Truncate-Text $item.Summary 150)) + '</div>'
-    }
-
-    $reviewRow = ''
-    if ($Pick.Stars -gt 0 -or $Pick.Review -ne '') {
-        $starsHtml = ''
-        if ($Pick.Stars -gt 0) {
-            $src = if ($ImageMode -eq 'Email') { 'cid:icon_pick_star' } else { "$PreviewAssetBase/pick-star.gif" }
-            $filled = '<img src="' + (HtmlEncode $src) + '" width="22" height="22" alt="" style="display:inline-block;width:22px;height:22px;border:0;vertical-align:middle;margin-right:3px;">'
-            $empty = '<span style="display:inline-block;width:22px;font-size:22px;line-height:22px;vertical-align:middle;margin-right:3px;">☆</span>'
-            $starsHtml = '<div class="pick-stars" role="img" aria-label="Personal rating ' + $Pick.Stars + ' out of 5 stars" style="color:#e5a00d;">' +
-                '<span aria-hidden="true">' + ($filled * $Pick.Stars) + ($empty * (5 - $Pick.Stars)) + '</span></div>'
-        }
-        $reviewHtml = if ($Pick.Review -ne '') {
-            $review = (HtmlEncode $Pick.Review) -replace '\r\n?|\n', '<br>'
-            $reviewPadding = if ($starsHtml -ne '') { 'padding-top:7px;' } else { '' }
-            '<div class="pick-review" style="' + $reviewPadding + 'font-size:12px;line-height:1.65;color:#e1dfd9;overflow-wrap:anywhere;">' + $review + '</div>'
-        }
-        $reviewRow = @"
-    <tr>
-      <td colspan="2" style="padding:0 16px 16px;">
-        $starsHtml
-        $reviewHtml
-      </td>
-    </tr>
-"@
-    }
-
-    $mobileBannerRow = if ($artwork.Banner -ne '') {
-        '<tr><td colspan="2" style="padding:0;">' + $artwork.Banner + '</td></tr>'
-    }
-    return @"
-<tr class="design-hot-desktop">
-<td class="pad" style="padding:4px 20px 26px;">
-  <table class="email-card pick-of-the-week" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:$borderStyle;border-radius:10px;border-collapse:separate;">
-    <tr>
-      <td width="205" valign="top" style="padding:11px 0 16px 16px;">
-        $poster
-      </td>
-      <td valign="top" style="padding:16px 20px;">
-        <img src="$clapperSrc" width="42" height="42" alt="" style="display:block;width:42px;height:42px;border:0;">
-        <div style="padding-top:8px;font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;overflow-wrap:anywhere;">$heading</div>
-        $($artwork.DesktopIdentity)
-        $genreHtml
-        $metaHtml
-        $summaryHtml
-      </td>
-    </tr>
-    $reviewRow
-  </table>
-</td>
-</tr>
-<tr class="design-hot-mobile" style="display:none;">
-<td class="pad" style="padding:4px 12px 26px;">
-  <table class="email-card pick-of-the-week" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#181818" style="background-color:#181818;border:$borderStyle;border-radius:10px;border-collapse:separate;overflow:hidden;">
-    <tr>
-      <td width="50" valign="middle" style="width:50px;padding:8px 0 8px 12px;"><img src="$clapperSrc" width="34" height="34" alt="" style="display:block;width:34px;height:34px;border:0;"></td>
-      <td valign="middle" style="padding:8px 16px 8px 0;font-size:11px;color:#e5a00d;font-weight:800;letter-spacing:1.3px;overflow-wrap:anywhere;">$heading</td>
-    </tr>
-    $mobileBannerRow
-    <tr>
-      <td colspan="2" style="padding:16px 16px;">
-        <div style="font-size:23px;line-height:1.2;color:#ffffff;font-weight:800;text-align:left;">$mobileTitle</div>
-        $genreHtml
-        $metaHtml
-        $summaryHtml
-      </td>
-    </tr>
-    $reviewRow
-  </table>
-</td>
-</tr>
-"@
+    $clapper = if ($ImageMode -eq 'Email') { 'cid:icon_pick_clapper' } else { "$PreviewAssetBase/pick-clapper.gif" }
+    return (Get-NewsletterHeroHtml -Item $Pick.Item -Art $Pick.Art -RecipientWatchedMovies $watched `
+        -PosterSource $poster -Heading $Pick.Heading -IconSrc $clapper -BorderAccent $accent `
+        -ImageMode $ImageMode -PreviewAssetBase $PreviewAssetBase -Pick $Pick)
 }
