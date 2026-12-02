@@ -5010,6 +5010,63 @@ function Get-DesignLogoVisualScore {
         $result.Error = $_.Exception.Message
     }
 
+    if (-not $result.Valid) {
+        # The container packages ship ImageMagick, but their shared
+        # source is also validated on Windows hosts. If ImageMagick is
+        # unavailable there, use the same managed decoder as the
+        # native Windows package to confirm the candidate is usable.
+        $fallbackBitmap = $null
+        try {
+            Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
+            $fallbackBitmap = New-Object System.Drawing.Bitmap([string]$Path)
+            if ($fallbackBitmap.Width -gt 0 -and $fallbackBitmap.Height -gt 0) {
+                $result.Width = $fallbackBitmap.Width
+                $result.Height = $fallbackBitmap.Height
+
+                $largestDimension = [Math]::Max($fallbackBitmap.Width, $fallbackBitmap.Height)
+                $step = [Math]::Max(1, [int][Math]::Floor($largestDimension / 220.0))
+                [double]$weightedLuma = 0
+                [double]$totalWeight = 0
+                [double]$brightWeight = 0
+
+                for ($y = 0; $y -lt $fallbackBitmap.Height; $y += $step) {
+                    for ($x = 0; $x -lt $fallbackBitmap.Width; $x += $step) {
+                        $pixel = $fallbackBitmap.GetPixel($x, $y)
+                        if ($pixel.A -lt 32) { continue }
+
+                        $alphaWeight = $pixel.A / 255.0
+                        $luma = (
+                            (0.2126 * $pixel.R) +
+                            (0.7152 * $pixel.G) +
+                            (0.0722 * $pixel.B)
+                        ) / 255.0
+                        $weightedLuma += ($luma * $alphaWeight)
+                        $totalWeight += $alphaWeight
+                        if ($luma -ge 0.62) {
+                            $brightWeight += $alphaWeight
+                        }
+                    }
+                }
+
+                if ($totalWeight -gt 0) {
+                    $averageLuma = $weightedLuma / $totalWeight
+                    $brightFraction = $brightWeight / $totalWeight
+                    $result.Valid = $true
+                    $result.AverageLuma = [Math]::Round($averageLuma, 4)
+                    $result.BrightFraction = [Math]::Round($brightFraction, 4)
+                    $result.Score = [Math]::Round((($averageLuma * 0.75) + ($brightFraction * 0.25)), 4)
+                    $result.Error = ""
+                }
+            }
+        }
+        catch { }
+        finally {
+            if ($null -ne $fallbackBitmap) {
+                $fallbackBitmap.Dispose()
+            }
+        }
+    }
+
     return $result
 }
 
@@ -5110,62 +5167,6 @@ function Get-DesignBestClearLogoAsset {
             }
 
             $visual = Get-DesignLogoVisualScore -Path $localPath
-            if (-not $visual.Valid -and -not [string]::IsNullOrWhiteSpace($localPath)) {
-                # The container packages ship ImageMagick, but their shared
-                # source is also validated on Windows hosts. If ImageMagick is
-                # unavailable there, use the same managed decoder as the
-                # native Windows package to confirm the candidate is usable.
-                $fallbackBitmap = $null
-                try {
-                    Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
-                    $fallbackBitmap = New-Object System.Drawing.Bitmap([string]$localPath)
-                    if ($fallbackBitmap.Width -gt 0 -and $fallbackBitmap.Height -gt 0) {
-                        $visual.Width = $fallbackBitmap.Width
-                        $visual.Height = $fallbackBitmap.Height
-
-                        $largestDimension = [Math]::Max($fallbackBitmap.Width, $fallbackBitmap.Height)
-                        $step = [Math]::Max(1, [int][Math]::Floor($largestDimension / 220.0))
-                        [double]$weightedLuma = 0
-                        [double]$totalWeight = 0
-                        [double]$brightWeight = 0
-
-                        for ($y = 0; $y -lt $fallbackBitmap.Height; $y += $step) {
-                            for ($x = 0; $x -lt $fallbackBitmap.Width; $x += $step) {
-                                $pixel = $fallbackBitmap.GetPixel($x, $y)
-                                if ($pixel.A -lt 32) { continue }
-
-                                $alphaWeight = $pixel.A / 255.0
-                                $luma = (
-                                    (0.2126 * $pixel.R) +
-                                    (0.7152 * $pixel.G) +
-                                    (0.0722 * $pixel.B)
-                                ) / 255.0
-                                $weightedLuma += ($luma * $alphaWeight)
-                                $totalWeight += $alphaWeight
-                                if ($luma -ge 0.62) {
-                                    $brightWeight += $alphaWeight
-                                }
-                            }
-                        }
-
-                        if ($totalWeight -gt 0) {
-                            $averageLuma = $weightedLuma / $totalWeight
-                            $brightFraction = $brightWeight / $totalWeight
-                            $visual.Valid = $true
-                            $visual.AverageLuma = [Math]::Round($averageLuma, 4)
-                            $visual.BrightFraction = [Math]::Round($brightFraction, 4)
-                            $visual.Score = [Math]::Round((($averageLuma * 0.75) + ($brightFraction * 0.25)), 4)
-                            $visual.Error = ""
-                        }
-                    }
-                }
-                catch { }
-                finally {
-                    if ($null -ne $fallbackBitmap) {
-                        $fallbackBitmap.Dispose()
-                    }
-                }
-            }
             $isSelected = ($photo.GetAttribute('selected') -eq "1")
 
             $entry = [PSCustomObject]@{

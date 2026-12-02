@@ -316,7 +316,7 @@ function Save-PickPlexImage {
 
     $file = Join-Path $DesignMediaDir $OutputName
     [IO.File]::WriteAllBytes($file, $bytes)
-    if ($RequirePng -and $env:OS -eq 'Windows_NT') {
+    if ($RequirePng) {
         $visual = Get-DesignLogoVisualScore -Path $file
         if (-not $visual.Valid -or $visual.Score -lt 0.36) {
             Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
