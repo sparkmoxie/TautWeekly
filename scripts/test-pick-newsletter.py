@@ -25,6 +25,7 @@ ENGINES = {
 }
 MOVIE = "9007199254740993"
 SHOW = "9007199254740995"
+STREET_FIGHTER = "9007199254740999"
 DISPLAY_HEADING = "BEVERLY’S PICK OF THE WEEK"
 ART_FIXTURES = ROOT / "docs" / "gui-preview" / "media"
 
@@ -195,7 +196,8 @@ def assert_pick_display(html, *, stars=4, has_review=True, mail=False, has_logo=
 
 
 def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive,
-               *, smoke=False, lookup_repair_only=False, display_repair_only=False, app_root=None, legacy_card=False):
+               *, smoke=False, lookup_repair_only=False, display_repair_only=False,
+               hero_parity_only=False, app_root=None, legacy_card=False):
     relative, program, container = ENGINES[engine]
     executable = shutil.which(program)
     if executable is None:
@@ -268,6 +270,8 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         with call_log.open("rb") as requests:
             requests.seek(call_start)
             calls = [json.loads(line) for line in requests]
+        if name.startswith(("odyssey-", "street-fighter-")):
+            (case / "requests.json").write_text(json.dumps(calls), encoding="utf-8")
         assert all("x-plex-token" not in str(call["query"]).lower() for call in calls)
         pick_requests = [
             call for call in calls if call["path"] in {
@@ -386,9 +390,10 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                 assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / banner).read_bytes()
                 assert "recipient_watched" in cids and "recipient_watched_desktop" in cids
                 if name == "preferred-pick-art":
-                    assert cids[f"poster_{MOVIE}"].get_payload(decode=True) == cids["pick_poster"].get_payload(decode=True)
+                    poster_cid = "hero_poster" if "hero_poster" in cids else f"poster_{MOVIE}"
+                    assert cids[poster_cid].get_payload(decode=True) == cids["pick_poster"].get_payload(decode=True)
                     assert cids["hero_banner"].get_payload(decode=True) == cids["pick_banner"].get_payload(decode=True)
-                    assert rendition_style(features, f"poster_{MOVIE}") == rendition_style(features, "pick_poster")
+                    assert rendition_style(features, poster_cid) == rendition_style(features, "pick_poster")
                     assert rendition_style(features, "hero_banner") == rendition_style(features, "pick_banner")
                 if name == "fallback-pick-art" or engine == "windows" or shutil.which("magick") or shutil.which("identify"):
                     png = cids["pick_logo"]
@@ -405,6 +410,103 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             finally:
                 missing.unlink()
 
+    def assert_current_hero_artwork(movie):
+        def check_artwork(cids, parts, prefix, poster_cid, expected):
+            names = (poster_cid, f"{prefix}_banner", f"{prefix}_logo")
+            mismatches = []
+            for cid, asset in zip(names, expected):
+                if cid not in cids:
+                    mismatches.append(f"missing {cid} ({asset})")
+                    continue
+                assert f'src="cid:{cid}"' in parts["text/html"]
+                delivered = cids[cid].get_payload(decode=True)
+                fixture = (FIXTURES / "pick-newsletter-artwork" / asset) if asset.endswith("-poster.jpg") else (ART_FIXTURES / asset)
+                reference = fixture.read_bytes()
+                assert cids[cid].get_content_type() == ("image/png" if asset.endswith(".png") else "image/jpeg")
+                if delivered != reference:
+                    mismatches.append(f"{cid} differs from {asset}")
+            assert not mismatches, f"{prefix}: " + "; ".join(mismatches)
+            return tuple(cids[cid].get_payload(decode=True) for cid in names)
+
+        for name, scenario, key, title, expected in (
+            ("odyssey-hero", "active", MOVIE, "The Odyssey",
+             ("odyssey-poster.jpg", "spider-man-brand-new-day.jpg", "the-odyssey-logo.png")),
+            ("odyssey-hero", "quiet", MOVIE, "The Odyssey",
+             ("odyssey-poster.jpg", "spider-man-brand-new-day.jpg", "the-odyssey-logo.png")),
+            ("street-fighter-hero", "active", STREET_FIGHTER, "Street Fighter",
+             ("street-fighter-poster.jpg", "lioness.jpg", "hadestown-logo.png")),
+            ("odyssey-background", "active", MOVIE, "The Odyssey",
+             ("odyssey-poster.jpg", "hadestown.jpg", "the-odyssey-logo.png")),
+        ):
+            missing.write_text(name, encoding="ascii")
+            try:
+                case_name = f"{name}-{scenario}"
+                cids, parts = render(case_name, choice(key, "movie", "10"), scenario=scenario, mode="SendTest")
+                heading = "TRENDING THIS WEEK" if scenario == "quiet" else "HOT NEW RELEASE"
+                assert f"{heading}: {title}" in parts["text/plain"], f"{case_name}: wrong automatic hero"
+                assert f"Beverly’s Pick of the Week: {title}" in parts["text/plain"]
+                hero_poster = "hero_poster" if "hero_poster" in cids else f"poster_{key}"
+                automatic = check_artwork(cids, parts, "hero", hero_poster, expected)
+                picked = check_artwork(cids, parts, "pick", "pick_poster", expected)
+                assert automatic == picked, f"{case_name}: the chosen artwork differs between hero and Pick"
+                features = assert_pick_display(parts["text/html"], mail=True, has_logo=True)
+                assert title in "".join(features.tables[1]["text"])
+                assert title not in "".join(features.tables[0]["text"])
+                automatic_caption, = (index for index, block in enumerate(features.blocks)
+                                      if has_class(block["table"], "design-hero-caption") and heading in "".join(block["text"]))
+                assert title in "".join(features.blocks[automatic_caption + 1]["text"])
+                assert title not in "".join(features.blocks[automatic_caption - 1]["text"])
+                for left, right in ((hero_poster, "pick_poster"), ("hero_banner", "pick_banner"), ("hero_logo", "pick_logo")):
+                    assert rendition_style(features, left) == rendition_style(features, right)
+                calls = json.loads((work / engine / case_name / "requests.json").read_text(encoding="utf-8"))
+                exact_path = f"/library/metadata/{key}"
+                if name == "street-fighter-hero":
+                    assert any(call["path"] == exact_path + "/clearLogo/1000" and call["has_plex_token"] for call in calls)
+                else:
+                    assert any(call["path"] == exact_path + "/file" and call["has_plex_token"] for call in calls)
+                    assert not any(call["path"].endswith(("/thumb/2000", "/art/2000")) for call in calls)
+            finally:
+                missing.unlink()
+
+        name = "odyssey-missing-art"
+        missing.write_text(name, encoding="ascii")
+        try:
+            cids, parts = render(name, movie, mode="SendTest")
+            features = assert_pick_display(parts["text/html"], mail=True, has_logo=False)
+            for table in features.tables:
+                assert "The Odyssey" in "".join(table["text"])
+                assert not any(has_class(attr, "design-mobile-banner") for _, attr in table["elements"])
+            assert "HOT NEW RELEASE: The Odyssey" in parts["text/plain"]
+            assert not set(cids) & {"pick_poster", "pick_banner", "pick_logo", "hero_poster", "hero_banner", "hero_logo", f"poster_{MOVIE}"}
+            calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
+            assert any(call["path"] == f"/library/metadata/{MOVIE}/banner/4000" for call in calls)
+            assert not any("forbidden-art" in call["request_target"] or "9800" in call["request_target"] for call in calls)
+            assert not any(call["path"].startswith("/photo/") for call in calls), "Plex transcode could follow the redirect"
+            assert not any(call["query"].get("cmd") == "export_metadata" and call["query"].get("rating_key") == MOVIE
+                           for call in calls)
+        finally:
+            missing.unlink()
+
+        name = "odyssey-conflicting-identity"
+        missing.write_text(name, encoding="ascii")
+        try:
+            cids, parts = render(name, dict(movie, Enabled=False), mode="SendTest")
+            assert "HOT NEW RELEASE: The Odyssey" in parts["text/plain"]
+            assert not set(cids) & {"hero_poster", "hero_banner", "hero_logo"}
+            features = Features(parts["text/html"])
+            assert not features.tables
+            automatic, = (block for block in features.blocks
+                          if has_class(block["table"], "email-card") and "HOT NEW RELEASE" in "".join(block["text"]))
+            assert "The Odyssey" in "".join(automatic["text"])
+            assert not any(attr.get("alt") == "The Odyssey poster" for _, attr in automatic["elements"])
+            calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
+            path = f"/library/metadata/{MOVIE}"
+            assert any(call["path"] == path and call["query"].get("includeOptionalElements") == "Rating,Image"
+                       for call in calls), "The automatic hero did not verify Plex identity"
+            assert not any(call["path"].startswith(path + "/") for call in calls), "Artwork for an unverified item was queried"
+        finally:
+            missing.unlink()
+
     def assert_display_variants(movie):
         quiet_stacked = render("quiet-stacked", dict(movie, StackedBorderOpacity=0), scenario="quiet")
         assert "popcorn.gif" in quiet_stacked
@@ -415,6 +517,14 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         custom_tables = assert_pick_display(custom_border).tables
         assert all("rgba(179,109,241,0.6)" in table["table"]["style"] for table in custom_tables)
 
+        for name, color, expected in (
+            ("blank-stacked-border", "", "rgba(229,160,13,0.34)"),
+            ("invalid-stacked-border", "blue", "rgba(229,160,13,0.34)"),
+            ("saved-blue-stacked-border", "#72AEF7", "rgba(114,174,247,0.34)"),
+        ):
+            tables = assert_pick_display(render(name, dict(movie, StackedBorderColor=color))).tables
+            assert all(expected in inline_style(table["table"])["border"] for table in tables)
+
         missing.touch()
         try:
             fallback = render("unavailable", dict(movie, ShowAutomatic=False))
@@ -424,6 +534,9 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
 
     movie = choice(MOVIE, "movie", "10")
     show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
+    if hero_parity_only:
+        assert_current_hero_artwork(movie)
+        return
     if not smoke and not display_repair_only:
         assert_lookup_compatibility(movie)
     if lookup_repair_only:
@@ -438,8 +551,12 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         assert 'href="https://status.example.test/"' in stacked[card:first_pick]
     tables = (Features(stacked) if smoke else assert_pick_display(stacked)).tables
     assert len(tables) == 2, f"{engine}: both Pick variants are required (see {work})"
+    expected_stacked = "rgba(229,160,13,0.34)"
+    # Published-smoke also runs against older versions with the blue default.
+    if smoke and app_root is not None and base["PickOfTheWeek"].get("StackedBorderColor", "").lower() == "#72aef7":
+        expected_stacked = "rgba(114,174,247,0.34)"
     for table in tables:
-        assert "rgba(114,174,247,0.34)" in table["table"]["style"]
+        assert expected_stacked in table["table"]["style"]
         assert "94%" in table["text"] and "97%" in table["text"]
         assert "Watch <this> & enjoy." in table["text"] and "Second line." in table["text"]
         assert any(attr.get("class") == "pick-review" and "font-size:12px" in attr["style"]
@@ -473,6 +590,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         assert_pick_display(review_only, stars=0)
         assert_display_variants(movie)
         assert_artwork_parity(movie)
+        assert_current_hero_artwork(movie)
     if display_repair_only:
         return
 
@@ -572,6 +690,7 @@ def main():
     selection.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
     selection.add_argument("--lookup-repair-only", action="store_true", help="Run the Plex lookup compatibility scenarios")
     selection.add_argument("--display-repair-only", action="store_true", help="Run the focused Pick email layout and artwork scenarios")
+    selection.add_argument("--hero-parity-only", action="store_true", help="Compare The Odyssey and Street Fighter in captured SMTP")
     args = parser.parse_args()
 
     if args.app_root is not None:
@@ -604,7 +723,7 @@ def main():
         for engine in args.engine:
             run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive,
                        smoke=args.smoke, lookup_repair_only=args.lookup_repair_only,
-                       display_repair_only=args.display_repair_only,
+                       display_repair_only=args.display_repair_only, hero_parity_only=args.hero_parity_only,
                        app_root=args.app_root, legacy_card=args.legacy_card)
             print(f"[PASS] Pick of the Week: {engine}", flush=True)
         if args.keep:

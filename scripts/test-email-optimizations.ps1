@@ -22,6 +22,9 @@ try {
             Invoke-Expression (Load-Function $ast 'Get-OptionalStringProperty')
             Invoke-Expression (Load-Function $ast 'Set-DesignHeroBackdrop')
             Invoke-Expression (Load-Function $ast 'Get-DesignHeroAssets')
+            $pickPath = Join-Path (Split-Path -Parent (Join-Path $Root $relative)) 'Pick-Of-The-Week.ps1'
+            $pickAst = [Management.Automation.Language.Parser]::ParseFile($pickPath, [ref]$null, [ref]$null)
+            Invoke-Expression (Load-Function $pickAst 'Get-VerifiedAutomaticHeroPlexItem')
             Invoke-Expression (Load-Function $ast 'Write-TautWeeklyStructuredResult')
             # Execute every writer rather than matching source whitespace: the
             # Windows writer uses aligned assignments and must share schema 5.

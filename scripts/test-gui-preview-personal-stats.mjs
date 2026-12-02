@@ -238,6 +238,7 @@ const finishPreview = async () => {
 };
 assert.equal(editor.fields.find(({ name }) => name === "PickOfTheWeekEnabled").value, false);
 assert.equal(editor.fields.find(({ name }) => name === "PickOfTheWeekStack").value, true);
+assert.equal(editor.fields.find(({ name }) => name === "PickOfTheWeekStackedBorderColor").value, "#E5A00D");
 assert.equal(newsletterPick(normal), undefined);
 assert.equal((await pickSearch("9007199254740993")).data.items[0]?.ratingKey, "9007199254740993");
 assert.equal((await pickSearch("https://other.example.org/library/metadata/1042")).data.items.length, 0);
@@ -279,11 +280,11 @@ for (const id of previewIds) {
 
 let html = preview.html("demo-normal");
 let pick = newsletterPick(html);
-assert.ok(pick?.includes('border-color:rgba(114,174,247,0.34)'));
+assert.ok(pick?.includes('border-color:rgba(229,160,13,0.34)'));
 assert.ok(pick.includes("VIEWER’S PICK") && pick.includes("Keep this &lt;plain&gt;.<br>Another line."));
 assert.match(html, /<div class="feature-caption"><img src="media\/pick-clapper\.gif" alt=""><span class="hero-kicker">VIEWER’S PICK<\/span><\/div><section class="panel hero pick-of-the-week"/);
 assert.ok(!pick.includes('class="feature-caption"'), "mobile pick caption must be outside the card");
-assert.ok(pick.includes('border-top-color:rgba(114,174,247,0.34)'));
+assert.ok(pick.includes('border-top-color:rgba(229,160,13,0.34)'));
 assert.ok(pick.includes("Rotten Tomatoes critic score") && pick.includes("Rotten Tomatoes audience score"));
 assert.equal(occurrences(pick, 'src="media/pick-star.gif"'), 4);
 assert.equal(occurrences(pick, "☆"), 1);
@@ -304,6 +305,14 @@ for (const id of previewIds) {
   assert.ok(generated.includes("Hey Avery Stone,"), `${id} retained the previous recipient`);
   assert.ok(!newsletterPick(generated)?.includes('alt="Watched"'), `${id} transferred the previous recipient's watched evidence`);
 }
+for (const value of ["", "bad-color"]) {
+  setPickField("StackedBorderColor", { value });
+  pick = newsletterPick(preview.html("demo-normal"));
+  assert.ok(pick.includes("border-color:rgba(229,160,13,0.34)") && pick.includes("border-top-color:rgba(229,160,13,0.34)"));
+}
+setPickField("StackedBorderColor", { value: "#72aef7" });
+pick = newsletterPick(preview.html("demo-normal"));
+assert.ok(pick.includes("border-color:rgba(114,174,247,0.34)") && pick.includes("border-top-color:rgba(114,174,247,0.34)"));
 setPickField("StackedBorderColor", { value: "#bfa1fb" });
 setPickField("StackedBorderOpacity", { value: "61" });
 pick = newsletterPick(preview.html("demo-normal"));
@@ -338,6 +347,13 @@ assert.equal(newsletterPick(html), undefined);
 assert.ok(html.includes('<section class="panel hero"'));
 assert.equal((await api("/api/v1/pick/selection")).data.item, null);
 assert.equal((await savePick(null)).data.editor.fields.find(({ name }) => name === "PickOfTheWeekSelection").value, null);
+
+const pickBorderColor = "PickOfTheWeekStackedBorderColor";
+for (const [submitted, expected] of [["#72aef7", "#72aef7"], ["#bfa1fb", "#bfa1fb"], [" ", "#E5A00D"]]) {
+  const response = await api("/api/v1/config", "PUT", { values: { [pickBorderColor]: submitted } });
+  assert.equal(response.status, 200);
+  assert.equal((await api("/api/v1/config/editor")).data.fields.find(({ name }) => name === pickBorderColor).value, expected);
+}
 
 console.log("[PASS] GUI demo lookup, exact identity, saved and cleared picks, layered and solo borders, per-viewer watched marks, both rating providers, and unavailable fallback.");
 

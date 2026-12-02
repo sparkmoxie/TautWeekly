@@ -5122,7 +5122,7 @@ function Get-DesignLogoVisualScore {
 }
 
 function Get-DesignBestClearLogoAsset {
-    param([string]$RatingKey, [object]$PickConnection = $null)
+    param([string]$RatingKey, [object]$PickConnection = $null, [string]$FilePrefix = '')
 
     $result = [PSCustomObject]@{
         LogoSrc       = ""
@@ -5138,7 +5138,6 @@ function Get-DesignBestClearLogoAsset {
     }
 
     $safeKey = Get-SafeFilePart $RatingKey
-    $filePrefix = if ($null -ne $PickConnection) { 'pick_' } else { '' }
     $diagPath = Join-Path $DesignMediaDir ("clearlogos_probe_" + $safeKey + ".json")
     $rawPath = Join-Path $DesignMediaDir ("clearlogos_raw_" + $safeKey + ".xml")
 
@@ -5198,8 +5197,10 @@ function Get-DesignBestClearLogoAsset {
 
             if (-not [string]::IsNullOrWhiteSpace($logoPath)) {
                 if ($null -ne $PickConnection) {
-                    # Keep the same contrast ranking, using only local Plex images.
-                    $candidateRel = Save-PickPlexImage -Connection $PickConnection -Path $logoPath -RatingKey $RatingKey -OutputName $candidateName
+                    $logoPath = Resolve-PickPlexArtworkPath -Path $logoPath -RatingKey $RatingKey -Field 'clearLogo'
+                    if ($logoPath) {
+                        $candidateRel = Save-PickPlexImage -Connection $PickConnection -Path $logoPath -OutputName $candidateName -RequirePng
+                    }
                 }
                 else {
                     $candidateRel = Get-DesignPlexAsset -Url $logoPath -OutputName $candidateName
@@ -5210,7 +5211,7 @@ function Get-DesignBestClearLogoAsset {
                 ""
             }
             else {
-                Join-Path $DesignMediaDir $candidateName
+                Join-Path $DesignMediaDir ([IO.Path]::GetFileName($candidateRel))
             }
 
             if (-not [string]::IsNullOrWhiteSpace($localPath)) {
@@ -5300,6 +5301,12 @@ function Get-DesignBestClearLogoAsset {
 
         $finalName = $filePrefix + "logo_" + $safeKey + ".png"
         $finalPath = Join-Path $DesignMediaDir $finalName
+
+        if ($null -ne $PickConnection) {
+            [IO.File]::Copy($chosen.LocalPath, $finalPath, $true)
+            $result.LogoSrc = 'media/' + $finalName
+            return $result
+        }
 
         $converted = $false
         $convert = Get-ImageMagickTool -Name "convert"
@@ -7067,7 +7074,7 @@ function Get-DesignLogoFromExporter {
 }
 
 function Set-DesignHeroBackdrop {
-    param([object]$Assets, [string]$RatingKey, [string[]]$Banners, [string[]]$Art, [object]$PickConnection)
+    param([object]$Assets, [string]$RatingKey, [string[]]$Banners, [string[]]$Art)
 
     $safeKey = Get-SafeFilePart $RatingKey
     foreach ($source in @(
@@ -7076,13 +7083,8 @@ function Set-DesignHeroBackdrop {
     )) {
         foreach ($path in $source.Paths) {
             if ([string]::IsNullOrWhiteSpace($path)) { continue }
-            $asset = if ($null -eq $PickConnection) {
-                Get-DesignPmsImage -ImagePath $path -RatingKey $RatingKey -OutputName ($source.Prefix + $safeKey + '.jpg') `
-                    -Fallback 'art' -Width 1200 -Height $source.Height -Format 'jpg'
-            } else {
-                Save-PickPlexImage -Connection $PickConnection -Path $path -RatingKey $RatingKey `
-                    -OutputName "pick_banner_$safeKey.jpg" -Width 1200 -Height $source.Height
-            }
+            $asset = Get-DesignPmsImage -ImagePath $path -RatingKey $RatingKey -OutputName ($source.Prefix + $safeKey + '.jpg') `
+                -Fallback 'art' -Width 1200 -Height $source.Height -Format 'jpg'
             if ($asset) {
                 $Assets.BannerSrc = $asset
                 if ($source.Prefix -eq 'art_') { $Assets.ArtSrc = $asset }
@@ -7093,13 +7095,14 @@ function Set-DesignHeroBackdrop {
 }
 
 function Get-DesignHeroAssets {
-    param([object]$HotRelease, [object]$PickConnection, [object]$PickSelection, [Xml.XmlElement]$PickMetadata)
+    param([object]$HotRelease, [object]$PickConnection, [Xml.XmlElement]$PickMetadata)
 
     $result = [PSCustomObject]@{
         PosterSrc    = ""
         BannerSrc    = ""
         ArtSrc       = ""
         LogoSrc      = ""
+        AllowLegacyPoster = $true
         SuppressLogoFallback = $false
         MetadataFile = ""
         DiagnosticFile = ""
@@ -7113,50 +7116,42 @@ function Get-DesignHeroAssets {
     }
     if ([string]::IsNullOrWhiteSpace($ratingKey)) { return $result }
 
+    if ($null -ne $PickConnection) {
+        Set-VerifiedPlexHeroAssets -Assets $result -Connection $PickConnection -RatingKey $ratingKey `
+            -Metadata $PickMetadata -FilePrefix 'pick_'
+        return $result
+    }
+
     $tautMeta = $null
     try {
         $tautMeta = Invoke-TautulliApi -Command "get_metadata" -Parameters @{ rating_key = $ratingKey }
-        if ($null -eq $PickConnection) {
-            $metaName = "metadata_" + (Get-SafeFilePart $ratingKey) + ".json"
-            $tautMeta | ConvertTo-Json -Depth 15 | Set-Content -Path (Join-Path $DesignMediaDir $metaName) -Encoding UTF8
-            $result.MetadataFile = "media/" + $metaName
-        }
+        $metaName = "metadata_" + (Get-SafeFilePart $ratingKey) + ".json"
+        $tautMeta | ConvertTo-Json -Depth 15 | Set-Content -Path (Join-Path $DesignMediaDir $metaName) -Encoding UTF8
+        $result.MetadataFile = "media/" + $metaName
     }
     catch {
         Write-Log 'TautWeekly for Plex hero metadata lookup failed.' 'WARN'
     }
 
+    $current = Get-VerifiedAutomaticHeroPlexItem -Item $HotRelease.Item -RatingKey $ratingKey -TautulliMetadata $tautMeta
+    if ($null -ne $current) {
+        $result.AllowLegacyPoster = $false
+        if (-not $current.Rejected) {
+            Set-VerifiedPlexHeroAssets -Assets $result -Connection $current.Connection -RatingKey $ratingKey `
+                -Metadata $current.Metadata -FilePrefix 'hero_'
+        }
+        return $result
+    }
+
     $banners = @(Get-OptionalStringProperty -InputObject $tautMeta -Name 'banner')
     $art = @(Get-OptionalStringProperty -InputObject $tautMeta -Name 'art')
-    if ($null -ne $PickConnection) {
-        # Use Tautulli's artwork hints only for the verified item. All artwork
-        # requests travel through the pinned Plex connection and path checks.
-        $guid = Get-OptionalStringProperty -InputObject $tautMeta -Name 'guid'
-        $section = Get-OptionalStringProperty -InputObject $tautMeta -Name 'section_id'
-        if ((Get-OptionalStringProperty -InputObject $tautMeta -Name 'rating_key') -cne $ratingKey -or
-            (Get-OptionalStringProperty -InputObject $tautMeta -Name 'media_type') -cne $PickSelection.Type -or
-            ($guid -cne '' -and $guid -cne $PickSelection.Guid) -or
-            ($section -cne '' -and $section -cne $PickSelection.SectionId)) {
-            $tautMeta = $null
-        }
-        $thumb = Get-OptionalStringProperty -InputObject $tautMeta -Name 'thumb'
-        foreach ($path in @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'thumb' -Hint $thumb)) {
-            $result.PosterSrc = Save-PickPlexImage -Connection $PickConnection -Path $path -RatingKey $ratingKey `
-                -OutputName "pick_poster_$ratingKey.jpg" -Width 300 -Height 450
-            if ($result.PosterSrc) { break }
-        }
-        $banners = @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'banner' `
-            -Hint (Get-OptionalStringProperty -InputObject $tautMeta -Name 'banner'))
-        $art = @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field 'art' `
-            -Hint (Get-OptionalStringProperty -InputObject $tautMeta -Name 'art'))
-    }
-    Set-DesignHeroBackdrop -Assets $result -RatingKey $ratingKey -Banners $banners -Art $art -PickConnection $PickConnection
+    Set-DesignHeroBackdrop -Assets $result -RatingKey $ratingKey -Banners $banners -Art $art
 
     # Plex may select a clearLogo that works on its own artwork but becomes
     # unreadable on TautWeekly for Plex's #181818 hero card. Evaluate every available
     # clearLogo and choose the brightest/highest-contrast variant for email.
     try {
-        $logoSelection = Get-DesignBestClearLogoAsset -RatingKey $ratingKey -PickConnection $PickConnection
+        $logoSelection = Get-DesignBestClearLogoAsset -RatingKey $ratingKey
         $result.LogoSrc = [string]$logoSelection.LogoSrc
         $result.SuppressLogoFallback = $false
 
@@ -7166,13 +7161,6 @@ function Get-DesignHeroAssets {
     }
     catch {
         Write-Log "TautWeekly for Plex email-aware /clearLogos lookup failed: $($_.Exception.Message)" "WARN"
-    }
-
-    if ($null -ne $PickConnection) {
-        if (-not $result.LogoSrc) {
-            $result.LogoSrc = Get-PickPlexLogoFallback -Connection $PickConnection -Metadata $PickMetadata -RatingKey $ratingKey
-        }
-        return $result
     }
 
     # Secondary direct Plex metadata/image-array fallback.
@@ -9081,7 +9069,13 @@ $tvCards
     $hotBlock = ""
     if ($showAutomatic) {
         $hotItem = $HotRelease.Item
-        $posterSrc = Get-ImageSource -RatingKey ([string]$hotItem.PosterRatingKey) -PosterAssets $PosterAssets -ImageMode $ImageMode
+        $posterSrc = if ($null -ne $designHero -and -not $designHero.AllowLegacyPoster) {
+            if ($designHero.PosterSrc) {
+                if ($ImageMode -eq 'Email') { 'cid:hero_poster' } else { $designHero.PosterSrc }
+            } else { '' }
+        } else {
+            Get-ImageSource -RatingKey ([string]$hotItem.PosterRatingKey) -PosterAssets $PosterAssets -ImageMode $ImageMode
+        }
         $playCount = Safe-Int $HotRelease.Plays
         $playWord = if ($playCount -eq 1) { "play" } else { "plays" }
         $hotStatus = if ($trendingHeroMode) {
@@ -10155,11 +10149,18 @@ function Send-NewsletterMail {
             }
         }
         if ($null -ne $HeroAssets) {
+            if ($HeroAssets.PosterSrc) {
+                $heroLinkedAssets.Add(@{
+                    RelativePath = $HeroAssets.PosterSrc
+                    Cid = 'hero_poster'
+                    MediaType = Get-PickImageMediaType $HeroAssets.PosterSrc
+                })
+            }
             if (-not [string]::IsNullOrWhiteSpace([string]$HeroAssets.BannerSrc)) {
                 $heroLinkedAssets.Add([PSCustomObject]@{
                     RelativePath = [string]$HeroAssets.BannerSrc
                     Cid = "hero_banner"
-                    MediaType = "image/jpeg"
+                    MediaType = Get-PickImageMediaType $HeroAssets.BannerSrc
                 })
             }
 
