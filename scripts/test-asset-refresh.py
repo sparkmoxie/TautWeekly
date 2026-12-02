@@ -177,11 +177,12 @@ class AssetRefreshTests(unittest.TestCase):
 
     def test_real_bundle_all_files_and_maintained_runtime_wiring(self):
         source = ROOT / "platforms/nas-docker/app/assets-default"
+        bundled = {path.name: path.read_bytes() for path in source.iterdir()}
+        self.assertTrue({"pick-clapper.gif", "pick-star.gif"} <= bundled.keys())
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(refresh.refresh_assets(source, self.data), 61)
-        for path in source.iterdir():
-            self.assertEqual((self.data / "assets" / path.name).read_bytes(), path.read_bytes())
-            self.assertEqual((self.data / "output/assets" / path.name).read_bytes(), path.read_bytes())
+            self.assertEqual(refresh.refresh_assets(source, self.data), len(bundled))
+        for destination in (self.data / "assets", self.data / "output/assets"):
+            self.assertEqual({path.name: path.read_bytes() for path in destination.iterdir()}, bundled)
         canonical = (source.parent / "refresh-assets.py").read_bytes()
         for platform in ("nas-docker", "mac-docker"):
             app = ROOT / "platforms" / platform / "app"
