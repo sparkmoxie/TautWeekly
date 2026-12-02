@@ -25,6 +25,10 @@ exclusions still apply; TestEmail remains isolated. See the
 - FreeBSD Linux emulation and Podman; the installer enables both.
 - ocijail 0.5.0 or newer. The service enables memory locking for its own jail
   so PowerShell can start.
+- Podman host networking with the `cni-rdr` PF anchors and
+  `net.pf.filter_local=1`. Set this before starting PF so host-loopback
+  forwarding is active. Follow the
+  [FreeBSD container networking guide](https://docs.freebsd.org/en/books/handbook/containers/).
 - Network access from the Podman container to Plex is recommended for complete
   ratings, backgrounds, and selected logos.
 
@@ -421,8 +425,11 @@ to recover Manager access.
   to isolate Linux-container support from TautWeekly.
 - Service remains stopped: run `sudo service tautweekly status` and
   `sudo podman logs tautweekly`.
-- Manager is unreachable: retain the localhost bind and use the SSH tunnel
-  above; confirm `sockstat -4 -l | grep 8787`.
+- Manager is unreachable: confirm `podman port tautweekly 8080/tcp` reports
+  `127.0.0.1:8787`, then check `curl -fsS http://127.0.0.1:8787/health/live`
+  from the FreeBSD host. If the port mapping exists and the request times out,
+  check both `cni-rdr` PF anchors and whether local redirection was enabled
+  before PF started.
 - Pairing is requested after an update or browser reset: run
   `sudo tautweekly manager-bootstrap`; do not search logs for the token.
 - Permission error: restore the numeric owner with
