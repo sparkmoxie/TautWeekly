@@ -10189,8 +10189,8 @@ function Send-NewsletterMail {
         $heroLinkedAssets = New-Object System.Collections.Generic.List[object]
         if ($null -ne $Pick) {
             foreach ($asset in @(
-                @{ RelativePath = $Pick.Art.PosterSrc; Cid = 'pick_poster'; MediaType = 'image/jpeg' },
-                @{ RelativePath = $Pick.Art.BannerSrc; Cid = 'pick_banner'; MediaType = 'image/jpeg' },
+                @{ RelativePath = $Pick.Art.PosterSrc; Cid = 'pick_poster'; MediaType = (Get-PickImageMediaType $Pick.Art.PosterSrc) },
+                @{ RelativePath = $Pick.Art.BannerSrc; Cid = 'pick_banner'; MediaType = (Get-PickImageMediaType $Pick.Art.BannerSrc) },
                 @{ RelativePath = $Pick.Art.LogoSrc; Cid = 'pick_logo'; MediaType = 'image/png' }
             )) {
                 if ($asset.RelativePath -ne '') { $heroLinkedAssets.Add($asset) }

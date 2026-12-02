@@ -102,7 +102,7 @@ def get_media_parts(path):
 
 
 def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive,
-               *, smoke=False, app_root=None, legacy_card=False):
+               *, smoke=False, lookup_repair_only=False, app_root=None, legacy_card=False):
     relative, program, container = ENGINES[engine]
     executable = shutil.which(program)
     if executable is None:
@@ -188,6 +188,22 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             assert len(pick_requests) == 3, "The renderer did not recheck the pick before the second delivery"
         if name == "cross-item-art":
             assert not any("9800" in call["request_target"] for call in calls), "Plex gave artwork for a different item"
+        scoped_lookup = [
+            call for call in calls
+            if call["path"].startswith("/library/sections/") and call["path"].endswith("/all")
+        ]
+        if name in {
+            "exact-section-absent", "exact-guid-absent", "scoped-identity-conflict",
+            "scoped-title-conflict", "scoped-incomplete", "scoped-incomplete-header",
+        }:
+            assert scoped_lookup, f"{name}: no live library proof requested"
+            for call in scoped_lookup:
+                assert call["path"] == "/library/sections/10/all"
+                assert call["query"]["title"] == "The Odyssey" and call["query"]["type"] == "1"
+                assert call["plex_container_start"] == "0" and call["plex_container_size"] == "12"
+                assert call["has_plex_token"] and call["host"].startswith("localhost:")
+        elif name in {"exact-section-conflict", "exact-section-key"}:
+            assert not scoped_lookup, f"{name}: exact section evidence was ignored"
         if mode == "SendTestAll":
             captured = []
             for path in sorted(set(mail_archive.glob("*.eml")) - prior_mail):
@@ -219,8 +235,42 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         assert plain_card in parts["text/plain"]
         assert "border:1px solid #2b2b2b;" in automatic_border(parts["text/html"], clapper_mode=True)
 
+    def assert_lookup_compatibility(movie):
+        cases = (
+            ("exact-section-key", True),
+            ("exact-section-absent", True),
+            ("exact-guid-absent", True),
+            ("exact-section-conflict", False),
+            ("scoped-identity-conflict", False),
+            ("scoped-title-conflict", False),
+            ("scoped-incomplete", False),
+            ("scoped-incomplete-header", False),
+        )
+        for name, expected_pick in cases:
+            missing.write_text(name, encoding="ascii")
+            try:
+                html = render(name, movie)
+                assert len(Features(html).tables) == (2 if expected_pick else 0), f"{engine}/{name}: wrong pick state"
+                assert "HOT NEW RELEASE" in html
+            finally:
+                missing.unlink()
+
+        missing.write_text("png-pick-artwork", encoding="ascii")
+        try:
+            cids, parts = render("png-pick-artwork", movie, mode="SendTest")
+            for cid in ("pick_poster", "pick_banner"):
+                assert cids[cid].get_content_type() == "image/png"
+                assert cids[cid].get_payload(decode=True).startswith(b"\x89PNG\r\n\x1a\n")
+                assert f'src="cid:{cid}"' in parts["text/html"]
+        finally:
+            missing.unlink()
+
     movie = choice(MOVIE, "movie", "10")
     show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
+    if not smoke:
+        assert_lookup_compatibility(movie)
+    if lookup_repair_only:
+        return
     stacked = render("stacked", movie)
     card = stacked.index('class="email-card custom-text-card"')
     first_pick = stacked.index("pick-of-the-week", card)
@@ -366,7 +416,9 @@ def main():
     parser.add_argument("--app-root", type=Path, help="Verify an extracted package payload for one engine")
     parser.add_argument("--legacy-card", action="store_true", help="Use the plain custom-card format supported by older releases")
     parser.add_argument("--keep", type=Path, help="Retain fixture artifacts in a new or empty directory")
-    parser.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--smoke", action="store_true", help=argparse.SUPPRESS)
+    selection.add_argument("--lookup-repair-only", action="store_true", help="Run the Plex lookup compatibility scenarios")
     args = parser.parse_args()
 
     if args.app_root is not None:
@@ -398,7 +450,8 @@ def main():
         smtp_port = int(smtp.rsplit(":", 1)[-1])
         for engine in args.engine:
             run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive,
-                       smoke=args.smoke, app_root=args.app_root, legacy_card=args.legacy_card)
+                       smoke=args.smoke, lookup_repair_only=args.lookup_repair_only,
+                       app_root=args.app_root, legacy_card=args.legacy_card)
             print(f"[PASS] Pick of the Week: {engine}", flush=True)
         if args.keep:
             print(f"Fixture artifacts: {work}", flush=True)

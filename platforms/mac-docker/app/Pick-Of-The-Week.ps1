@@ -30,8 +30,18 @@
     catch { return }
 }
 
+function Get-PickPlexPagingValue {
+    param([object]$Headers, [string]$Name)
+
+    [Collections.Generic.IEnumerable[string]]$values = $null
+    if (-not $Headers.TryGetValues($Name, [ref]$values)) { return '' }
+    $entries = @($values)
+    if ($entries.Count -ne 1 -or $entries[0] -cnotmatch '\A[0-9]+\z') { return '?' }
+    return $entries[0]
+}
+
 function Invoke-PickPlexRequest {
-    param([object]$Connection, [string]$Path, [string]$Accept, [int]$MaximumBytes = 1MB)
+    param([object]$Connection, [string]$Path, [string]$Accept, [int]$MaximumBytes = 1MB, [hashtable]$Paging)
 
     Add-Type -AssemblyName System.Net.Http
     $deadline = [Diagnostics.Stopwatch]::StartNew()
@@ -51,6 +61,10 @@ function Invoke-PickPlexRequest {
         try {
             $client.DefaultRequestHeaders.Accept.ParseAdd($Accept)
             $client.DefaultRequestHeaders.Add('X-Plex-Token', [string](Get-DesignPlexContext).Token)
+            if ($null -ne $Paging) {
+                $client.DefaultRequestHeaders.Add('X-Plex-Container-Start', '0')
+                $client.DefaultRequestHeaders.Add('X-Plex-Container-Size', [string]$Paging.Size)
+            }
             # Connect to the checked numeric address so the client cannot repeat
             # DNS lookup. On both .NET engines, Host also supplies the name for
             # HTTPS SNI and certificate validation.
@@ -59,6 +73,10 @@ function Invoke-PickPlexRequest {
             $target.Host = $address.ToString()
             $response = $client.GetAsync($target.Uri, [Net.Http.HttpCompletionOption]::ResponseContentRead).GetAwaiter().GetResult()
             if ([int]$response.StatusCode -ne 200) { return }
+            if ($null -ne $Paging) {
+                $Paging.Start = Get-PickPlexPagingValue $response.Headers 'X-Plex-Container-Start'
+                $Paging.Total = Get-PickPlexPagingValue $response.Headers 'X-Plex-Container-Total-Size'
+            }
             $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
             if ($bytes.Length -gt 0) { return ,$bytes }
             return
@@ -87,9 +105,9 @@ function ConvertTo-PickPlexXml {
 }
 
 function Get-PickPlexXml {
-    param([object]$Connection, [string]$Path)
+    param([object]$Connection, [string]$Path, [hashtable]$Paging)
 
-    $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $Path -Accept 'application/xml'
+    $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $Path -Accept 'application/xml' -Paging $Paging
     if ($null -eq $bytes) { return }
     return (ConvertTo-PickPlexXml -Content ([Text.Encoding]::UTF8.GetString($bytes)))
 }
@@ -110,6 +128,57 @@ function Get-PickPlexIdentity {
     return (Get-OptionalStringProperty -InputObject $container -Name 'machineIdentifier')
 }
 
+function Get-PickPlexSectionClaim {
+    param([Xml.XmlElement]$Container, [Xml.XmlElement]$Item, [string]$SectionId)
+
+    $verified = $false
+    foreach ($node in @($Container, $Item)) {
+        $id = $node.GetAttribute('librarySectionID')
+        $key = $node.GetAttribute('librarySectionKey')
+        if (($id -cne '' -and $id -cne $SectionId) -or
+            ($key -cne '' -and $key -cne ('/library/sections/' + $SectionId))) { return }
+        $verified = $verified -or $id -cne '' -or $key -cne ''
+    }
+    return $verified
+}
+
+function Test-PickPlexScopedMetadata {
+    param([object]$Connection, [object]$Selection, [string]$Title)
+
+    # Search only the saved, already verified library. The current exact
+    # item's title narrows the request but cannot establish its identity.
+    $Title = $Title.Trim()
+    if ($Title.Length -gt 240) { return $false }
+    $type = if ($Selection.Type -ceq 'movie') { 1 } else { 2 }
+    $path = '/library/sections/{0}/all?type={1}&title={2}' -f $Selection.SectionId, $type, [Uri]::EscapeDataString($Title)
+    $paging = @{ Size = 12 }
+    $xml = Get-PickPlexXml -Connection $Connection -Path $path -Paging $paging
+    if ($null -eq $xml -or -not $paging.ContainsKey('Start') -or
+        $xml.DocumentElement.Name -cne 'MediaContainer') { return $false }
+
+    $container = $xml.DocumentElement
+    $rows = @($container.SelectNodes('./Video | ./Directory'))
+    if ($rows.Count -gt $paging.Size -or $paging.Start -notin @('', '0') -or
+        $container.GetAttribute('offset') -notin @('', '0')) {
+        return $false
+    }
+    $reportedTotals = @(@($container.GetAttribute('totalSize'), $paging.Total) | Where-Object { $_ -cne '' })
+    if ($reportedTotals.Count -eq 0 -and $rows.Count -eq $paging.Size) { return $false }
+    foreach ($value in $reportedTotals) {
+        [int]$total = 0
+        if (-not [int]::TryParse($value, [ref]$total) -or $total -ne $rows.Count) { return $false }
+    }
+    $matchesByKey = @($rows | Where-Object { $_.GetAttribute('ratingKey') -ceq $Selection.RatingKey })
+    if ($matchesByKey.Count -ne 1) { return $false }
+
+    $row = $matchesByKey[0]
+    return ($null -ne (Get-PickPlexSectionClaim -Container $container -Item $row -SectionId $Selection.SectionId) -and
+        $row.GetAttribute('type') -ceq $Selection.Type -and
+        $row.GetAttribute('guid') -ceq $Selection.Guid -and
+        $row.GetAttribute('title').Trim() -ieq $Title -and
+        $row.GetAttribute('deletedAt') -in @('', '0'))
+}
+
 function Get-PickPlexMetadata {
     param([object]$Connection, [object]$Selection, [switch]$IncludeDetails)
 
@@ -123,27 +192,66 @@ function Get-PickPlexMetadata {
     if ($rows.Count -ne 1) { return }
 
     $row = $rows[0]
-    $section = $row.GetAttribute('librarySectionID')
-    $parentSection = $container.GetAttribute('librarySectionID')
-    if ($section -eq '') { $section = $parentSection }
-    if ($section -cne $Selection.SectionId -or
-        ($parentSection -ne '' -and $parentSection -cne $section) -or
-        $row.GetAttribute('ratingKey') -cne $Selection.RatingKey -or
+    $title = $row.GetAttribute('title')
+    $guid = $row.GetAttribute('guid')
+    $section = Get-PickPlexSectionClaim -Container $container -Item $row -SectionId $Selection.SectionId
+    if ($null -eq $section -or $row.GetAttribute('ratingKey') -cne $Selection.RatingKey -or
         $row.GetAttribute('type') -cne $Selection.Type -or
         ($row.GetAttribute('deletedAt') -notin @('', '0')) -or
-        $row.GetAttribute('guid') -cne $Selection.Guid -or
-        [string]::IsNullOrWhiteSpace($row.GetAttribute('title'))) {
+        ($guid -cne '' -and $guid -cne $Selection.Guid) -or
+        [string]::IsNullOrWhiteSpace($title)) {
         return
     }
+    if ((-not $section -or $guid -ceq '') -and
+        -not (Test-PickPlexScopedMetadata -Connection $Connection -Selection $Selection -Title $title)) { return }
 
     if (-not $IncludeDetails) { return $true }
     return ,$row
 }
 
+function Get-PickRasterExtension {
+    param([AllowNull()][byte[]]$Bytes)
+
+    if ($null -eq $Bytes -or $Bytes.Length -lt 8) { return '' }
+    if ($Bytes[0] -eq 255 -and $Bytes[1] -eq 216 -and $Bytes[2] -eq 255) { return '.jpg' }
+    if ([BitConverter]::ToString($Bytes, 0, 8) -ceq '89-50-4E-47-0D-0A-1A-0A') { return '.png' }
+    return ''
+}
+
+function Get-PickImageMediaType {
+    param([string]$Path)
+
+    if ([IO.Path]::GetExtension($Path) -ceq '.png') { return 'image/png' }
+    return 'image/jpeg'
+}
+
+function Get-PickPlexArtworkPath {
+    param([Xml.XmlElement]$Metadata, [string]$RatingKey, [switch]$Backdrop)
+
+    $prefix = '/library/metadata/' + $RatingKey + '/'
+    $fields = if ($Backdrop) { @('banner', 'art') } else { @('thumb') }
+    $imageType = if ($Backdrop) { 'background' } else { 'coverPoster' }
+    $allowedPath = '\A' + [regex]::Escape($prefix) + '(?:' + ($fields -join '|') + ')(?:/[0-9]{1,32})?\z'
+    foreach ($field in $fields) {
+        $path = $Metadata.GetAttribute($field)
+        if ($path -cmatch $allowedPath) { return $path }
+        if ($path -match '\A/library/metadata/([^/]+)(?:/|$)' -and $Matches[1] -cne $RatingKey) { return '' }
+    }
+    foreach ($image in $Metadata.SelectNodes('./Image')) {
+        $path = $image.GetAttribute('url')
+        if ($image.GetAttribute('type') -ceq $imageType -and $path -cmatch $allowedPath) { return $path }
+    }
+    # A verified item can ask PMS for its default poster directly. Never
+    # request provider URLs or unrelated metadata paths supplied as artwork.
+    if (-not $Backdrop) { return ($prefix + 'thumb') }
+    return ''
+}
+
 function Save-PickPlexImage {
     param([object]$Connection, [string]$Path, [string]$OutputName, [string]$RatingKey, [int]$Width, [int]$Height)
 
-    # Only current, local Plex artwork enters this card.
+    # Only current, local Plex artwork enters this card. ClearLogo candidates
+    # can also use safe server-relative provider routes.
     if ($Path -notmatch '^/(?!/)[A-Za-z0-9_:/.-]+$' -or $Path -match '(^|/)\.\.?(?:/|$)') { return '' }
     if ($Path -match '\A/library/metadata/([^/]+)(?:/|$)' -and $Matches[1] -cne $RatingKey) { return '' }
 
@@ -152,14 +260,13 @@ function Save-PickPlexImage {
         $transcode = '/photo/:/transcode?width={0}&height={1}&minSize=1&format=jpeg&url={2}' -f $Width, $Height, [Uri]::EscapeDataString($Path)
         $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $transcode -Accept 'image/jpeg' -MaximumBytes 8MB
     }
-    if ($null -eq $bytes) {
+    $extension = Get-PickRasterExtension $bytes
+    if ($extension -eq '') {
         $bytes = Invoke-PickPlexRequest -Connection $Connection -Path $Path -Accept 'image/*' -MaximumBytes 8MB
+        $extension = Get-PickRasterExtension $bytes
     }
-    if ($null -eq $bytes -or $bytes.Length -lt 4) { return '' }
-
-    $isJpeg = $bytes[0] -eq 255 -and $bytes[1] -eq 216 -and $bytes[2] -eq 255
-    $isPng = $bytes[0] -eq 137 -and $bytes[1] -eq 80 -and $bytes[2] -eq 78 -and $bytes[3] -eq 71
-    if (-not $isJpeg -and ($Width -gt 0 -or -not $isPng)) { return '' }
+    if ($extension -eq '') { return '' }
+    if ($Width -gt 0) { $OutputName = [IO.Path]::ChangeExtension($OutputName, $extension) }
 
     [IO.File]::WriteAllBytes((Join-Path $DesignMediaDir $OutputName), $bytes)
     return ('media/' + $OutputName)
@@ -283,9 +390,9 @@ function Initialize-PickOfTheWeek {
         }
 
         $key = $selection.RatingKey
-        $poster = Save-PickPlexImage -Connection $connection -Path ($metadata.GetAttribute('thumb')) -RatingKey $key -OutputName "pick_poster_$key.jpg" -Width 360 -Height 540
-        $backdrop = $metadata.GetAttribute('banner')
-        if ($backdrop -eq '') { $backdrop = $metadata.GetAttribute('art') }
+        $posterPath = Get-PickPlexArtworkPath -Metadata $metadata -RatingKey $key
+        $poster = Save-PickPlexImage -Connection $connection -Path $posterPath -RatingKey $key -OutputName "pick_poster_$key.jpg" -Width 360 -Height 540
+        $backdrop = Get-PickPlexArtworkPath -Metadata $metadata -RatingKey $key -Backdrop
         $banner = Save-PickPlexImage -Connection $connection -Path $backdrop -RatingKey $key -OutputName "pick_banner_$key.jpg" -Width 1200 -Height 420
         $logo = (Get-DesignBestClearLogoAsset -RatingKey $key -PickConnection $connection).LogoSrc
         $pick | Add-Member -NotePropertyMembers @{

@@ -991,28 +991,38 @@ func plexRequest(ctx context.Context, client *http.Client, endpoint *url.URL, to
 }
 
 func requestPlexResource(ctx context.Context, client *http.Client, endpoint *url.URL, token, accept string) ([]byte, error) {
+	body, _, err := requestPlexPage(ctx, client, endpoint, token, accept, 0)
+	return body, err
+}
+
+func requestPlexPage(ctx context.Context, client *http.Client, endpoint *url.URL, token, accept string, pageSize int) ([]byte, http.Header, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return nil, errIntegrationResponse
+		return nil, nil, errIntegrationResponse
 	}
 	request.Header.Set("Accept", accept)
 	request.Header.Set("X-Plex-Token", token)
 	request.Header.Set("X-Plex-Client-Identifier", "TautWeekly-Manager")
+	if pageSize > 0 {
+		request.Header.Set("X-Plex-Container-Start", "0")
+		request.Header.Set("X-Plex-Container-Size", strconv.Itoa(pageSize))
+	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, classifyIntegrationTransportError(err)
+		return nil, nil, classifyIntegrationTransportError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("authentication rejected: HTTP %d", response.StatusCode)
+			return nil, nil, fmt.Errorf("authentication rejected: HTTP %d", response.StatusCode)
 		}
 		if response.StatusCode == http.StatusNotFound {
-			return nil, errPlexNotFound
+			return nil, nil, errPlexNotFound
 		}
-		return nil, fmt.Errorf("unexpected HTTP status: %d", response.StatusCode)
+		return nil, nil, fmt.Errorf("unexpected HTTP status: %d", response.StatusCode)
 	}
-	return readLimitedIntegrationBody(response.Body)
+	body, err := readLimitedIntegrationBody(response.Body)
+	return body, response.Header, err
 }
 
 func newLANOnlyHTTPClient() *http.Client {
