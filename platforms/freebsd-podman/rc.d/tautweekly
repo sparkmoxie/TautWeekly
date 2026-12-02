@@ -58,9 +58,11 @@ tautweekly_start()
     install -d -m 0700 -o "$TAUTWEEKLY_PUID" -g "$TAUTWEEKLY_PGID" "$TAUTWEEKLY_DATA_DIR"
     install -d -m 0700 -o root -g wheel "$TAUTWEEKLY_TAILSCALE_STATE_DIR"
     "$PODMAN" rm -f "$TAUTWEEKLY_CONTAINER" >/dev/null 2>&1 || true
+    # PowerShell's CoreCLR needs to lock a page in this jail.
     "$PODMAN" run --detach \
         --name "$TAUTWEEKLY_CONTAINER" \
         --os=linux \
+        --annotation 'org.freebsd.jail.allow.mlock=true' \
         --pull=never \
         --stop-timeout=1800 \
         --read-only \

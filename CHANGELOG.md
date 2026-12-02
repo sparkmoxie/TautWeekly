@@ -15,7 +15,7 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Preserve executable permissions on the macOS ZIP install launcher and the Tailscale Funnel helper in Unix ZIP packages.
-- Start the FreeBSD Podman service without treating its settings-file path as an environment assignment.
+- Start the FreeBSD Podman service with the correct settings-file variable and enable the per-jail memory locking that PowerShell needs.
 
 ## [0.29.0] - 2026-12-02
 

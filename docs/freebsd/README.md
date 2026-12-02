@@ -23,6 +23,8 @@ exclusions still apply; TestEmail remains isolated. See the
 - Root access through `sudo`, `doas`, or a root shell.
 - The configured FreeBSD package repository and internet access to GHCR.
 - FreeBSD Linux emulation and Podman; the installer enables both.
+- ocijail 0.5.0 or newer. The service enables memory locking for its own jail
+  so PowerShell can start.
 - Network access from the Podman container to Plex is recommended for complete
   ratings, backgrounds, and selected logos.
 
@@ -413,6 +415,8 @@ to recover Manager access.
 
 - `cannot clone: Operation not supported`: confirm FreeBSD 15.1+, run
   `sudo service linux start`, and verify the host's Podman package is current.
+- `Failed to create CoreCLR, HRESULT: 0x8007FF02`: check `pkg info ocijail`.
+  Use ocijail 0.5.0 or newer and the current TautWeekly FreeBSD package.
 - Image does not start: run `sudo podman run --rm --os=linux alpine uname -s`
   to isolate Linux-container support from TautWeekly.
 - Service remains stopped: run `sudo service tautweekly status` and

@@ -403,6 +403,10 @@ jobs:
             test "$(uname -m)" = amd64
             test "$(id -u)" = 0
             pkg install -y podman-suite bash curl
+            pkg query '%n %v' ocijail
+            pkg query '%n %v' podman
+            sysctl hw.physmem
+            sysctl security.bsd.unprivileged_mlock || true
             if ! mount | grep -q ' on /dev/fd '; then mount -t fdescfs fdesc /dev/fd; fi
             storage=/usr/local/etc/containers/storage.conf
             if [ ! -f "$storage" ]; then cp "$storage.sample" "$storage"; fi
@@ -428,7 +432,9 @@ jobs:
                 podman port tautweekly || true
                 podman logs --tail 60 tautweekly || true
                 podman exec tautweekly curl -fsS --max-time 2 http://127.0.0.1:8080/health/live || true
+                curl -fsS --max-time 2 http://127.0.0.1:8787/health/live || true
                 pfctl -a 'cni-rdr/*' -sn || true
+                dmesg | tail -n 25 || true
               fi
               service tautweekly onestop >/dev/null 2>&1 || true
               exit "$result"
@@ -447,6 +453,22 @@ jobs:
               test "$installer_status" -eq 70
               grep -Fx 'export: /usr/local/etc/tautweekly/tautweekly.env: bad variable name' v0.29.0-install.log
               echo '::notice::v0.29.0 installer defect reproduced. Testing only this VM with the corrected service from the workflow commit and the same published image.'
+              image_ref="ghcr.io/sparkmoxie/tautweekly:$RELEASE_VERSION"
+              probe_digest="$(podman image inspect --format '{{.Digest}}' "$image_ref")"
+              case "$probe_digest" in "$IMAGE_INDEX"|"$IMAGE_AMD64") ;; *) echo "Unexpected probe digest: $probe_digest" >&2; exit 1 ;; esac
+              probe_image="$(podman image inspect --format '{{.Id}}' "$image_ref")"
+              probe_pwsh() {
+                podman run --rm --os=linux --pull=never --network none --user 8787:8787 \
+                  --env HOME=/tmp --entrypoint /usr/bin/pwsh "$@" "$probe_image" \
+                  -NoLogo -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
+              }
+              if probe_pwsh >pwsh-default.log 2>&1; then
+                echo 'Default jail already permits PowerShell startup on this runtime.'
+              else
+                cat pwsh-default.log
+                grep -F 'Failed to create CoreCLR, HRESULT: 0x8007FF02' pwsh-default.log
+              fi
+              probe_pwsh --annotation org.freebsd.jail.allow.mlock=true | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'
               sed "s/__TAUTWEEKLY_RELEASE_VERSION__/$RELEASE_VERSION/g" ../smoke-harness/platforms/freebsd-podman/rc.d/tautweekly >candidate-rc
               install -m 0555 candidate-rc /usr/local/etc/rc.d/tautweekly
               service tautweekly start
@@ -458,8 +480,10 @@ jobs:
             test "$(stat -f '%Lp %u %g' /var/db/tautweekly)" = '700 8787 8787'
             test "$(podman port tautweekly 8080/tcp)" = '127.0.0.1:8787'
             attempts=0
-            until curl -fsS --max-time 2 http://127.0.0.1:8787/health/live | grep -Eq '"status":[[:space:]]*"alive"'; do
+            until [ -s /var/db/tautweekly/scheduler-heartbeat.json ] &&
+              curl -fs --max-time 2 http://127.0.0.1:8787/health/live | grep -Eq '"status":[[:space:]]*"alive"'; do
               attempts=$((attempts + 1))
+              test "$(podman inspect --format '{{.State.Running}}' tautweekly)" = true
               test "$attempts" -lt 45
               sleep 1
             done
