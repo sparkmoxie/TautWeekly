@@ -130,6 +130,25 @@ def rendition_style(features, cid):
     )
 
 
+def decoded_logo_pixels(png):
+    program = shutil.which("magick")
+    if program is None and not WINDOWS:
+        program = shutil.which("convert")
+    if program is None:
+        raise RuntimeError("ImageMagick is required to compare differently encoded logo PNGs")
+    pixels = bytearray(subprocess.run(
+        [program, "PNG:-", "-alpha", "on", "-depth", "16", "RGBA:-"],
+        input=png, capture_output=True, check=True, timeout=15,
+    ).stdout)
+    width, height = struct.unpack(">II", png[16:24])
+    assert len(pixels) == width * height * 8
+    # RGB beneath fully transparent pixels does not contribute to the artwork.
+    for offset in range(0, len(pixels), 8):
+        if pixels[offset + 6] == pixels[offset + 7] == 0:
+            pixels[offset:offset + 6] = bytes(6)
+    return pixels
+
+
 def assert_pick_display(html, *, stars=4, has_review=True, mail=False, has_logo=None):
     features = Features(html)
     assert len(features.tables) == 2, "Both responsive Pick cards must render"
@@ -378,7 +397,10 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                     logo_size = struct.unpack(">II", (ART_FIXTURES / logo).read_bytes()[16:24])
                     assert struct.unpack(">II", png.get_payload(decode=True)[16:24]) == logo_size
                     if name == "preferred-pick-art":
-                        assert cids["hero_logo"].get_payload(decode=True) == png.get_payload(decode=True)
+                        hero_logo = cids["hero_logo"].get_payload(decode=True)
+                        pick_logo = png.get_payload(decode=True)
+                        assert struct.unpack(">II", hero_logo[16:24]) == logo_size
+                        assert hero_logo == pick_logo or decoded_logo_pixels(hero_logo) == decoded_logo_pixels(pick_logo)
                         assert rendition_style(features, "hero_logo") == rendition_style(features, "pick_logo")
             finally:
                 missing.unlink()
