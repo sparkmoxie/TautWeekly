@@ -22,6 +22,11 @@
     .allstack{display:grid;gap:34px}.allitem{overflow:hidden;border:1px solid #242424;border-radius:12px}.allhead{padding:14px 17px;border-bottom:1px solid #242424;background:#121212}.allhead b{display:block;font-size:12px}.allhead span{display:block;padding-top:4px;color:#777;font-size:10px}
     .notice{max-width:760px;margin:25px auto 0;color:#666;font-size:10px;line-height:1.6;text-align:center}
     .design-hot-mobile{display:none}
+    /* The bundled fixture art also supplies wide banners. Crop it to the renderer's poster slot on desktop. */
+    .design-hot-desktop img[width="180"][alt$=" poster"]{height:270px!important;object-fit:cover}
+    .design-hot-desktop img[width="180"][src$="/the-odyssey.jpg"]{object-position:34% center}
+    .design-hot-desktop img[width="180"][src$="/hadestown.jpg"]{object-position:14% center}
+    .design-hot-desktop img[width="180"][src$="/house-of-the-dragon.jpg"]{object-position:28% center}
     @media only screen and (max-width:620px){
       .labbar{position:static}.labbrand span,.labaction span{display:none}.intro{padding-top:26px}.workspace{padding-inline:0}.previewmeta{padding-inline:12px}.email-stage,.allitem{border-inline:0;border-radius:0}.container{width:100%!important}.pad{padding-left:12px!important;padding-right:12px!important}.design-hot-desktop{display:none!important}.design-hot-mobile{display:table-row!important}.design-mobile-banner{width:100%!important;height:150px!important;object-fit:cover!important}.stats-title-cell,.stats-summary-cell{display:block!important;width:100%!important;padding:7px 0!important}.stats-title-spacer{display:none!important}.stats-title-cell.stats-tv-title-cell{display:table-cell!important;width:50%!important}.stats-title-cell.stats-tv-title-left{padding:7px 6px 7px 0!important}.stats-title-cell.stats-tv-title-right{padding:7px 0 7px 6px!important}.stats-title-spacer.stats-tv-title-spacer{display:table-cell!important;width:50%!important}.stats-summary-cell{padding:0 0 10px!important}.labbar-inner,.intro,.states{padding-inline:12px}.statebar{position:sticky;z-index:12;top:0}.notice{padding-inline:18px}
     }
