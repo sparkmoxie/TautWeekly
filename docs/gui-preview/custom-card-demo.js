@@ -2,10 +2,14 @@
 
 // Shared by the synthetic Manager preview and the standalone email gallery.
 (() => {
+  const scriptUrl = globalThis.document?.currentScript?.src;
+  const seerrEmojiUrl = scriptUrl ? new URL("media/seerr-emoji.png", scriptUrl).href : "media/seerr-emoji.png";
   const documentSample = {
     version: 1,
     paragraphs: [
       { align: "center", runs: [
+        { emoji: "seerr" },
+        { text: " · " },
         { text: "Request a movie or report a playback issue at " },
         { text: "Seerr Requests & Issues", bold: true, color: "#72aef7", href: "https://seerr.dev/" },
         { text: "." },
@@ -129,8 +133,12 @@
     return { sync, get: (id) => cache.get(id)?.source, get revision() { return revision; } };
   }
 
-  function renderRun(run, imageSources) {
+  function renderRun(run, text, imageSources) {
     if (!run || typeof run !== "object") return "";
+    if (Object.hasOwn(run, "emoji")) {
+      if (run.emoji !== "seerr" || Object.keys(run).length !== 1) return "";
+      return `<img class="demo-card-emoji" src="${escape(seerrEmojiUrl)}" alt="Seerr" width="18" height="18" style="display:inline-block;width:18px;height:18px;vertical-align:middle;border:0">`;
+    }
     if (typeof run.image === "string" && imageId.test(run.image)) {
       const alt = typeof run.alt === "string" ? run.alt.trim() : "";
       const source = imageSources?.get(run.image);
@@ -140,17 +148,12 @@
       return alt ? `<span class="demo-card-image">[Image: ${escape(alt)}]</span>` : "";
     }
     if (typeof run.text !== "string") return "";
-    let html = escape(run.text).replace(/\r\n?|\n/g, "<br>");
+    let html = escape(text).replace(/\u00a0/g, "&#160;").replace(/\r\n?|\n/g, "<br>");
     if (run.bold === true) html = `<strong>${html}</strong>`;
     if (run.italic === true) html = `<em>${html}</em>`;
-    const href = safeLink(run.href);
     const color = colors.has(run.color) ? run.color : "";
     const size = sizes.get(run.size);
     const styles = [size && `font-size:${size}px`, color && `color:${color}`].filter(Boolean);
-    if (href) {
-      const style = [`color:${color || "#72aef7"}`, size && `font-size:${size}px`, "text-decoration:underline"].filter(Boolean).join(";");
-      return `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer" style="${style}">${html}</a>`;
-    }
     return styles.length ? `<span style="${styles.join(";")}">${html}</span>` : html;
   }
 
@@ -162,12 +165,37 @@
       if (!Array.isArray(paragraph?.runs)) return "";
       const align = alignments.has(paragraph.align) ? paragraph.align : "left";
       const style = `margin:${index ? "7px 0 0" : "0"};text-align:${align};white-space:pre-wrap;overflow-wrap:anywhere`;
-      return `<div align="${align}" style="${style}">${paragraph.runs.map((run) => renderRun(run, imageSources)).join("") || "<br>"}</div>`;
+      const runs = paragraph.runs.map((run) => ({
+        run,
+        text: typeof run?.text === "string" && !Object.hasOwn(run, "emoji") && !Object.hasOwn(run, "image") ? run.text : null,
+      }));
+      // Shape whitespace across adjacent runs before applying their formatting.
+      const shaped = runs.map(({ text }) => text ?? "\ufffc").join("").replace(/(^ +| +$)| {2,}/gm, (spaces, edge) => (
+        edge ? "\u00a0".repeat(spaces.length) : "\u00a0".repeat(spaces.length % 2) + "\u00a0 ".repeat(Math.floor(spaces.length / 2))
+      ));
+      let html = "";
+      let activeLink = "";
+      let offset = 0;
+      for (const { run, text } of runs) {
+        const link = text === null ? "" : safeLink(run.href);
+        if (link !== activeLink) {
+          if (activeLink) html += "</a>";
+          if (link) html += `<a href="${escape(link)}" target="_blank" rel="noopener noreferrer" style="color:#72aef7;text-decoration:underline">`;
+          activeLink = link;
+        }
+        const end = offset + (text?.length ?? 1);
+        html += renderRun(run, shaped.slice(offset, end), imageSources);
+        offset = end;
+      }
+      if (activeLink) html += "</a>";
+      // A terminal break needs a second BR to make its blank line visible.
+      if (!html || /[\r\n]$/.test(runs.at(-1)?.text ?? "")) html += "<br>";
+      return `<div align="${align}" style="${style}">${html}</div>`;
     }).join("");
   }
 
   const plainBody = documentSample.paragraphs
-    .map((paragraph) => paragraph.runs.map((run) => run.text).join("")).join("\n");
+    .map((paragraph) => paragraph.runs.map((run) => run.emoji === "seerr" ? "Seerr" : run.text).join("")).join("\n");
   window.TautWeeklyCustomCardDemo = Object.freeze({
     sample: () => structuredClone(documentSample),
     plainBody,

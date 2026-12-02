@@ -7,11 +7,38 @@
   ];
   const sizes = [["Small", "sm"], ["Medium", "md"], ["Large", "lg"]];
   const alignments = [["Left", "left"], ["Center", "center"], ["Right", "right"]];
-  const emoji = [
-    ["Wave", "👋"], ["Sparkles", "✨"], ["Party popper", "🎉"], ["Clapper board", "🎬"],
-    ["Popcorn", "🍿"], ["Television", "📺"], ["Star", "⭐"], ["Rocket", "🚀"],
-    ["Information", "ℹ️"], ["Warning", "⚠️"], ["Check mark", "✅"], ["Heart", "❤️"]
-  ];
+  const editorBase = new URL(".", document.currentScript.src);
+  const seerrEmoji = { id: "seerr", label: "Seerr", src: new URL("media/seerr-emoji.png", editorBase).href, tags: ["seerr"], search: "seerr requests logo" };
+  const emojiSearchText = (value) => value.normalize("NFKD").replace(/[\p{M}]/gu, "").toLowerCase();
+  let emojiChoices;
+
+  function searchableEmoji() {
+    if (!emojiChoices) {
+      emojiChoices = new Promise((resolve, reject) => {
+        const catalog = document.createElement("script");
+        catalog.src = new URL("emoji-catalog.js", editorBase).href;
+        catalog.addEventListener("load", () => {
+          catalog.remove();
+          if (!Array.isArray(window.TautWeeklyEmojiCatalog)) {
+            reject(new Error("Invalid emoji catalog"));
+            return;
+          }
+          resolve([seerrEmoji, ...window.TautWeeklyEmojiCatalog.map(([symbol, label, ...tags]) => ({
+            symbol, label, tags, search: emojiSearchText([symbol, label, ...tags].join(" ")),
+          }))]);
+        }, { once: true });
+        catalog.addEventListener("error", () => {
+          catalog.remove();
+          reject(new Error("Emoji catalog could not be loaded"));
+        }, { once: true });
+        document.head.append(catalog);
+      }).catch((error) => {
+        emojiChoices = null;
+        throw error;
+      });
+    }
+    return emojiChoices;
+  }
   const hashPattern = /^[0-9a-f]{64}$/;
   const imageLimit = 128 * 1024;
   const colorClass = (color) => "rich-card-color-" + color.slice(1);
@@ -32,11 +59,11 @@
     }
   }
 
-  function normalizeEditorHTML(html, images, localImages) {
+  function normalizeEditorHTML(html, images, allowLocalMarkers) {
     const fragment = DOMPurify.sanitize(html, {
       ALLOWED_TAGS: ["a", "b", "br", "div", "em", "i", "img", "p", "small", "span", "strong"],
-      ALLOWED_ATTR: ["alt", "class", "data-card-image", "href", "style"],
-      ADD_URI_SAFE_ATTR: ["data-card-image"],
+      ALLOWED_ATTR: ["alt", "class", "data-card-emoji", "data-card-image", "href", "style"],
+      ADD_URI_SAFE_ATTR: ["data-card-emoji", "data-card-image"],
       ALLOWED_URI_REGEXP: /^https?:\/\//i,
       ALLOW_ARIA_ATTR: false,
       ALLOW_DATA_ATTR: false,
@@ -47,7 +74,8 @@
       if (tagName === "IMG") {
         const id = item.dataset.cardImage;
         const alt = item.getAttribute("alt") || "";
-        if (localImages && hashPattern.test(id) && images[id]) item.replaceWith(imageMarker(id, alt));
+        if (allowLocalMarkers && item.dataset.cardEmoji === seerrEmoji.id) item.replaceWith(emojiMarker());
+        else if (allowLocalMarkers && hashPattern.test(id) && images[id]) item.replaceWith(imageMarker(id, alt));
         else item.replaceWith(document.createTextNode(alt));
         continue;
       }
@@ -103,9 +131,27 @@
     return marker;
   }
 
-  function renderedRun(run) {
-    if (hashPattern.test(run.image)) return imageMarker(run.image, run.alt || "");
-    let content = document.createTextNode(String(run.text || ""));
+  function emojiMarker() {
+    const marker = document.createElement("img");
+    marker.className = "rich-card-emoji";
+    marker.dataset.cardEmoji = seerrEmoji.id;
+    marker.src = seerrEmoji.src;
+    marker.alt = seerrEmoji.label;
+    marker.width = marker.height = 18;
+    marker.draggable = false;
+    return marker;
+  }
+
+  function renderedRun(run, images) {
+    if (run.emoji === seerrEmoji.id) return emojiMarker();
+    if (hashPattern.test(run.image)) {
+      return images?.[run.image] ? imageMarker(run.image, run.alt || "") : document.createTextNode(run.alt || "");
+    }
+    let content = document.createDocumentFragment();
+    String(run.text || "").split("\n").forEach((line, index) => {
+      if (index) content.append(document.createElement("br"));
+      if (line) content.append(document.createTextNode(line));
+    });
     const wrappers = [];
     if (run.bold) wrappers.push(["b"]);
     if (run.italic) wrappers.push(["i"]);
@@ -121,16 +167,35 @@
     return content;
   }
 
-  function bodyHTML(paragraphs) {
-    const container = document.createElement("div");
-    for (const paragraph of paragraphs) {
+  function bodyFragment(paragraphs, images) {
+    const container = document.createDocumentFragment();
+    for (const paragraph of paragraphs.length ? paragraphs : [{ runs: [] }]) {
       const block = document.createElement("div");
       if (paragraph.align === "center" || paragraph.align === "right") block.className = alignClass(paragraph.align);
-      for (const run of paragraph.runs) block.append(renderedRun(run));
-      if (!block.childNodes.length) block.append(document.createElement("br"));
+      for (const run of paragraph.runs) block.append(renderedRun(run, images));
+      if (!block.childNodes.length || String(paragraph.runs.at(-1)?.text || "").endsWith("\n")) {
+        const caret = document.createElement("br");
+        caret.dataset.cardCaret = "";
+        block.append(caret);
+      }
       container.append(block);
     }
-    return container.innerHTML;
+    return container;
+  }
+
+  function loadEditorBody(editor, body) {
+    // Squire 2.4.11 collapses edge whitespace in imported HTML. Restore the
+    // generated DOM during reset, before Squire captures the initial undo state.
+    const saveUndoState = editor.saveUndoState;
+    editor.saveUndoState = function (range) {
+      const root = this.getRoot();
+      root.replaceChildren(body);
+      range.setStart(root.firstElementChild, 0);
+      range.collapse(true);
+      return saveUndoState.call(this, range);
+    };
+    try { editor.setHTML(""); }
+    finally { delete editor.saveUndoState; }
   }
 
   function collectParagraphs(root, knownImages) {
@@ -154,7 +219,8 @@
         if (!(node instanceof HTMLElement)) return;
         if (node instanceof HTMLImageElement) {
           const id = node.dataset.cardImage;
-          if (hashPattern.test(id) && knownImages[id]) runs.push({ image: id, alt: node.alt });
+          if (node.dataset.cardEmoji === seerrEmoji.id && node.src === seerrEmoji.src) runs.push({ emoji: seerrEmoji.id });
+          else if (hashPattern.test(id) && knownImages[id]) runs.push({ image: id, alt: node.alt });
           return;
         }
         const next = { ...formats };
@@ -263,7 +329,7 @@
         event.stopImmediatePropagation();
       }
     }, true);
-    let localImages = true;
+    let allowLocalMarkers = false;
     let plainPaste = false;
     textbox.addEventListener("paste", (event) => {
       event.preventDefault();
@@ -285,10 +351,10 @@
     const editor = new Squire(textbox, {
       addLinks: false,
       undo: { documentSizeThreshold: 0, undoLimit: 75 },
-      sanitizeToDOMFragment: (html) => normalizeEditorHTML(html, images, localImages)
+      sanitizeToDOMFragment: (html) => normalizeEditorHTML(html, images, allowLocalMarkers)
     });
-    editor.setHTML(bodyHTML(existing?.paragraphs || legacy.split(/\r\n?|\n/).map((line) => ({ runs: line ? [{ text: line }] : [] }))));
-    localImages = false;
+    const paragraphs = existing?.paragraphs || legacy.split(/\r\n?|\n/).map((line) => ({ runs: line ? [{ text: line }] : [] }));
+    loadEditorBody(editor, bodyFragment(paragraphs, images));
     const initial = JSON.stringify(collectParagraphs(textbox, images));
     let error = "";
     function sync() {
@@ -296,9 +362,11 @@
       const untouched = JSON.stringify(paragraphs) === initial;
       const runs = paragraphs.flatMap((paragraph) => paragraph.runs);
       const activeImages = Object.fromEntries(runs.filter((run) => run.image).map((run) => [run.image, images[run.image]]));
-      const hasFormatting = paragraphs.some((paragraph) => paragraph.align) || runs.some((run) => run.image || run.bold || run.italic || run.href || run.color || run.size);
-      const plain = paragraphs.map((paragraph) => paragraph.runs.map((run) => run.image ? run.alt : run.text).join("")).join("\n");
-      const document = hasFormatting && hasText(plain) ? { version: 1, paragraphs } : null;
+      const hasFormatting = paragraphs.some((paragraph) => paragraph.align) || runs.some((run) => run.emoji || run.image || run.bold || run.italic || run.href || run.color || run.size);
+      const lines = paragraphs.map((paragraph) => paragraph.runs.map((run) => run.emoji ? seerrEmoji.label : run.image ? run.alt : run.text).join(""));
+      const plain = lines.join("\n");
+      const hasSignificantWhitespace = lines.some((line) => !line || /^\s|\s$| {2}|[\n\t]/.test(line));
+      const document = (hasFormatting || hasSignificantWhitespace) && hasText(plain) ? { version: 1, paragraphs } : null;
       if (document && Object.keys(activeImages).length) document.images = activeImages;
       const nextFallback = untouched ? legacy : plain;
       const nextDocument = JSON.stringify(untouched ? existing : document);
@@ -317,6 +385,7 @@
     function closePanel() {
       panel.hidden = true;
       panel.replaceChildren();
+      panel.onkeydown = null;
       panelTrigger?.setAttribute("aria-expanded", "false");
       panelTrigger = null;
     }
@@ -484,15 +553,122 @@
             images[id] = { type, data: base64(bytes) };
             command(() => {
               editor.setSelection(range);
-              localImages = true;
+              allowLocalMarkers = true;
               try { editor.insertHTML(imageMarker(id, description).outerHTML); }
-              finally { localImages = false; }
+              finally { allowLocalMarkers = false; }
             });
           } catch (cause) {
             message.textContent = cause.message || "This image could not be read.";
           } finally {
             accept.disabled = false;
           }
+        });
+      });
+    }
+
+    function openEmoji(trigger) {
+      const range = editor.getSelection().cloneRange();
+      openPanel(trigger, () => {
+        const search = entry("Search emoji", "search");
+        search.autocomplete = "off";
+        search.spellcheck = false;
+        const results = document.createElement("div");
+        results.id = "custom-card-emoji-results";
+        results.className = "rich-card-emoji-grid";
+        results.setAttribute("role", "group");
+        results.setAttribute("aria-label", "Emoji results");
+        search.setAttribute("aria-controls", results.id);
+        const status = document.createElement("small");
+        status.className = "rich-card-emoji-status";
+        status.setAttribute("role", "status");
+        panel.append(results, status);
+
+        let choices = [seerrEmoji];
+        let catalogStatus = "Loading emoji…";
+        function showResults() {
+          const rawQuery = search.value.trim();
+          const input = emojiSearchText(rawQuery);
+          const shortcodeOnly = input.startsWith(":");
+          const query = input.replace(/^:+|:+$/g, "");
+          const terms = query.split(/\s+/);
+          const matches = [];
+          for (const choice of choices) {
+            const exactSymbol = choice.symbol === rawQuery;
+            const exact = query && choice.tags.find((tag) => tag.toLowerCase() === query);
+            const prefix = query && choice.tags.find((tag) => tag.toLowerCase().startsWith(query));
+            if (query && !exactSymbol && !exact && !prefix && (shortcodeOnly || !terms.every((term) => choice.search.includes(term)))) continue;
+            const tag = exact || prefix || choice.tags.find((tag) => tag.toLowerCase().includes(query)) || choice.tags[0];
+            matches.push({ choice, tag, rank: exactSymbol ? 0 : exact ? 1 : prefix ? 2 : 3 });
+          }
+          if (query) matches.sort((left, right) => left.rank - right.rank);
+          results.classList.toggle("tagged", Boolean(input));
+          const contents = document.createDocumentFragment();
+          for (const { choice, tag } of matches) {
+            const preview = document.createDocumentFragment();
+            if (choice.id) {
+              const image = emojiMarker();
+              image.alt = "";
+              preview.append(image);
+            } else preview.append(choice.symbol);
+            if (input && tag) {
+              const shortcode = document.createElement("span");
+              shortcode.className = "rich-card-emoji-tag";
+              shortcode.textContent = `:${tag}:`;
+              preview.append(shortcode);
+            }
+            const label = input && tag ? `${choice.label} :${tag}:` : choice.label;
+            const option = button(contents, label, preview, () => command(() => {
+              editor.setSelection(range);
+              if (!choice.id) {
+                editor.insertPlainText(choice.symbol);
+                return;
+              }
+              allowLocalMarkers = true;
+              try { editor.insertHTML(emojiMarker().outerHTML); }
+              finally { allowLocalMarkers = false; }
+            }));
+            option.tabIndex = contents.childElementCount === 1 ? 0 : -1;
+          }
+          results.replaceChildren(contents);
+          results.scrollTop = 0;
+          status.textContent = catalogStatus || (matches.length ? `${matches.length} emoji` : "No matching emoji");
+        }
+
+        search.addEventListener("input", showResults);
+        search.addEventListener("keydown", (event) => {
+          if (!results.firstElementChild || !["ArrowDown", "Enter"].includes(event.key)) return;
+          event.preventDefault();
+          if (event.key === "Enter") results.firstElementChild.click();
+          else results.firstElementChild.focus();
+        });
+        results.addEventListener("keydown", (event) => {
+          const current = event.target;
+          if (!(current instanceof HTMLButtonElement)) return;
+          const position = Array.prototype.indexOf.call(results.children, current);
+          const columns = getComputedStyle(results).gridTemplateColumns.split(" ").filter((width) => parseFloat(width) > 0).length;
+          const destination = { ArrowLeft: position - 1, ArrowRight: position + 1, ArrowUp: position - columns, ArrowDown: position + columns, Home: 0, End: results.childElementCount - 1 }[event.key];
+          if (destination === undefined) return;
+          event.preventDefault();
+          if (event.key === "ArrowUp" && destination < 0) {
+            search.focus();
+            return;
+          }
+          results.children[destination]?.focus();
+        });
+        results.addEventListener("focusin", (event) => {
+          const current = results.querySelector('button[tabindex="0"]');
+          if (current) current.tabIndex = -1;
+          event.target.tabIndex = 0;
+        });
+        showResults();
+        searchableEmoji().then((catalog) => {
+          if (!panel.contains(results)) return;
+          choices = catalog;
+          catalogStatus = "";
+          showResults();
+        }, () => {
+          catalogStatus = "Close and reopen the picker to retry loading emoji.";
+          if (panel.contains(results)) status.textContent = catalogStatus;
         });
       });
     }
@@ -518,13 +694,7 @@
         if (value !== "left") block.classList.add(alignClass(value));
       }, true))));
     const insert = group();
-    button(insert, "Insert emoji", icon("format-emoji"), (trigger) => {
-      const range = editor.getSelection().cloneRange();
-      openPanel(trigger, () => {
-        for (const [label, symbol] of emoji) button(panel, label, symbol, () =>
-          command(() => editor.setSelection(range).insertPlainText(symbol)));
-      });
-    }, true);
+    button(insert, "Insert emoji", icon("format-emoji"), openEmoji, true);
     button(insert, "Insert image", icon("format-image"), openImage, true);
     button(insert, "Clear formatting", icon("format-clear"), () => command(() => {
       const range = editor.getSelection();

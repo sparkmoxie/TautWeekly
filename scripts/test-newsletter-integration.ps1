@@ -257,6 +257,15 @@ foreach ($engine in $engines) {
 
             $examplePath = Join-Path $appRoot 'config.example.json'
             $config = Get-Content $examplePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $titleGifId, $titleGifFile = switch ($scenario) {
+                'active' { 'seerr', 'custom-title-seerr.gif' }
+                'quiet' { 'action', 'custom-title-action.gif' }
+                'tv-only' { 'birthday', 'custom-title-birthday.gif' }
+                default { 'celebrate', 'celebrate.gif' }
+            }
+            $titleGifCid = "custom_title_$titleGifId"
+            $cardAssets = if ($engine.Container) { 'assets-default' } else { 'assets' }
+            $titleGifHash = (Get-FileHash -LiteralPath (Join-Path $appRoot "$cardAssets/$titleGifFile") -Algorithm SHA256).Hash
             $configOverrides = [ordered]@{
                 TautulliUrl = $baseUrl
                 ApiKey = 'virtual-api-key'
@@ -277,7 +286,7 @@ foreach ($engine in $engines) {
                 CustomTextCardBorderOpacity = 34
                 CustomTextCardTitle = 'Custom <Title>'
                 TestSendDelaySeconds = 0
-                CustomTextCardTitleGif = 'celebrate'
+                CustomTextCardTitleGif = $titleGifId
                 CustomTextCardSubheading = 'Assessment & notes'
                 CustomTextCardBody = "Synthetic <notice> & safe`nSecond line"
             }
@@ -285,7 +294,6 @@ foreach ($engine in $engines) {
             $richCardHtmlMarkers = @()
             $richPreviewImages = @{}
             if ($scenario -eq 'active') {
-                $cardAssets = if ($engine.Container) { 'assets-default' } else { 'assets' }
                 # The built-in graphics and a tiny generated JPEG exercise
                 # all approved MIME types without reaching a public image host.
                 $png = [IO.File]::ReadAllBytes((Join-Path $appRoot "$cardAssets/platform-linux.png"))
@@ -328,7 +336,8 @@ foreach ($engine in $engines) {
                             @{ text = 'Status Page'; href = $statusLink; color = '#82d5a5'; italic = $true; size = 'sm' },
                             @{ text = ".`nSecond <line>"; size = 'md' }
                         ) },
-                        @{ align = 'center'; runs = $imageRuns.ToArray() }
+                        @{ align = 'center'; runs = $imageRuns.ToArray() },
+                        @{ align = 'center'; runs = @(@{ emoji = 'seerr' }, @{ text = ' and ' }, @{ emoji = 'seerr' }) }
                     )
                     images = $images
                 }
@@ -338,10 +347,16 @@ foreach ($engine in $engines) {
                     'https://requests.example.test/seerr?a=1&amp;b=2', $statusLink
                 )
                 foreach ($marker in $richCardHtmlMarkers) { $richCardMimeArgs += @('--require-html', $marker) }
+                $seerrEmojiHash = (Get-FileHash -LiteralPath (Join-Path $appRoot "$cardAssets/seerr-emoji.png") -Algorithm SHA256).Hash
                 $richCardMimeArgs += @(
                     '--require-plain', "$rocket Visit Seerr Requests & Issues ($requestsLink) or check Status Page ($statusLink).",
                     '--require-plain', 'Second <line>',
+                    '--require-plain', 'Seerr and Seerr',
+                    '--require-related-cid-type', 'custom_emoji_seerr=image/png',
+                    '--require-cid-sha256', "custom_emoji_seerr=$seerrEmojiHash",
+                    '--require-cid-png-dimensions', 'custom_emoji_seerr=36x36',
                     '--forbid-html', 'custom-card/custom-card-',
+                    '--forbid-html', 'seerr-emoji.png',
                     '--forbid-html', 'data:image/',
                     '--forbid-html', 'Synthetic &lt;notice&gt;'
                 )
@@ -613,7 +628,7 @@ foreach ($engine in $engines) {
                 Assert-True ($previewHtml.Contains('>View &amp; Request &lt;Now&gt;</a>')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely render the custom button label."
                 Assert-True ($previewHtml.Contains('class="email-card custom-text-card"')) "$($engine.Name)/$scenario $($previewPath.Name) did not render the enabled custom text card."
                 Assert-True ($previewHtml.Contains('CUSTOM &lt;TITLE&gt;') -and $previewHtml.Contains('Assessment &amp; notes')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely render the custom text card headings."
-                Assert-True ($previewHtml.Contains('<span>CUSTOM &lt;TITLE&gt;</span><img src="../assets/celebrate.gif"')) "$($engine.Name)/$scenario $($previewPath.Name) did not append the selected title GIF in every newsletter state."
+                Assert-True ($previewHtml.Contains(('<span>CUSTOM &lt;TITLE&gt;</span><img src="../assets/{0}"' -f $titleGifFile))) "$($engine.Name)/$scenario $($previewPath.Name) did not append the selected title GIF in every newsletter state."
                 Assert-True ($previewHtml.Contains('width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px;"')) "$($engine.Name)/$scenario $($previewPath.Name) changed the approved title GIF dimensions or alignment."
                 if ($scenario -eq 'active') {
                     foreach ($marker in $richCardHtmlMarkers) {
@@ -622,7 +637,8 @@ foreach ($engine in $engines) {
                     foreach ($file in $richPreviewImages.Keys) {
                         Assert-True ($previewHtml.Contains("custom-card/$file")) "$($engine.Name)/$scenario $($previewPath.Name) did not reference a local card image."
                     }
-                    Assert-True (-not $previewHtml.Contains('cid:custom_card_') -and -not $previewHtml.Contains('data:image/')) "$($engine.Name)/$scenario $($previewPath.Name) leaked an email image reference or embedded bytes."
+                    Assert-True ($previewHtml.Contains('src="../assets/seerr-emoji.png" alt="Seerr" width="18" height="18"')) "$($engine.Name)/$scenario $($previewPath.Name) did not use the fixed-size bundled Seerr emoji."
+                    Assert-True (-not $previewHtml.Contains('cid:custom_card_') -and -not $previewHtml.Contains('cid:custom_emoji_') -and -not $previewHtml.Contains('data:image/')) "$($engine.Name)/$scenario $($previewPath.Name) leaked an email image reference or embedded bytes."
                 }
                 else {
                     Assert-True ($previewHtml.Contains('Synthetic &lt;notice&gt; &amp; safe<br>Second line')) "$($engine.Name)/$scenario $($previewPath.Name) did not safely preserve legacy plain card text."
@@ -1401,9 +1417,10 @@ foreach ($engine in $engines) {
                 $emailThemeArgs = @($smtpDataFile)
                 $emailThemeArgs += @(
                     '--require-html', 'CUSTOM &lt;TITLE&gt;</span><img',
-                    '--require-html', 'cid:custom_title_celebrate',
+                    '--require-html', "cid:$titleGifCid",
                     '--require-html', 'display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px;',
-                    '--require-cid-sha256', 'custom_title_celebrate=A142E1EB25D6277BF95A3086221BA141700E1EF96FC47C3B6A3E1919A4D18FB1',
+                    '--require-cid-sha256', "$titleGifCid=$titleGifHash",
+                    '--require-related-cid-type', "$titleGifCid=image/gif",
                     '--forbid-plain', 'Selected Show - Watched',
                     '--forbid-html', 'Sample Movie',
                     '--forbid-html', 'Sample Series',

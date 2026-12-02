@@ -115,6 +115,13 @@ def main() -> int:
         if len(cid_parts.get(cid, [])) != 1:
             raise AssertionError(f"broken or duplicated HTML CID reference: {cid}")
 
+    title_cids = {cid for cid in cid_parts if cid.startswith("custom_title_")}
+    if len(title_cids) > 1 or not title_cids.issubset(referenced_cids):
+        raise AssertionError(f"unexpected custom title GIF MIME resources: {sorted(title_cids)}")
+    emoji_cids = {cid for cid in cid_parts if cid.startswith("custom_emoji_")}
+    if not emoji_cids.issubset(referenced_cids & {"custom_emoji_seerr"}):
+        raise AssertionError(f"unexpected custom emoji MIME resources: {sorted(emoji_cids)}")
+
     related_parts = {
         id(child)
         for parent in message.walk() if parent.get_content_type() == "multipart/related"

@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "31c6683508cc56252a86f6a875548c7f4b07980dfd262eea077cbc603897edeb",
-      "bytes": 96375,
+      "sha256": "81426e443c829e1d14a8d06321333d2aaabaf34a9aefd554d17fa4e2d1678c0f",
+      "bytes": 97605,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 17745,
-        "sha256": "1bee79d51e392eeec7b021fa37a07b02856f5d4840cd585dcbdcbfd21d7da418"
+        "bytes": 18041,
+        "sha256": "5a769c2ee47be3fcfe604e11e1530b84e54fa5e81bdffce0cfcf1ed23ff62f2d"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 15142,
-        "sha256": "013758651df7ccff328cac7debb767d4427aea826f49a397a1abbc85c325db4b"
+        "bytes": 15403,
+        "sha256": "ebb8e2e3d9e3b3c2f63d275b017c652a3fa4cd0e12a5266ce18e377f1c6d6ec5"
       }
     },
     "app.js": {
-      "sha256": "72400c5f33a833e8591505c482ba70d2e20583034a90d1c0734f6f9a9d0d0dfa",
-      "bytes": 272994,
+      "sha256": "78e719f0e1c3fec1b90aeb1c207b29338618d53ce857b1e90dd073b386bc30a7",
+      "bytes": 273207,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 59939,
-        "sha256": "434dde428cc2eb47aead7091c0b8610ae1acef5933cd1057c0490dba1617ab42"
+        "bytes": 59988,
+        "sha256": "e0902bbd981af3788588f3e1c0573cacbd859881ce73f144c0bd048488cc9528"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 48644,
-        "sha256": "4d5e82c7549bd4d1440f309a28f5f43830d072ea0796dde033d1f4c214e2e809"
+        "bytes": 48709,
+        "sha256": "fd35dc05f4548b1221508f8e6086b1738bc1406f5bf2ec9992edc5e3beccc644"
       }
     },
     "dompurify-3.5.0.min.js": {
@@ -41,6 +41,20 @@
         "file": "precompressed/dompurify-3.5.0.min.js.br",
         "bytes": 10970,
         "sha256": "29cde42131cad4439ea205890b0a97d67a0a73714ac260e60234c8876cf31944"
+      }
+    },
+    "emoji-catalog.js": {
+      "sha256": "de15e3c9fab4ba28176b256866b9c54880f6067adfb3db57defa607c9f54ecb1",
+      "bytes": 72448,
+      "gzip": {
+        "file": "precompressed/emoji-catalog.js.gz",
+        "bytes": 22049,
+        "sha256": "ad1b3ac9ece0e8f7caba7cd7b1723cb033b0db6b57dd597e026bbcb4f5920073"
+      },
+      "br": {
+        "file": "precompressed/emoji-catalog.js.br",
+        "bytes": 17788,
+        "sha256": "02189520b14729810dd16f11f07ce5147b904612aa14e5abdd2bb0a036f4c9b4"
       }
     },
     "favicon.ico": {
@@ -62,6 +76,18 @@
     "media/construction.gif": {
       "sha256": "08b3b20c4240e4eea16f3e72645b0d49a705314b8396bf2d7b8d853926855638",
       "bytes": 5552
+    },
+    "media/custom-title-action.gif": {
+      "sha256": "3f86568fd4cfb0bb51ad16003dc2d086059b3dee0ae77134edbd5ea7479c5c74",
+      "bytes": 33868
+    },
+    "media/custom-title-birthday.gif": {
+      "sha256": "656458e0431683212e65c67c57d357008e53f1a18fc005d9250edaf1dc565858",
+      "bytes": 69069
+    },
+    "media/custom-title-seerr.gif": {
+      "sha256": "e3887ffab55b82de1bcff03c705e581aadfd8ee0d49c4a9a5664e38e5fb312a7",
+      "bytes": 69062
     },
     "media/imdb.png": {
       "sha256": "861b938278f4e9cafc3c8a3f2d81cbe5d98956abeb0f8bbcdfdae83bffb8a373",
@@ -95,6 +121,10 @@
       "sha256": "e36b28521d8e8402dc2ae02f8f837511f76fd2fbaea08faff3b70f0651d963f7",
       "bytes": 4014
     },
+    "media/seerr-emoji.png": {
+      "sha256": "5afcc8ffe67ee76b295b337e327499f3be6b9c5d84bfea9396c45692f57dea2b",
+      "bytes": 2582
+    },
     "media/tickets.gif": {
       "sha256": "332193167c44d5b73de43db86b8ad11064eef61744df043a26a768e020eaf669",
       "bytes": 18420
@@ -104,17 +134,17 @@
       "bytes": 19796
     },
     "rich-card.js": {
-      "sha256": "fde779b36f5f58434475245625a10f0b7f60dde1bcfef74077431b2938dd16a6",
-      "bytes": 27805,
+      "sha256": "44dee9916703d17ff24012e46ddc7fd4e5d6ebc1461ab9230df8d598bb035c62",
+      "bytes": 35878,
       "gzip": {
         "file": "precompressed/rich-card.js.gz",
-        "bytes": 7754,
-        "sha256": "df661a6e771632d080e58736fa269027f8189853a9789bd676a780caa59dc4af"
+        "bytes": 9669,
+        "sha256": "2aa5b6a786f18f85708cd3df645e1a5139527e6308dec3130a003b405d408ded"
       },
       "br": {
         "file": "precompressed/rich-card.js.br",
-        "bytes": 6839,
-        "sha256": "10df01a3b277a926086d1db7d4313bf688af844b946444d5a2be072cd9822240"
+        "bytes": 8490,
+        "sha256": "d3f86d28c4e73c4f925e8a668e3b9a8780d0985f1e59be90dd069478e196b8b7"
       }
     },
     "sha256-0.11.1.min.js": {

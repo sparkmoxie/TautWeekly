@@ -63,10 +63,13 @@ export function generatedPreviewFiles(base = root) {
   for (const name of ["watched.png", "watched-desktop.png", "action.gif", "lockinfo.gif", "pending.gif", "trending.gif", "watched.gif", "platform-chrome.png"]) {
     output.set(demo + "media/" + name, fs.readFileSync(path.join(base, "platforms/windows/assets", name)));
   }
-  for (const name of ["pick-star.gif", "pick-clapper.gif", "rt_ripe.png", "rt_rotten.png", "rt_upright.png", "rt_spilled.png", "imdb.png"]) {
+  for (const name of [
+    "pick-star.gif", "pick-clapper.gif", "rt_ripe.png", "rt_rotten.png", "rt_upright.png", "rt_spilled.png", "imdb.png",
+    "custom-title-seerr.gif", "custom-title-action.gif", "custom-title-birthday.gif", "seerr-emoji.png",
+  ]) {
     output.set(demo + "media/" + name, fs.readFileSync(path.join(base, web + "media", name)));
   }
-  for (const name of ["rich-card.js", "squire-2.4.11.min.js", "dompurify-3.5.0.min.js", "sha256-0.11.1.min.js"]) {
+  for (const name of ["rich-card.js", "emoji-catalog.js", "squire-2.4.11.min.js", "dompurify-3.5.0.min.js", "sha256-0.11.1.min.js"]) {
     output.set(demo + name, fs.readFileSync(path.join(base, web + name)));
   }
   return output;

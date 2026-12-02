@@ -121,9 +121,154 @@ try {
     assert.deepEqual(saved.CustomTextCardDocument, { version: 1, paragraphs: [{ align: "center", runs: [{ text: "Status page", bold: true }] }] });
     assert.equal(await body.locator("b").textContent(), "Status page");
     assert.equal(await body.getAttribute("aria-invalid"), null);
+
+    const trigger = page.locator(".title-gif-trigger");
+    const picker = page.getByRole("listbox", { name: "Optional title GIF" });
+    const selectedGif = page.locator("#config-CustomTextCardTitleGif");
+    const assetChoices = ["Celebrate", "Construction", "Rocket", "Tickets", "Warning", "Alert", "Seerr", "Action", "Birthday"];
+    let saveCount = 2;
+    for (const label of assetChoices.slice(-3)) {
+      if (mobile) await trigger.tap();
+      else await trigger.press("Enter");
+      assert.deepEqual(await picker.getByRole("option").allTextContents(), assetChoices);
+      assert.equal(await picker.locator(".title-gif-options").evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length), mobile ? 2 : 3);
+      const option = picker.getByRole("option", { name: label, exact: true });
+      await option.locator("img").evaluate((image) => image.decode());
+      if (mobile) await option.tap();
+      else await option.press("Enter");
+      assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+      const id = label.toLowerCase();
+      assert.equal(await selectedGif.inputValue(), id);
+      await save.click();
+      await page.waitForFunction((count) => window.savedConfigRequests.length === count && !document.querySelector("#config-save-button").disabled, ++saveCount);
+      assert.equal(await page.evaluate(() => window.savedConfigRequests.at(-1).values.CustomTextCardTitleGif), id);
+      assert.equal(await page.evaluate(() => loadAll()), true);
+      assert.equal(await selectedGif.inputValue(), id);
+      assert.equal(await trigger.getAttribute("aria-label"), `Change optional title GIF; ${label} selected`);
+    }
+    await trigger.click();
+    const birthday = picker.getByRole("option", { name: "Birthday selected; activate again to remove" });
+    assert.equal(await birthday.getAttribute("aria-selected"), "true");
+    await birthday.click();
+    assert.equal(await selectedGif.inputValue(), "none");
+    await save.click();
+    await page.waitForFunction((count) => window.savedConfigRequests.length === count && !document.querySelector("#config-save-button").disabled, ++saveCount);
+    assert.equal(await page.evaluate(() => loadAll()), true);
+    assert.equal(await selectedGif.inputValue(), "none");
+
+    await body.press("ControlOrMeta+a");
+    await page.keyboard.insertText("Before after");
+    async function placeBodyCaret() {
+      await body.evaluate((element) => {
+        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        element.focus();
+        const range = document.createRange();
+        range.setStart(text, "Before ".length);
+        range.collapse(true);
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+      });
+    }
+    const emojiTrigger = page.getByRole("button", { name: "Insert emoji", exact: true });
+    const search = page.getByRole("searchbox", { name: "Search emoji" });
+    const results = page.getByRole("group", { name: "Emoji results" });
+    await placeBodyCaret();
+    if (mobile) await emojiTrigger.tap();
+    else await emojiTrigger.click();
+    await page.waitForFunction(() => document.querySelectorAll(".rich-card-emoji-grid button").length > 1700);
+    assert.equal(await search.evaluate((element) => element === document.activeElement), true);
+    assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), "Seerr");
+    assert.equal(await results.locator("img").evaluate((image) => image.decode().then(() => image.width)), 18);
+    assert.equal(await results.evaluate((grid) => {
+      const cell = grid.firstElementChild.offsetHeight;
+      return grid.scrollHeight > grid.clientHeight && grid.clientHeight > 2 * cell && grid.clientHeight < 4 * cell;
+    }), true);
+    const instantTags = await search.evaluate((element) => {
+      element.value = ":jo";
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      return [...document.querySelectorAll(".rich-card-emoji-tag")].map((tag) => tag.textContent);
+    });
+    assert.ok(instantTags.includes(":joy:") && instantTags.includes(":joy_cat:"));
+    for (const [glyph, label] of [["1️⃣", "keycap: 1 :one:"], ["👩‍🚀", "woman astronaut :woman_astronaut:"]]) {
+      await search.fill(glyph);
+      assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), label);
+    }
+    await search.fill(":joy:");
+    assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), "face with tears of joy :joy:");
+    await search.press("ArrowDown");
+    assert.equal(await results.getByRole("button").first().evaluate((element) => element === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await fallback.inputValue(), "Before 😂after");
+
+    await placeBodyCaret();
+    await emojiTrigger.click();
+    await search.fill(":se");
+    const seerr = results.getByRole("button", { name: "Seerr :seerr:", exact: true });
+    if (mobile) await seerr.tap();
+    else await seerr.click();
+    assert.equal(await fallback.inputValue(), "Before Seerr😂after");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    assert.equal(await fallback.inputValue(), "Before 😂after");
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    assert.equal(await fallback.inputValue(), "Before Seerr😂after");
+    await save.click();
+    await page.waitForFunction((count) => window.savedConfigRequests.length === count && !document.querySelector("#config-save-button").disabled, ++saveCount);
+    const emojiDocument = await page.evaluate(() => window.savedConfigRequests.at(-1).values.CustomTextCardDocument);
+    assert.equal(emojiDocument.images, undefined);
+    assert.deepEqual(emojiDocument.paragraphs[0].runs.find((run) => run.emoji), { emoji: "seerr" });
+    assert.equal(await page.evaluate(() => loadAll()), true);
+    assert.equal(await fallback.inputValue(), "Before Seerr😂after");
+    assert.equal(await body.locator("img[data-card-emoji=seerr]").getAttribute("alt"), "Seerr");
+    await emojiTrigger.click();
+    await search.fill(":not-a-real-emoji");
+    assert.equal(await results.getByRole("button").count(), 0);
+    await search.press("Escape");
+    assert.equal(await emojiTrigger.getAttribute("aria-expanded"), "false");
+    assert.equal(await emojiTrigger.evaluate((element) => element === document.activeElement), true);
+    await placeBodyCaret();
+    await body.evaluate((element) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/html", '<img data-card-emoji="seerr" src="https://external.demo.invalid/fake.png" alt="Pasted text">');
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await fallback.inputValue(), "Before Pasted textSeerr😂after");
+    assert.equal(await body.locator("img[data-card-emoji]").count(), 1);
+
+    await body.press("ControlOrMeta+a");
+    await page.getByRole("button", { name: "Clear formatting", exact: true }).click();
+    await body.press("ControlOrMeta+a");
+    await page.keyboard.insertText("  First\u00a0  one");
+    await body.press("Shift+Enter");
+    await page.keyboard.insertText("two");
+    await body.press("Enter");
+    await body.press("Enter");
+    await page.keyboard.insertText("Last  ");
+    await body.press("Shift+Enter");
+    const spacedBody = "  First\u00a0  one\ntwo\n\nLast  \n";
+    const spacedDocument = { version: 1, paragraphs: [
+      { runs: [{ text: "  First\u00a0  one\ntwo" }] },
+      { runs: [] },
+      { runs: [{ text: "Last  \n" }] },
+    ] };
+    const documentInput = page.locator("#config-CustomTextCardDocument");
+    assert.equal(await fallback.inputValue(), spacedBody);
+    assert.deepEqual(JSON.parse(await documentInput.inputValue()), spacedDocument);
+    await save.click();
+    await page.waitForFunction((count) => window.savedConfigRequests.length === count && !document.querySelector("#config-save-button").disabled, ++saveCount);
+    assert.equal(await page.evaluate(() => loadAll()), true);
+    assert.equal(await body.evaluate((editor) => editor.firstElementChild.firstChild.data), "  First\u00a0  one");
+    assert.equal(await body.locator(":scope > div").last().locator("br").count(), 2);
+    await body.press("ControlOrMeta+Home");
+    await page.keyboard.insertText("X");
+    assert.equal(await fallback.inputValue(), "X" + spacedBody);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    assert.equal(await fallback.inputValue(), spacedBody);
+    assert.deepEqual(JSON.parse(await documentInput.inputValue()), spacedDocument);
     assert.deepEqual(violations, []);
     await page.close();
-    console.log("[PASS] Manager rich card unchanged save, empty validation, and formatted re-open under Manager CSP at " + width + "px.");
+    console.log("[PASS] Manager rich card save, validation, re-open, and nine-option GIF picker under Manager CSP at " + width + "px.");
+    console.log("[PASS] Compact searchable emoji catalog, instant :shortcode: suggestions, caret insertion, and Seerr save and re-open at " + width + "px.");
+    console.log("[PASS] Spaces, authored NBSP, blank paragraphs, and soft breaks survive save, re-open, continued editing, and undo at " + width + "px.");
   }
 } finally {
   await browser?.close();

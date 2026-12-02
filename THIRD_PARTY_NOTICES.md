@@ -2,9 +2,12 @@
 
 ## Bundled artwork
 
-TautWeekly logos, package artwork, images, and animations are original custom
-TautWeekly for Plex artwork distributed under the repository's
-[MIT License](LICENSE).
+Original TautWeekly logos, package artwork, images, and animations are
+distributed under the repository's [MIT License](LICENSE).
+
+The Seerr title GIF animates the [Seerr project logo](https://github.com/seerr-team/seerr/blob/e460211e0f6e0bd43e2a5cd429d46267321a216f/public/os_icon.svg).
+The source logo is covered by the [Seerr MIT License](https://github.com/seerr-team/seerr/blob/e460211e0f6e0bd43e2a5cd429d46267321a216f/LICENSE),
+Copyright © 2020 sct. The MIT terms are included in [LICENSE](LICENSE).
 
 The Windows asset-repair helper retrieves the canonical custom movie and TV
 animations from this repository rather than from an external artwork project.
@@ -50,6 +53,11 @@ and its use identifies the optional integration without implying endorsement.
 Homarr Labs Dashboard Icons is licensed under the
 [Apache License, Version 2.0](https://github.com/homarr-labs/dashboard-icons/blob/1cdb6d737c3623705109fb8f4aee890adab58d3b/LICENSE).
 
+The bundled Seerr body emoji is a resized copy of
+[Seerr PNG](https://github.com/homarr-labs/dashboard-icons/blob/98408cbab42651eca7dc346a0dea8d6527229559/png/seerr.png)
+from Homarr Labs Dashboard Icons, distributed under the
+[Apache License, Version 2.0](https://github.com/homarr-labs/dashboard-icons/blob/98408cbab42651eca7dc346a0dea8d6527229559/LICENSE).
+
 ## Custom Text Card editor
 
 The Manager and GUI Preview serve byte-identical browser builds from these
@@ -69,10 +77,18 @@ DOMPurify is Copyright Cure53 and other contributors. TautWeekly distributes
 it under the Apache License, Version 2.0, reproduced below. The included build
 also carries the upstream dual-license notice.
 
-### Squire and js-sha256 MIT License
+The Unicode emoji catalog uses the standard tags from the
+[GerHobbelt emoji list](https://gist.github.com/GerHobbelt/b9b87a2257ddd5251a45628d61385717)
+and the corresponding Unicode sequences and descriptions from
+[GitHub gemoji](https://github.com/github/gemoji/tree/ee6e06c648e85d601756b573d356327d4e51031d).
+The catalog excludes the list's GitHub-hosted, image-only custom icons. The
+development generator pins both source files and verifies their checksums.
+
+### Squire, js-sha256, and gemoji MIT License
 
     Squire Copyright © 2011–2023 by Neil Jenkins
     js-sha256 Copyright (c) 2014-2025 Chen, Yi-Cyuan
+    gemoji Copyright (c) 2019 GitHub, Inc.
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to

@@ -144,8 +144,8 @@ const galleryCardPosition = galleryRich.indexOf("SERVER NOTES");
 const galleryPickPosition = galleryRich.indexOf('class="email-card pick-of-the-week"');
 assert.ok(galleryWelcomePosition >= 0 && galleryWelcomePosition < galleryCardPosition &&
   galleryCardPosition < galleryPickPosition, "gallery rich body lost welcome and stacked Pick ordering");
-assert.match(galleryRich, /href="https:\/\/seerr\.dev\/"[^>]*color:#72aef7[^>]*><strong>Seerr Requests &amp; Issues/);
-assert.match(galleryRich, /href="https:\/\/www\.githubstatus\.com\/"[^>]*color:#82d5a5[^>]*><strong>Status Page/);
+assert.match(galleryRich, /href="https:\/\/seerr\.dev\/"[^>]*><span style="color:#72aef7"><strong>Seerr Requests &amp; Issues/);
+assert.match(galleryRich, /href="https:\/\/www\.githubstatus\.com\/"[^>]*><span style="color:#82d5a5"><strong>Status Page/);
 gallery.movies.splice(1);
 assertReleaseLine(gallery.email(galleryQuiet), "1 TRENDING MOVIE", "gallery Trending-only fallback");
 gallery.shows.splice(0);
@@ -353,10 +353,34 @@ for (const id of previewIds) {
   assert.ok(renderedCard && html.indexOf(renderedCard) < html.indexOf('<div class="release-meta">'), `${id} lost the top card`);
   assert.equal(occurrences(renderedCard, 'align="center"'), 2);
   assert.match(renderedCard, /<em>Having trouble connecting\?<\/em>/);
-  assert.match(renderedCard, /href="https:\/\/seerr\.dev\/"[^>]*color:#72aef7[^>]*><strong>Seerr Requests &amp; Issues/);
-  assert.match(renderedCard, /href="https:\/\/www\.githubstatus\.com\/"[^>]*color:#82d5a5[^>]*><strong>Status Page/);
+  assert.match(renderedCard, /href="https:\/\/seerr\.dev\/"[^>]*><span style="color:#72aef7"><strong>Seerr Requests &amp; Issues/);
+  assert.match(renderedCard, /href="https:\/\/www\.githubstatus\.com\/"[^>]*><span style="color:#82d5a5"><strong>Status Page/);
+  assert.match(renderedCard, /class="demo-card-emoji" src="media\/seerr-emoji\.png" alt="Seerr" width="18" height="18"/);
   assert.ok(renderedCard.includes('src="media/tickets.gif"'));
 }
+const groupedLink = customCardFixture.renderBody({ version: 1, paragraphs: [{ align: "right", runs: [
+  { text: "Alpha  ", bold: true },
+  { text: " Beta", href: "https://seerr.dev/", italic: true, color: "#82d5a5", size: "lg" },
+  { text: " and gamma\n", href: "https://seerr.dev/", bold: true, size: "sm" },
+] }] }, "");
+assert.equal(occurrences(groupedLink, '<a href="https://seerr.dev/"'), 1);
+assert.match(groupedLink, /align="right"[^>]*white-space:pre-wrap/);
+assert.match(groupedLink, /<strong>Alpha&#160;&#160;<\/strong><a /);
+assert.match(groupedLink, /<span style="font-size:16px;color:#82d5a5"><em> Beta<\/em><\/span><span style="font-size:11px"><strong> and gamma<br><\/strong><\/span><\/a><br>/);
+for (const id of ["seerr", "action", "birthday"]) {
+  setCardField("TitleGif", { value: id });
+  const rendered = preview.html("demo-normal");
+  assert.equal(occurrences(rendered, 'class="custom-title-gif"'), 1);
+  assert.ok(rendered.includes(`class="custom-title-gif" src="media/custom-title-${id}.gif" width="18" height="18" alt=""`));
+}
+setCardField("Title", { value: "   " });
+assert.doesNotMatch(preview.html("demo-normal"), /class="custom-title-gif"/);
+setCardField("Title", { value: "Custom title" });
+for (const id of ["none", "../custom-title-action.gif", "https://example.test/custom-title-action.gif"]) {
+  setCardField("TitleGif", { value: id });
+  assert.doesNotMatch(preview.html("demo-normal"), /class="custom-title-gif"/);
+}
+setCardField("TitleGif", { value: "birthday" });
 const unchangedSignature = preview.signature();
 const editedDocument = customCardFixture.sample();
 editedDocument.paragraphs[0].runs = [
@@ -438,6 +462,13 @@ assert.equal(richFields.CustomTextCardDocument.version, 1);
 assert.equal(richFields.CustomTextCardDocument.paragraphs.length, 2);
 assert.equal(richFields.CustomTextCardBody, customCardFixture.plainBody);
 assert.equal(richFields.CustomTextCardTitleGif, "tickets");
+for (const id of ["seerr", "action", "birthday", "none"]) {
+  const response = await richMock.window.fetch("/api/v1/config", { method: "PUT", body: JSON.stringify({
+    values: { CustomTextCardTitleGif: id },
+  }) });
+  assert.equal(response.status, 200);
+  assert.equal((await readRichMock()).fields.find(({ name }) => name === "CustomTextCardTitleGif").value, id);
+}
 const cleared = await richMock.window.fetch("/api/v1/config", { method: "PUT", body: JSON.stringify({
   values: { CustomTextCardDocument: null, CustomTextCardBody: "Legacy-style text" },
 }) });

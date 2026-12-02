@@ -33,7 +33,7 @@ func TestManagerRichCardSaveRoundTrip(t *testing.T) {
 	hash := fmt.Sprintf("%x", sha256.Sum256(pngBytes.Bytes()))
 	encodedImage := base64.StdEncoding.EncodeToString(pngBytes.Bytes())
 	document := fmt.Sprintf(`{"version":1,"paragraphs":[
-		{"align":"center","runs":[{"text":"🎬 "},{"text":"Seerr","bold":true,"size":"lg","color":"#82d5a5","href":"https://seerr.dev/"},{"text":" & status","italic":true,"href":"https://www.githubstatus.com/"}]},
+		{"align":"center","runs":[{"text":"🎬 "},{"emoji":"seerr"},{"text":" and "},{"emoji":"seerr"},{"text":" status","italic":true,"href":"https://www.githubstatus.com/"}]},
 		{"runs":[{"image":%q,"alt":"Example icon"},{"image":%q,"alt":" again"}]}],
 		"images":{%q:{"type":"image/png","data":%q}}}`, hash, hash, hash, encodedImage)
 	request = validConfigSaveRequest(t, initial.Editor)
@@ -43,12 +43,15 @@ func TestManagerRichCardSaveRoundTrip(t *testing.T) {
 		t.Fatalf("rich save failed: fields=%v err=%v plan=%+v", issues, err, result.PostSave)
 	}
 	view := ReadConfigEditor(root)
-	if got := editorField(t, view, customCardBodyKey).Value; got != "🎬 Seerr & status\nExample icon again" {
+	if got := editorField(t, view, customCardBodyKey).Value; got != "🎬 Seerr and Seerr status\nExample icon again" {
 		t.Fatalf("derived fallback = %q", got)
 	}
 	encoded, err := json.Marshal(editorField(t, view, customCardDocumentKey).Value)
 	if err != nil || !strings.Contains(string(encoded), encodedImage) {
 		t.Fatal("editor omitted the authored image")
+	}
+	if strings.Count(string(encoded), `{"emoji":"seerr"}`) != 2 {
+		t.Fatal("editor did not preserve both bundled Seerr emoji runs")
 	}
 	redacted, err := json.Marshal(ReadRedactedConfig(root))
 	if err != nil || bytes.Contains(redacted, []byte(encodedImage)) {
@@ -90,6 +93,9 @@ func TestManagerRejectsUnsupportedRichCardInput(t *testing.T) {
 		"unknown version":     `{"version":2,"paragraphs":[{"runs":[{"text":"Text"}]}]}`,
 		"unreferenced asset":  `{"version":1,"paragraphs":[{"runs":[{"text":"Text"}]}],"images":{"value":{}}}`,
 		"missing image":       fmt.Sprintf(format, `{"image":"abc","alt":"Example image"}`),
+		"unapproved emoji":    fmt.Sprintf(format, `{"emoji":"https://example.org/seerr.png"}`),
+		"non-string emoji":    fmt.Sprintf(format, `{"emoji":["seerr"]}`),
+		"emoji with URL":      fmt.Sprintf(format, `{"emoji":"seerr","src":"https://example.org/seerr.png"}`),
 		"invisible card":      fmt.Sprintf(format, `{"text":" \n\t\u200b\u200d "}`),
 		"unicode over limit":  fmt.Sprintf(format, fmt.Sprintf(`{"text":"%s"}`, strings.Repeat("🎬", 2001))),
 	}

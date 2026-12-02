@@ -72,6 +72,13 @@ func validateCustomCardDocument(value any) (map[string]any, string, string) {
 			if !ok {
 				return nil, "", "The card body contains unsupported formatting."
 			}
+			if emoji, present := run["emoji"]; present {
+				if emoji != "seerr" || !customCardKeys(run, "emoji") {
+					return nil, "", "Choose a bundled emoji from the card editor."
+				}
+				fallback.WriteString("Seerr")
+				continue
+			}
 			if imageID, hasImage := run["image"]; hasImage {
 				key, keyOK := imageID.(string)
 				alt, altOK := run["alt"].(string)

@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.30.3";
-  const PREVIOUS_VERSION = "0.30.2";
+  const DEMO_VERSION = "0.31.0";
+  const PREVIOUS_VERSION = "0.30.3";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -20,7 +20,7 @@
   const BACKUP_LIMIT = 10;
   const OPERATION_HISTORY_LIMIT = 20;
   const DIAGNOSTIC_LIMIT = 20;
-  const TITLE_GIF_IDS = new Set(["none", "celebrate", "construction", "rocket", "tickets", "warning", "alert"]);
+  const TITLE_GIF_IDS = new Set(["none", "celebrate", "construction", "rocket", "tickets", "warning", "alert", "seerr", "action", "birthday"]);
   const retainNewest = (items, maximum) => items.slice(0, maximum);
   let backupSequence = 20;
   let diagnosticSequence = 30;

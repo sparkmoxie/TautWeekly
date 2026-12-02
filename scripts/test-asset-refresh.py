@@ -179,6 +179,8 @@ class AssetRefreshTests(unittest.TestCase):
         source = ROOT / "platforms/nas-docker/app/assets-default"
         bundled = {path.name: path.read_bytes() for path in source.iterdir()}
         self.assertTrue({"pick-clapper.gif", "pick-star.gif"} <= bundled.keys())
+        self.assertTrue({"custom-title-action.gif", "custom-title-birthday.gif",
+                         "custom-title-seerr.gif", "seerr-emoji.png"} <= bundled.keys())
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(refresh.refresh_assets(source, self.data), len(bundled))
         for destination in (self.data / "assets", self.data / "output/assets"):

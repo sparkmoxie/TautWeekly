@@ -291,7 +291,14 @@ alignment, or an emoji. Select text and use the link button or **Ctrl+K**
 to edit or remove it. The editor supports undo, redo, clear formatting, and
 pasting text with supported formatting.
 
-[Try two labeled links in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
+Open the emoji picker to search by name, tag such as `:joy:`, or emoji glyph.
+Matching tags appear as you type. Select a result to insert it at the cursor.
+Unicode emoji stay in the text. The Seerr logo appears first in the picker and
+renders as an 18×18 local image. Email includes one inline copy when the logo
+is used, even if you insert it more than once. Plain text uses `Seerr`, and
+the logo does not use one of the three local image slots.
+
+[Try the Custom Text Card in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
 
 | Key | Default | Accepted range | Purpose |
 |---|---:|---:|---|
@@ -299,7 +306,7 @@ pasting text with supported formatting.
 | `CustomTextCardBorderColor` | `#72aef7` | Six-digit hex color | Selects the optional card-border color |
 | `CustomTextCardBorderOpacity` | `34` | 0-100 | Sets border opacity; 0 removes the visible border |
 | `CustomTextCardTitle` | empty | 0-120 characters | Optional gold uppercase label at the Welcome Aboard title size |
-| `CustomTextCardTitleGif` | `none` | `celebrate`, `construction`, `rocket`, `tickets`, `warning`, `alert`, or `none` | Optional packaged GIF appended to a non-empty rendered title |
+| `CustomTextCardTitleGif` | `none` | `celebrate`, `construction`, `rocket`, `tickets`, `warning`, `alert`, `seerr`, `action`, `birthday`, or `none` | Optional packaged GIF appended to a non-empty rendered title |
 | `CustomTextCardSubheading` | empty | 0-200 characters | Optional large white heading |
 | `CustomTextCardBody` | empty | Up to 2,000 characters | Literal body for text-only cards and compatibility fallback for formatted cards |
 | `CustomTextCardDocument` | unset | Versioned document set by Manager | Optional structured body with text runs, paragraph alignment, named links, and local images |

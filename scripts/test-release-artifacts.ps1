@@ -60,7 +60,7 @@ function Get-ZipEntryBytes([IO.Compression.ZipArchiveEntry]$Entry) {
         $stream.Dispose()
     }
 }
-function Assert-WatchedPngBytes([string]$PackageName, [string]$AssetName, [byte[]]$Bytes, [hashtable]$Expected) {
+function Assert-PackagedPngBytes([string]$PackageName, [string]$AssetName, [byte[]]$Bytes, [hashtable]$Expected) {
     Assert-True ($Bytes.Length -gt 25 -and
         [BitConverter]::ToString($Bytes, 0, 8) -eq '89-50-4E-47-0D-0A-1A-0A') "$PackageName $AssetName is not a PNG."
     $width = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($Bytes, 16))
@@ -429,10 +429,14 @@ foreach ($pickGif in @('pick-clapper.gif', 'pick-star.gif')) {
 foreach ($genreName in $expectedGenreHashes.Keys) {
     Assert-True ($expectedGifHashes[$genreName] -ceq $expectedGenreHashes[$genreName]) "Genre manifests disagree: $genreName"
 }
-$expectedWatchedPngs = [ordered]@{
+$expectedPngs = [ordered]@{
     'watched.png' = @{ Hash='26744BE4A08445006673CEE9757E88937FF6A98406ECA4ACF6C4DA4FC2B20498'; Width=20; Height=20 }
     'watched-desktop.png' = @{ Hash='714BBB0D84C41A22AD38717A52BF177029F8854EC3ACE48E753C162D7E97A52E'; Width=26; Height=26 }
 }
+foreach ($asset in $gifManifest.bundledPngs) {
+    $expectedPngs[$asset.name] = @{ Hash = $asset.sha256.ToUpperInvariant(); Width = $asset.width; Height = $asset.height }
+}
+Assert-True ($expectedPngs.Contains('seerr-emoji.png')) 'The Seerr body emoji must be present in the email asset manifest.'
 $expectedWindowsManagerSocialHash = '1AB6B9CE65FD8E6A9587453484E1969348C952057F8087A734B602856DAC761D'
 $windowsManagerSocialPath = Join-Path $Root 'platforms/windows/manager-assets/tautweekly-social-preview.jpg'
 Assert-True (Test-Path -LiteralPath $windowsManagerSocialPath -PathType Leaf) 'Windows Manager social preview is missing.'
@@ -789,14 +793,14 @@ foreach ($archiveName in $expected.Keys) {
             $actualGifHash = Get-ZipEntrySha256 -Entry $gifEntry[0]
             Assert-True ($actualGifHash -ceq $expectedGifHashes[$gifName]) "$archiveName contains stale $gifName bytes."
         }
-        foreach ($watchedAssetName in $expectedWatchedPngs.Keys) {
-            $expectedWatchedAsset = $expectedWatchedPngs[$watchedAssetName]
-            $watchedEntryName = "$($assetRoots[$archiveName])/$watchedAssetName"
-            $watchedEntry = @($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq $watchedEntryName })
-            Assert-True ($watchedEntry.Count -eq 1) "$archiveName is missing $watchedEntryName"
-            Assert-True ((Get-ZipEntrySha256 -Entry $watchedEntry[0]) -ceq $expectedWatchedAsset.Hash) "$archiveName contains stale $watchedAssetName bytes."
-            $watchedBytes = Get-ZipEntryBytes -Entry $watchedEntry[0]
-            Assert-WatchedPngBytes -PackageName $archiveName -AssetName $watchedAssetName -Bytes $watchedBytes -Expected $expectedWatchedAsset
+        foreach ($pngName in $expectedPngs.Keys) {
+            $expectedPng = $expectedPngs[$pngName]
+            $pngEntryName = "$($assetRoots[$archiveName])/$pngName"
+            $pngEntry = @($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq $pngEntryName })
+            Assert-True ($pngEntry.Count -eq 1) "$archiveName is missing $pngEntryName"
+            Assert-True ((Get-ZipEntrySha256 -Entry $pngEntry[0]) -ceq $expectedPng.Hash) "$archiveName contains stale $pngName bytes."
+            $pngBytes = Get-ZipEntryBytes -Entry $pngEntry[0]
+            Assert-PackagedPngBytes -PackageName $archiveName -AssetName $pngName -Bytes $pngBytes -Expected $expectedPng
         }
         $packagedPlatformEntries = @($archive.Entries | Where-Object {
             $_.FullName.Replace('\', '/') -match ('^' + [regex]::Escape($assetRoots[$archiveName]) + '/platform-[a-z0-9-]+[.]png$')
@@ -955,15 +959,15 @@ foreach ($tarArchive in $tarArchives) {
             $actualGifHash = (Get-FileHash -LiteralPath $gifPath -Algorithm SHA256).Hash
             Assert-True ($actualGifHash -ceq $expectedGifHashes[$gifName]) "$($tarArchive.Name) contains stale $gifName bytes."
         }
-        foreach ($watchedAssetName in $expectedWatchedPngs.Keys) {
-            $expectedWatchedAsset = $expectedWatchedPngs[$watchedAssetName]
+        foreach ($pngName in $expectedPngs.Keys) {
+            $expectedPng = $expectedPngs[$pngName]
             $assetRoot = $assetRoots[$zipName].Substring($packageName.Length + 1)
-            $watchedPath = Join-Path $packageRoot (Join-Path $assetRoot $watchedAssetName)
-            Assert-True (Test-Path -LiteralPath $watchedPath -PathType Leaf) "$($tarArchive.Name) is missing $assetRoot/$watchedAssetName"
-            $actualWatchedHash = (Get-FileHash -LiteralPath $watchedPath -Algorithm SHA256).Hash
-            Assert-True ($actualWatchedHash -ceq $expectedWatchedAsset.Hash) "$($tarArchive.Name) contains stale $watchedAssetName bytes."
-            $watchedBytes = [IO.File]::ReadAllBytes($watchedPath)
-            Assert-WatchedPngBytes -PackageName $tarArchive.Name -AssetName $watchedAssetName -Bytes $watchedBytes -Expected $expectedWatchedAsset
+            $pngPath = Join-Path $packageRoot (Join-Path $assetRoot $pngName)
+            Assert-True (Test-Path -LiteralPath $pngPath -PathType Leaf) "$($tarArchive.Name) is missing $assetRoot/$pngName"
+            $actualPngHash = (Get-FileHash -LiteralPath $pngPath -Algorithm SHA256).Hash
+            Assert-True ($actualPngHash -ceq $expectedPng.Hash) "$($tarArchive.Name) contains stale $pngName bytes."
+            $pngBytes = [IO.File]::ReadAllBytes($pngPath)
+            Assert-PackagedPngBytes -PackageName $tarArchive.Name -AssetName $pngName -Bytes $pngBytes -Expected $expectedPng
         }
         foreach ($brandFile in $expectedBrandFiles[$zipName].GetEnumerator()) {
             $relativeBrandPath = $brandFile.Key.Substring($packageName.Length + 1)
