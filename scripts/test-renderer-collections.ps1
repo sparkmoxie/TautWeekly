@@ -101,6 +101,8 @@ $requiredFunctions = @(
     'Read-ConfiguredCustomTextCard',
     'Get-CustomTextCardTableHtml',
     'Get-CustomTextCardPlainText',
+    'Require-ConfigValue',
+    'Send-NewsletterMail',
     'Get-UserStats',
     'Add-UserStatsMediaMetadata',
     'New-ZeroPreviewStats',
@@ -561,6 +563,11 @@ foreach ($relativePath in $rendererPaths) {
         PlexWebUrl           = 'https://app.plex.tv/'
         PlexButtonLabel      = 'View & Request'
         ScheduleDay          = 'Friday'
+        SmtpHost             = 'localhost'
+        SmtpPort             = 25
+        SmtpUseAuthentication = $false
+        FromEmail            = 'sender@example.com'
+        FromName             = 'Test newsletter'
         CustomTextCardEnabled = $true
         CustomTextCardBorderColor = '#72aef7'
         CustomTextCardBorderOpacity = 34
@@ -570,6 +577,15 @@ foreach ($relativePath in $rendererPaths) {
         CustomTextCardBody = "First <line> & safe`r`nSecond line"
         CustomTextCardDocument = $null
     }
+    $script:TautWeeklyResultBccAcceptedCount = 0
+    $script:TautWeeklyResultBccRejectedCount = 0
+    function Send-TautWeeklySmtpMessage {
+        param($MailMessage, $Config, $EnvelopeBcc, $SizeMetrics)
+        $script:linkedResourceIds = @($MailMessage.AlternateViews[1].LinkedResources | ForEach-Object ContentId)
+        return @{ BccAcceptedCount = 0; BccRejectedCount = 0 }
+    }
+    $fixtureMail = @{ To = 'viewer@example.com'; Subject = 'Newsletter'; PlainText = 'Newsletter'; PosterAssets = @() }
+    $staleTitleGifHtml = '<img src="cid:custom_title_seerr"><img src="cid:custom_title_alert">'
 
     Assert-True ((Get-ConfiguredPlexButtonLabel) -eq 'View & Request') "$relativePath did not return the configured button label"
     $script:ConfiguredCustomTextCard = $null
@@ -583,18 +599,53 @@ foreach ($relativePath in $rendererPaths) {
     Assert-True ($customCardHtml.Contains('width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:-4px;margin-left:6px;"')) "$relativePath changed the approved title GIF dimensions or alignment"
     $customCardEmailHtml = Get-CustomTextCardTableHtml -ImageMode Email
     Assert-True ($customCardEmailHtml.Contains('cid:custom_title_celebrate')) "$relativePath did not map the selected title GIF to its deterministic email CID"
-    $script:Config.CustomTextCardTitleGif = '../celebrate.gif'
+    $titleGifFiles = [ordered]@{
+        celebrate = 'celebrate.gif'
+        construction = 'construction.gif'
+        rocket = 'rocket.gif'
+        tickets = 'tickets.gif'
+        warning = 'warning.gif'
+        alert = 'alert.gif'
+        seerr = 'custom-title-seerr.gif'
+        action = 'custom-title-action.gif'
+        birthday = 'custom-title-birthday.gif'
+    }
+    foreach ($id in $titleGifFiles.Keys) {
+        $script:Config.CustomTextCardTitleGif = " $($id.ToUpperInvariant()) "
+        $script:ConfiguredCustomTextCard = $null
+        $preview = Get-CustomTextCardTableHtml -ImageMode Preview
+        $email = Get-CustomTextCardTableHtml -ImageMode Email
+        Assert-True ($preview.Contains(('src="../assets/{0}"' -f $titleGifFiles[$id]))) "$relativePath did not load the packaged GIF for $id in Preview"
+        Assert-True ($email.Contains(('src="cid:custom_title_{0}"' -f $id))) "$relativePath did not render the unique title GIF CID for $id in email"
+        Send-NewsletterMail @fixtureMail -Html ($email + $staleTitleGifHtml)
+        Assert-True ($script:linkedResourceIds.Count -eq 1 -and $script:linkedResourceIds[0] -eq "custom_title_$id") "$relativePath attached an unselected title GIF while sending $id"
+    }
+    foreach ($id in @('none', '', '../celebrate.gif', 'custom-title-seerr.gif', 'https://example.test/action.gif', 'data:image/gif;base64,AAAA')) {
+        $script:Config.CustomTextCardTitleGif = $id
+        $script:ConfiguredCustomTextCard = $null
+        Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Email).Contains('<img')) "$relativePath rendered a title image for unselected or invalid ID '$id'"
+        Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Preview).Contains('<img')) "$relativePath previewed a title image for unselected or invalid ID '$id'"
+        Send-NewsletterMail @fixtureMail -Html $staleTitleGifHtml
+        Assert-True ($script:linkedResourceIds.Count -eq 0) "$relativePath attached a title GIF for unselected or invalid ID '$id'"
+    }
+    $script:Config.CustomTextCardTitleGif = 'seerr'
+    $script:Config.CustomTextCardTitle = '  '
     $script:ConfiguredCustomTextCard = $null
-    Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Email).Contains('custom_title_')) "$relativePath accepted an unsafe title GIF identifier"
-    $script:Config.CustomTextCardTitleGif = 'celebrate.gif'
-    $script:ConfiguredCustomTextCard = $null
-    Assert-True (-not (Get-CustomTextCardTableHtml -ImageMode Preview).Contains('../assets/celebrate.gif')) "$relativePath accepted a filename in place of an allowlisted title GIF ID"
-    $script:Config.CustomTextCardTitleGif = 'celebrate'
+    foreach ($mode in @('Preview', 'Email')) {
+        $withoutTitle = Get-CustomTextCardTableHtml -ImageMode $mode
+        Assert-True ($withoutTitle.Contains('custom-text-card') -and -not $withoutTitle.Contains('<img')) "$relativePath rendered the GIF for a blank title in $mode"
+    }
+    Send-NewsletterMail @fixtureMail -Html $staleTitleGifHtml
+    Assert-True ($script:linkedResourceIds.Count -eq 0) "$relativePath attached a GIF for a blank title"
+    $script:Config.CustomTextCardTitle = 'Custom <Title>'
     $script:ConfiguredCustomTextCard = $null
     $script:Config.CustomTextCardEnabled = $false
     $script:ConfiguredCustomTextCard = $null
     Assert-True ([string]::IsNullOrWhiteSpace((Get-CustomTextCardTableHtml))) "$relativePath rendered the disabled custom text card"
+    Send-NewsletterMail @fixtureMail -Html $staleTitleGifHtml
+    Assert-True ($script:linkedResourceIds.Count -eq 0) "$relativePath attached a GIF for the disabled card"
     $script:Config.CustomTextCardEnabled = $true
+    $script:Config.CustomTextCardTitleGif = 'celebrate'
     $script:ConfiguredCustomTextCard = $null
 
     $script:OutputDir = Join-Path ([IO.Path]::GetTempPath()) ('tautweekly-card-' + [Guid]::NewGuid().ToString('N'))
@@ -626,6 +677,19 @@ foreach ($relativePath in $rendererPaths) {
                 @{ align = 'right'; runs = @(
                     @{ image = $imageID; alt = 'A sample <image>' },
                     @{ image = $imageID; alt = 'Duplicate image' }
+                ) },
+                @{ runs = @(
+                    @{ emoji = 'seerr' },
+                    @{ text = ' and ' },
+                    @{ emoji = 'seerr' }
+                ) },
+                @{ runs = @(
+                    @{ text = '  Start ' },
+                    @{ text = ' middle '; href = $status; bold = $true; italic = $true; size = 'lg'; color = '#f99ca5' },
+                    @{ text = "  End  `n Next " }
+                ) },
+                @{ runs = @(
+                    @{ text = "Terminal break`n"; href = $status }
                 ) }
             )
             images = $images
@@ -646,8 +710,20 @@ foreach ($relativePath in $rendererPaths) {
         Assert-True ([Net.WebUtility]::HtmlDecode($emailHtml).Contains("<i>literal</i> $rocket") -and -not $emailHtml.Contains('<i>literal</i>')) "$relativePath lost Unicode or emitted literal HTML as markup"
         Assert-True ($emailHtml.Contains('><br></div>') -and $emailHtml.Contains('alt="A sample &lt;image&gt;"')) "$relativePath lost a blank paragraph or failed to escape image alt text"
         Assert-True (($plainText.Contains("Seerr Requests & Issues ($requests) or Status Page ($status)") -and $plainText.Contains("<i>literal</i> $rocket")) -and $plainText.Contains('[A sample <image>][Duplicate image]')) "$relativePath lost plain-text labels, link destinations, Unicode or alt text"
+        Assert-True ($plainText.Contains('Seerr and Seerr')) "$relativePath lost the plain-text Seerr fallback"
+        Assert-True ($emailHtml.Contains('white-space:pre-wrap;overflow-wrap:anywhere;') -and
+            $emailHtml.Contains('&#160;&#160;Start&#160;<a') -and
+            $emailHtml.Contains('<span style="font-size:16px;color:#f99ca5;"><em><strong> middle&#160;</strong></em></span></a>&#160; End&#160;&#160;<br>&#160;Next&#160;')) "$relativePath collapsed intentional spaces at line edges or across formatted links"
+        Assert-True ($plainText.Contains("  Start  middle  ($status)  End  `r`n Next ")) "$relativePath lost literal spaces or a link destination in the text fallback"
+        Assert-True ($emailHtml.Contains('Terminal break<br></a><br></div>')) "$relativePath lost the visible blank line after a terminal soft break"
+        $seerrCid = 'custom_emoji_seerr'
+        $seerrEmailMarker = 'src="cid:custom_emoji_seerr" alt="Seerr" width="18" height="18"'
+        Assert-True (([regex]::Matches($emailHtml, [regex]::Escape($seerrEmailMarker))).Count -eq 2) "$relativePath did not render both fixed-size Seerr emoji runs"
         Assert-True (([regex]::Matches($emailHtml, "src=`"cid:$cid`"")).Count -eq 2) "$relativePath did not reuse the same CID for both image occurrences"
         Assert-True (-not $emailHtml.Contains('data:') -and -not $emailHtml.Contains($unusedID)) "$relativePath leaked unwanted image data to email HTML"
+        Send-NewsletterMail @fixtureMail -Html $emailHtml
+        Assert-True ($script:linkedResourceIds.Count -eq 3 -and $seerrCid -in $script:linkedResourceIds -and
+            $cid -in $script:linkedResourceIds -and 'custom_title_celebrate' -in $script:linkedResourceIds) "$relativePath did not embed the body emoji, uploaded image and title GIF as separate deduplicated resources"
 
         $view = [Net.Mail.AlternateView]::CreateAlternateViewFromString($emailHtml)
         try {
@@ -660,6 +736,7 @@ foreach ($relativePath in $rendererPaths) {
         finally { $view.Dispose() }
 
         $previewHtml = Get-CustomTextCardTableHtml -ImageMode Preview
+        Assert-True ($previewHtml.Contains('src="../assets/seerr-emoji.png" alt="Seerr" width="18" height="18"')) "$relativePath did not preview the Seerr emoji from bundled local assets"
         $fileName = "custom-card-$imageID.png"
         Assert-True ($previewHtml.Contains("src=`"custom-card/$fileName`"") -and -not $previewHtml.Contains('data:')) "$relativePath did not use a local image in preview HTML"
         $previewImages = @(Get-ChildItem -LiteralPath $previewFolder -File)
@@ -682,10 +759,31 @@ foreach ($relativePath in $rendererPaths) {
             Assert-True ([string]::IsNullOrEmpty((Get-CustomTextCardTableHtml)) -and $view.LinkedResources.Count -eq 0) "$relativePath delivered content or attached a stale image after disabling the card"
         }
         finally { $view.Dispose() }
+        Send-NewsletterMail @fixtureMail -Html $emailHtml
+        Assert-True ($script:linkedResourceIds.Count -eq 0) "$relativePath embedded stale rich card images after disabling the card"
         $script:Config.CustomTextCardEnabled = $true
         $script:ConfiguredCustomTextCard = $null
 
         $legacyHtml = 'First &lt;line&gt; &amp; safe<br>Second line'
+        $emojiRuns = $script:Config.CustomTextCardDocument.paragraphs[3].runs
+        $validEmoji = $emojiRuns[0]
+        foreach ($invalidEmoji in @(@{ emoji = '../seerr-emoji.png' }, @{ emoji = 'Seerr' }, @{ emoji = 'https://example.test/seerr.png' }, @{ emoji = 'seerr'; src = 'seerr-emoji.png' })) {
+            $emojiRuns[0] = [PSCustomObject]$invalidEmoji
+            $script:ConfiguredCustomTextCard = $null
+            Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains($legacyHtml)) "$relativePath did not reject an invalid bundled emoji run"
+        }
+        $emojiRuns[0] = $validEmoji
+        $bundledAssets = $script:AssetsDir
+        try {
+            $script:AssetsDir = $script:OutputDir
+            $script:ConfiguredCustomTextCard = $null
+            Assert-True ((Get-CustomTextCardTableHtml -ImageMode Preview).Contains('Seerr and Seerr')) "$relativePath lost the text fallback when the bundled PNG was absent"
+            Assert-True ((Get-CustomTextCardTableHtml -ImageMode Email).Contains('Seerr and Seerr')) "$relativePath lost the email text fallback when the bundled PNG was absent"
+        }
+        finally {
+            $script:AssetsDir = $bundledAssets
+            $script:ConfiguredCustomTextCard = $null
+        }
         foreach ($invalidLink in @('javascript:alert(1)', '//example.test', 'https://user@example.org/', 'https://@example.test/', 'https://example.test\bad', "https://example.test/`tbad")) {
             $script:Config.CustomTextCardDocument.paragraphs[0].runs[0].href = $invalidLink
             $script:ConfiguredCustomTextCard = $null

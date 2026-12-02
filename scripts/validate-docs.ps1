@@ -422,28 +422,36 @@ foreach ($reference in $mediaReferences) {
     }
 }
 
-$titleGifHashes = [ordered]@{
-    'alert.gif'        = '5519D94DEAAA5F0CEE21F5F2F2CBB589145820C86E47FCAA423C5A1A58561B37'
-    'celebrate.gif'    = 'A142E1EB25D6277BF95A3086221BA141700E1EF96FC47C3B6A3E1919A4D18FB1'
-    'construction.gif' = '08B3B20C4240E4EEA16F3E72645B0D49A705314B8396BF2D7B8D853926855638'
-    'rocket.gif'       = '38FC98792F107C94ECCB9DE2B4561AF9837644978E8FD35AA9950B4598D4522A'
-    'tickets.gif'      = '332193167C44D5B73DE43DB86B8AD11064EEF61744DF043A26A768E020EAF669'
-    'warning.gif'      = 'AE9913885C0B0579A9548F30C0D06629A007175628F24D715E63E572FEB749B8'
+$titleGifFiles = [ordered]@{
+    celebrate    = 'celebrate.gif'
+    construction = 'construction.gif'
+    rocket       = 'rocket.gif'
+    tickets      = 'tickets.gif'
+    warning      = 'warning.gif'
+    alert        = 'alert.gif'
+    seerr        = 'custom-title-seerr.gif'
+    action       = 'custom-title-action.gif'
+    birthday     = 'custom-title-birthday.gif'
 }
-foreach ($entry in $titleGifHashes.GetEnumerator()) {
-    $assetPath = Join-Path $guiPreviewMedia $entry.Key
+$emailGifManifest = Get-Content -LiteralPath (Join-Path $Root 'assets/email-gifs.json') -Raw | ConvertFrom-Json
+$emailGifHashes = @{}
+foreach ($asset in $emailGifManifest.assets) {
+    $emailGifHashes[$asset.name] = $asset.sha256
+}
+foreach ($entry in $titleGifFiles.GetEnumerator()) {
+    $assetPath = Join-Path $guiPreviewMedia $entry.Value
     if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) {
         throw "GUI Preview title GIF is missing: $assetPath"
     }
     $actualHash = (Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash
-    if ($actualHash -ne $entry.Value) {
-        throw "GUI Preview title GIF was visually or bytewise modified: $($entry.Key)"
+    if ($actualHash -ne $emailGifHashes[$entry.Value]) {
+        throw "GUI Preview title GIF differs from the email asset manifest: $($entry.Value)"
     }
-    $assetID = [IO.Path]::GetFileNameWithoutExtension($entry.Key)
-    if ($guiPreviewRich -notmatch [regex]::Escape("${assetID}: `"$($entry.Key)`"")) {
-        throw "GUI Preview safe title-GIF mapping is missing: $assetID"
+    if ($guiPreviewRich -notmatch [regex]::Escape("$($entry.Key): `"$($entry.Value)`"")) {
+        throw "GUI Preview safe title-GIF mapping is missing: $($entry.Key)"
     }
 }
+$mockTitleGifIDs = (@('none') + @($titleGifFiles.Keys) | ForEach-Object { '"' + $_ + '"' }) -join ', '
 
 $guiGenreAsset = Join-Path $guiPreviewMedia 'genre-scifi.gif'
 if (-not (Test-Path -LiteralPath $guiGenreAsset -PathType Leaf)) {
@@ -455,7 +463,7 @@ if ((Get-FileHash -LiteralPath $guiGenreAsset -Algorithm SHA256).Hash -ne '0C406
 
 foreach ($pattern in @(
     'CustomTextCardTitleGif.+asset-id.+none',
-    'TITLE_GIF_IDS = new Set\(\["none", "celebrate", "construction", "rocket", "tickets", "warning", "alert"\]\)',
+    [regex]::Escape("TITLE_GIF_IDS = new Set([$mockTitleGifIDs])"),
     'const titleGifAssets = Object\.freeze',
     'Object\.hasOwn\(titleGifAssets, requestedTitleGifID\)',
     'assetInput\.type = "hidden"',

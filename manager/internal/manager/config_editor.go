@@ -182,7 +182,7 @@ func configDefinitions() []configDefinition {
 		{Name: "CustomTextCardBorderColor", Label: "Border color", Group: "Custom text card", Type: "color", Default: "#72aef7", Help: "Choose the card accent color. Border opacity controls whether it is visible."},
 		{Name: "CustomTextCardBorderOpacity", Label: "Border opacity", Group: "Custom text card", Type: "range", Default: int64(34), Min: opacityMin, Max: opacityMax, Help: "Set to 0% for no border."},
 		{Name: "CustomTextCardTitle", Label: "Optional title", Group: "Custom text card", Type: "text", Default: "", Max: customTitleMax, Help: "Gold uppercase label using the Welcome Aboard title size."},
-		{Name: "CustomTextCardTitleGif", Label: "Optional title GIF", Group: "Custom text card", Type: "asset-id", Default: "none", Options: []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert"}, Help: "Optional allowlisted GIF displayed beside the uppercase title."},
+		{Name: "CustomTextCardTitleGif", Label: "Optional title GIF", Group: "Custom text card", Type: "asset-id", Default: "none", Options: []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert", "seerr", "action", "birthday"}, Help: "Optional allowlisted GIF displayed beside the uppercase title."},
 		{Name: "CustomTextCardSubheading", Label: "Optional subheading", Group: "Custom text card", Type: "text", Default: "", Max: customSubheadingMax, Help: "Large white heading using the Welcome Aboard heading size."},
 		{Name: customCardBodyKey, Label: "Card body (required when enabled)", Group: "Custom text card", Type: "textarea", Default: "", Max: customBodyMax, Help: "Format text, add named links, or insert a local PNG, JPEG, or GIF. Existing plain text keeps its line breaks."},
 		{Name: customCardDocumentKey, Group: "Custom text card", Type: "rich-document"},
@@ -695,7 +695,7 @@ func editorValue(value any, definition configDefinition) any {
 		return editorIDList(value)
 	}
 	if definition.Type == "asset-id" {
-		return normalizeCustomTextCardTitleGif(value)
+		return normalizeCustomTextCardTitleGif(value, definition.Options)
 	}
 	if definition.Type == "rich-document" {
 		if document, _, _ := validateCustomCardDocument(value); document != nil {
@@ -916,16 +916,14 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 	}
 }
 
-func normalizeCustomTextCardTitleGif(value any) string {
+func normalizeCustomTextCardTitleGif(value any, options []string) string {
 	text, ok := value.(string)
 	if !ok {
 		return "none"
 	}
 	text = strings.ToLower(strings.TrimSpace(text))
-	for _, allowed := range []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert"} {
-		if text == allowed {
-			return allowed
-		}
+	if containsFold(options, text) {
+		return text
 	}
 	return "none"
 }

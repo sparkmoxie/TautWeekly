@@ -176,7 +176,7 @@ if (Test-Path $configPath) {
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardBorderColor"] -and [string]$existingConfig.CustomTextCardBorderColor -match '^#[0-9a-fA-F]{6}$') { $existingCustomTextCardBorderColor = ([string]$existingConfig.CustomTextCardBorderColor).ToLowerInvariant() }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardBorderOpacity"]) { $existingCustomTextCardBorderOpacity = Get-ExistingBoundedInteger $existingConfig.CustomTextCardBorderOpacity $existingCustomTextCardBorderOpacity 0 100 }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardTitle"]) { $existingCustomTextCardTitle = [string]$existingConfig.CustomTextCardTitle }
-        if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardTitleGif"] -and ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() -in @('celebrate','construction','rocket','tickets','warning','alert')) { $existingCustomTextCardTitleGif = ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() }
+        if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardTitleGif"] -and ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() -in @('celebrate','construction','rocket','tickets','warning','alert','seerr','action','birthday')) { $existingCustomTextCardTitleGif = ([string]$existingConfig.CustomTextCardTitleGif).Trim().ToLowerInvariant() }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardSubheading"]) { $existingCustomTextCardSubheading = [string]$existingConfig.CustomTextCardSubheading }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardBody"]) { $existingCustomTextCardBody = [string]$existingConfig.CustomTextCardBody }
         if ($null -ne $existingConfig.PSObject.Properties["CustomTextCardDocument"]) { $existingCustomTextCardDocument = $existingConfig.CustomTextCardDocument }
@@ -263,6 +263,7 @@ else {
 }
 Write-Host "Leaving either value unresolved uses flattened Tautulli fallbacks and may omit richer"
 Write-Host "metadata. Verification tests the resolved connection without printing the token."
+$plexServerUrl = Read-Default "Direct Plex URL, e.g. http://plex.example.test:32400"
 $plexToken = Read-SecretPlainText "Plex token (optional; press Enter to use Tautulli fallbacks)" $true
 
 Write-Host ""

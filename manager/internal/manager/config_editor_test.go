@@ -609,6 +609,32 @@ func TestReadConfigEditorNormalizesUnsafeStoredTitleGifWithoutBreakingStartup(t 
 	}
 }
 
+func TestCustomTextCardTitleGifOptionsSaveAndReopen(t *testing.T) {
+	root := t.TempDir()
+	const fieldName = "CustomTextCardTitleGif"
+	for _, id := range []string{"celebrate", "construction", "rocket", "tickets", "warning", "alert", "seerr", "action", "birthday", "none"} {
+		t.Run(id, func(t *testing.T) {
+			view := ReadConfigEditor(root)
+			if id != "none" && !containsFold(editorField(t, view, fieldName).Options, id) {
+				t.Fatalf("missing Manager option %q", id)
+			}
+			request := validConfigSaveRequest(t, view)
+			if !view.Exists {
+				request.Secrets["ApiKey"] = SecretChange{Action: "replace", Value: "fictional-api-key"}
+				request.Secrets["SmtpPassword"] = SecretChange{Action: "replace", Value: "fictional-smtp-password"}
+			}
+			request.Values[fieldName] = json.RawMessage(fmt.Sprintf(`" %s "`, strings.ToUpper(id)))
+			result, fieldErrors, err := SaveConfig(root, request, time.Now)
+			if err != nil || len(fieldErrors) != 0 || !result.Saved {
+				t.Fatalf("save GIF: result=%+v fields=%v err=%v", result, fieldErrors, err)
+			}
+			if got := editorField(t, ReadConfigEditor(root), fieldName).Value; got != id {
+				t.Fatalf("reopened GIF = %q, want %q", got, id)
+			}
+		})
+	}
+}
+
 func validConfigSaveRequest(t *testing.T, view ConfigEditorView) ConfigSaveRequest {
 	t.Helper()
 	request := ConfigSaveRequest{ExpectedRevision: view.Revision, Values: map[string]json.RawMessage{}, Secrets: map[string]SecretChange{}}

@@ -69,6 +69,9 @@
     tickets: "tickets.gif",
     warning: "warning.gif",
     alert: "alert.gif",
+    seerr: "custom-title-seerr.gif",
+    action: "custom-title-action.gif",
+    birthday: "custom-title-birthday.gif",
   });
 
   const styles = `

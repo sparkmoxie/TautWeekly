@@ -126,7 +126,7 @@ The responsive Manager is the primary workflow on every maintained package:
   connections, SMTP, branding, library scope, delivery exclusions, private
   fallback addresses for managed users without native Tautulli email, schedule,
   rolling backups, and the optional custom newsletter text card—including its
-  six-choice local title GIF selector—without hand-editing JSON. Stored secrets
+  nine-choice local title GIF selector—without hand-editing JSON. Stored secrets
   remain write-only.
 - **Verify before sending.** Check connections, library and user discovery,
   SMTP, and local previews. Review six newsletter states and send six test

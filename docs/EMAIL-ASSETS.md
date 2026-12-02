@@ -114,6 +114,26 @@ and GUI preview copies use identical bytes. SMTP delivery attaches the clapper
 when a pick appears and attaches one shared copy of the star when it is used
 in the rating.
 
+## Custom Text Card title GIFs and Seerr emoji
+
+Seerr, Action, and Birthday ship as 36×36 GIFs and display at 18×18 beside
+the title. The approved resizes preserve the complete frame sequence, delays,
+and looping. Lossless optimization preserves the decoded resized frames.
+Action uses the same animation bytes as the welcome icon under a separate
+title filename and CID. Seerr retains its static logo first frame. Birthday's
+original first frame is transparent.
+
+| Asset | Source bytes | Resized reference bytes | Shipped bytes |
+|---|---:|---:|---:|
+| `custom-title-seerr.gif` | 128,191 | 81,732 | 69,062 |
+| `custom-title-action.gif` | 354,520 | Existing verified resize | 33,868 |
+| `custom-title-birthday.gif` | 626,491 | 71,989 | 69,069 |
+| `seerr-emoji.png` | 37,813 | 2,586 | 2,582 |
+
+The static Seerr emoji ships at 36×36 and displays at 18×18 in the card body.
+Email includes one inline PNG when any body run uses the logo. Its CID is
+separate from the title GIF and from uploaded images.
+
 ## Development and verification
 
 `AGENTS.md` requires automatic **lossless** optimization of new/changed local

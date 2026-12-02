@@ -6,6 +6,18 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-02
+
+### Added
+
+- Search the Custom Text Card emoji picker by name, tag, or glyph and get matching tags as you type. Insert Unicode emoji or the bundled Seerr logo at the cursor.
+- Add Seerr, Action, and Birthday to the optional Custom Text Card title GIF picker.
+
+### Fixed
+
+- Preserve intentional spacing and line breaks across formatted Custom Text Card content in the editor, previews, and email.
+- Prompt for the optional direct Plex URL during NAS setup and preserve the saved Custom Text Card selections when rerunning setup.
+
 ## [0.30.3] - 2026-12-02
 
 ### Fixed

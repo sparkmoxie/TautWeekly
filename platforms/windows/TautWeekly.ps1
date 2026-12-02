@@ -867,6 +867,9 @@ function Get-CustomTextCardTitleGifAsset {
         "tickets"      { @{ Id = "tickets"; File = "tickets.gif"; Cid = "custom_title_tickets" } }
         "warning"      { @{ Id = "warning"; File = "warning.gif"; Cid = "custom_title_warning" } }
         "alert"        { @{ Id = "alert"; File = "alert.gif"; Cid = "custom_title_alert" } }
+        "seerr"        { @{ Id = "seerr"; File = "custom-title-seerr.gif"; Cid = "custom_title_seerr" } }
+        "action"       { @{ Id = "action"; File = "custom-title-action.gif"; Cid = "custom_title_action" } }
+        "birthday"     { @{ Id = "birthday"; File = "custom-title-birthday.gif"; Cid = "custom_title_birthday" } }
         default          { $null }
     }
     if ($null -eq $definition) {
@@ -1017,6 +1020,7 @@ function Read-CustomTextCardDocument {
     $textLength = $sourceParagraphs.Count - 1
     $runCount = 0
     $hasContent = $false
+    $seerrEmoji = $null
     foreach ($paragraph in $sourceParagraphs) {
         if (-not (Test-CustomTextCardObject $paragraph @('align', 'runs'))) { return $null }
         $alignment = Get-CustomTextCardProperty $paragraph 'align'
@@ -1029,6 +1033,24 @@ function Read-CustomTextCardDocument {
         $runs = New-Object System.Collections.Generic.List[object]
         foreach ($run in $sourceRuns) {
             if ($run -isnot [pscustomobject]) { return $null }
+            $emojiID = Get-CustomTextCardProperty $run 'emoji'
+            if ($null -ne $emojiID) {
+                if (-not (Test-CustomTextCardObject $run @('emoji')) -or $emojiID -isnot [string] -or $emojiID -cne 'seerr') { return $null }
+                $label = 'Seerr'
+                $textLength += $label.Length
+                if ($textLength -gt 2000) { return $null }
+                if ($null -eq $seerrEmoji) {
+                    $seerrEmoji = [PSCustomObject]@{
+                        File = 'seerr-emoji.png'
+                        Path = Join-Path $AssetsDir 'seerr-emoji.png'
+                        Cid = 'custom_emoji_seerr'
+                        MediaType = 'image/png'
+                    }
+                }
+                $runs.Add([PSCustomObject]@{ Image = $null; IsEmoji = $true; Text = $label; Href = '' })
+                $hasContent = $true
+                continue
+            }
             $imageID = Get-CustomTextCardProperty $run 'image'
             if ($null -ne $imageID) {
                 if (-not (Test-CustomTextCardObject $run @('image', 'alt'))) { return $null }
@@ -1039,7 +1061,7 @@ function Read-CustomTextCardDocument {
                 $textLength += ($alt -replace '[\uD800-\uDBFF][\uDC00-\uDFFF]', 'x').Length
                 if ($textLength -gt 2000) { return $null }
                 $usedImages[$imageID] = $images[$imageID]
-                $runs.Add([PSCustomObject]@{ Image = $images[$imageID]; Alt = $alt; Text = ''; Href = '' })
+                $runs.Add([PSCustomObject]@{ Image = $images[$imageID]; IsEmoji = $false; Alt = $alt; Text = ''; Href = '' })
                 $hasContent = $true
                 continue
             }
@@ -1067,7 +1089,7 @@ function Read-CustomTextCardDocument {
             }
 
             $runs.Add([PSCustomObject]@{
-                Image = $null; Alt = ''; Text = $text; Href = [string]$href
+                Image = $null; IsEmoji = $false; Alt = ''; Text = $text; Href = [string]$href
                 Size = [string]$size; Color = [string]$color; Bold = [bool]$bold; Italic = [bool]$italic
             })
             $hasContent = $hasContent -or (Test-CustomTextCardHasText $text)
@@ -1076,7 +1098,7 @@ function Read-CustomTextCardDocument {
     }
     if (-not $hasContent -or $usedImages.Count -ne $images.Count) { return $null }
 
-    return [PSCustomObject]@{ Paragraphs = $paragraphs.ToArray(); Images = $usedImages }
+    return [PSCustomObject]@{ Paragraphs = $paragraphs.ToArray(); Images = $usedImages; SeerrEmoji = $seerrEmoji }
 }
 
 function Get-CustomTextCardPreviewImageSource {
@@ -1128,9 +1150,27 @@ function ConvertTo-CustomTextCardBodyHtml {
 
     $html = New-Object System.Text.StringBuilder
     $previewSources = @{}
+    $emojiSource = ''
+    if ($null -ne $Document.SeerrEmoji -and (Test-Path -LiteralPath $Document.SeerrEmoji.Path -PathType Leaf)) {
+        $emojiSource = if ($ImageMode -eq 'Preview') { '../assets/' + $Document.SeerrEmoji.File } else { 'cid:' + $Document.SeerrEmoji.Cid }
+    }
     foreach ($paragraph in $Document.Paragraphs) {
         $margin = if ($html.Length -eq 0) { '0' } else { '7px 0 0' }
-        [void]$html.Append('<div align="' + $paragraph.Align + '" style="margin:' + $margin + ';text-align:' + $paragraph.Align + ';">')
+        [void]$html.Append('<div align="' + $paragraph.Align + '" style="margin:' + $margin + ';text-align:' + $paragraph.Align + ';white-space:pre-wrap;overflow-wrap:anywhere;">')
+        # Shape spaces across formatting boundaries before writing individual runs.
+        # Keep regular spaces within interior gaps so they can still wrap.
+        $visibleText = -join @(foreach ($run in $paragraph.Runs) {
+            if ($run.IsEmoji -or $null -ne $run.Image) { [char]0xfffc }
+            else { $run.Text }
+        })
+        $spacedText = [regex]::Replace($visibleText, '(?m)(?<edge>^ +| +$)| {2,}', {
+            param($gap)
+            $nbsp = [string][char]0xa0
+            if ($gap.Groups['edge'].Success) { return $nbsp * $gap.Length }
+            $pairs = [int][Math]::Floor($gap.Length / 2)
+            return ($nbsp * ($gap.Length % 2)) + (($nbsp + ' ') * $pairs)
+        })
+        $textOffset = 0
         $activeLink = ''
         foreach ($run in $paragraph.Runs) {
             if ($run.Href -cne $activeLink) {
@@ -1140,7 +1180,15 @@ function ConvertTo-CustomTextCardBodyHtml {
                     [void]$html.Append('<a href="' + (HtmlEncode $activeLink) + '" style="color:#72aef7;text-decoration:underline;">')
                 }
             }
+            if ($run.IsEmoji) {
+                $textOffset++
+                $label = HtmlEncode $run.Text
+                if ($emojiSource -eq '') { [void]$html.Append($label); continue }
+                [void]$html.Append('<img src="' + (HtmlEncode $emojiSource) + '" alt="' + $label + '" width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:middle;">')
+                continue
+            }
             if ($null -ne $run.Image) {
+                $textOffset++
                 $source = 'cid:' + $run.Image.Cid
                 if ($ImageMode -eq 'Preview') {
                     if (-not $previewSources.ContainsKey($run.Image.Cid)) {
@@ -1155,7 +1203,8 @@ function ConvertTo-CustomTextCardBodyHtml {
                 continue
             }
 
-            $text = (HtmlEncode $run.Text) -replace '\n', '<br>'
+            $text = (HtmlEncode ($spacedText.Substring($textOffset, $run.Text.Length))) -replace '\n', '<br>'
+            $textOffset += $run.Text.Length
             if ($run.Bold) { $text = '<strong>' + $text + '</strong>' }
             if ($run.Italic) { $text = '<em>' + $text + '</em>' }
             $size = switch ($run.Size) {
@@ -1170,7 +1219,9 @@ function ConvertTo-CustomTextCardBodyHtml {
             [void]$html.Append($text)
         }
         if ($activeLink -ne '') { [void]$html.Append('</a>') }
-        if ($paragraph.Runs.Count -eq 0) { [void]$html.Append('<br>') }
+        if ($paragraph.Runs.Count -eq 0 -or $visibleText.EndsWith("`n", [StringComparison]::Ordinal)) {
+            [void]$html.Append('<br>')
+        }
         [void]$html.Append('</div>')
     }
     return $html.ToString()
@@ -9927,12 +9978,6 @@ function Send-NewsletterMail {
             @{ Path = (Join-Path $AssetsDir "genre-scifi.gif"); Cid = "genre_scifi"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "genre-thriller.gif"); Cid = "genre_thriller"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "genre-western.gif"); Cid = "genre_western"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "celebrate.gif"); Cid = "custom_title_celebrate"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "construction.gif"); Cid = "custom_title_construction"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "rocket.gif"); Cid = "custom_title_rocket"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "tickets.gif"); Cid = "custom_title_tickets"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "warning.gif"); Cid = "custom_title_warning"; MediaType = "image/gif" },
-            @{ Path = (Join-Path $AssetsDir "alert.gif"); Cid = "custom_title_alert"; MediaType = "image/gif" },
             @{ Path = (Join-Path $AssetsDir "rt_ripe.png"); Cid = "rt_ripe"; MediaType = "image/png" },
             @{ Path = (Join-Path $AssetsDir "rt_rotten.png"); Cid = "rt_rotten"; MediaType = "image/png" },
             @{ Path = (Join-Path $AssetsDir "rt_upright.png"); Cid = "rt_upright"; MediaType = "image/png" },
@@ -9944,6 +9989,18 @@ function Send-NewsletterMail {
                 Path = (Join-Path $AssetsDir ([string]$platformAsset.FileName))
                 Cid = [string]$platformAsset.Cid
                 MediaType = "image/png"
+            }
+        }
+
+        $customCard = Get-ConfiguredCustomTextCard
+        if ($customCard.Enabled -and $null -ne $customCard.Document -and $null -ne $customCard.Document.SeerrEmoji) {
+            $uiAssets += $customCard.Document.SeerrEmoji
+        }
+        if ($customCard.Enabled -and -not [string]::IsNullOrWhiteSpace($customCard.Title) -and $null -ne $customCard.TitleGif) {
+            $uiAssets += @{
+                Path = $customCard.TitleGif.Path
+                Cid = $customCard.TitleGif.Cid
+                MediaType = "image/gif"
             }
         }
 

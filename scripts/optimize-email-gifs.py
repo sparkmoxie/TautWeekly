@@ -23,9 +23,12 @@ MIRRORS = [
 RESIZE_FLAGS = ["--unoptimize", "--resize-method=lanczos3", "--resize-colors=256",
                 "--careful", "--no-comments", "--no-names", "-O0"]
 OPTIMIZE_FLAGS = ["-O3", "-Okeep-empty", "--careful", "--no-comments", "--no-names"]
-# These owner-approved lossless encodings retain the complete supplied
-# animation. Preserve their exact bytes, including on historical rebuilds.
-APPROVED_GIFS = {"pick-clapper.gif", "pick-star.gif"}
+# These later additions retain the complete supplied animation at their approved
+# dimensions. Preserve their exact bytes when rebuilding the historical assets.
+APPROVED_GIFS = {
+    "custom-title-action.gif", "custom-title-birthday.gif", "custom-title-seerr.gif",
+    "pick-clapper.gif", "pick-star.gif",
+}
 # Largest rendered EMAIL size across all maintained renderer variants.
 DISPLAY = {
     "action.gif": (18, "Welcome feature icon"),
@@ -119,11 +122,20 @@ def check():
                 assert path.read_bytes() == data, str(path)
     for directory in MIRRORS[:2]:
         assert {p.name for p in (ROOT / directory).glob("*.gif")} == set(expected)
-    # PNG artwork is input-only for this update, including both watched icons.
+    bundled_pngs = manifest["bundledPngs"]
+    assert {item["name"] for item in bundled_pngs} == {"seerr-emoji.png"}
+    for item in bundled_pngs:
+        name = item["name"]
+        data = (ASSETS / name).read_bytes()
+        assert sha(data) == item["sha256"] and len(data) == item["bytes"], name
+        assert struct.unpack_from(">IIBB", data, 16) == (item["width"], item["height"], 8, 6), name
+        for directory in MIRRORS[:4]:
+            assert (ROOT / directory / name).read_bytes() == data, str(directory)
+    # Historical PNG artwork, including both watched icons, remains unchanged.
     for item in manifest["unchangedPngs"]:
         for directory in ["platforms/windows/assets", *MIRRORS[:2]]:
             assert sha((ROOT / directory / item["name"]).read_bytes()) == item["sha256"]
-    print(f"[PASS] {len(expected)} GIFs: controls, dimensions, hashes, mirrors; 29 PNGs unchanged.")
+    print(f"[PASS] {len(expected)} GIFs and bundled PNGs: dimensions, hashes, and mirrors.")
 
 
 def rebuild(executable, diff_executable, output, apply, resize_for_email):
@@ -191,19 +203,19 @@ def rebuild(executable, diff_executable, output, apply, resize_for_email):
                 "sourceBytes": len(original), "sourceSha256": digest,
                 "bytes": len(optimized), "sha256": sha(optimized), "gif": after,
             })
-    approved = json.loads(MANIFEST.read_text())["assets"]
-    for item in approved:
+    prior_manifest = json.loads(MANIFEST.read_text())
+    for item in prior_manifest["assets"]:
         if item["name"] in APPROVED_GIFS:
             data = (ASSETS / item["name"]).read_bytes()
             assert sha(data) == item["sha256"], item["name"]
             (output / item["name"]).write_bytes(data)
             records.append(item)
     records.sort(key=lambda item: item["name"])
-    pngs = [{"name": p.name, "sha256": sha(subprocess.check_output(
-        ["git", "show", f"{SOURCE_REF}:platforms/windows/assets/{p.name}"], cwd=ROOT))}
-        for p in sorted(ASSETS.glob("*.png"))]
+    pngs = [{"name": name, "sha256": sha(subprocess.check_output(
+        ["git", "show", f"{SOURCE_REF}:platforms/windows/assets/{name}"], cwd=ROOT))}
+        for name in sorted(item["name"] for item in prior_manifest["unchangedPngs"])]
     manifest = {"sourceRef": SOURCE_REF if resize_for_email else "working-tree", "pixelPolicy": "authorized-email-resize" if resize_for_email else "identical-original", "tool": version, "resizeFlags": RESIZE_FLAGS, "optimizeFlags": OPTIMIZE_FLAGS,
-                "assets": records, "unchangedPngs": pngs}
+                "assets": records, "bundledPngs": prior_manifest["bundledPngs"], "unchangedPngs": pngs}
     import re
     encoded = json.dumps(manifest, indent=2)
     encoded = re.sub(r'\{\n\s+"delayCs": (\d+),\n\s+"disposal": (\d+),\n\s+"transparent": (true|false)\n\s+\}',
