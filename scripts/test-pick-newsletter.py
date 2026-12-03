@@ -468,8 +468,9 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                 except (OSError, ValueError):
                     counts.append("logo export diagnostic unavailable")
                 else:
-                    for phase in ("Complete", "Downloaded", "IsZip", "LogoFound"):
+                    for phase in ("Complete", "Downloaded", "IsZip", "ArchiveRead", "LogoFound"):
                         counts.append(f"{phase}={bool(diagnostic.get(phase))}")
+                    counts.append(f"archive files={len(diagnostic.get('ExportedFiles', []))}")
             return ", ".join(counts)
 
         def check_artwork(case_name, key, cids, parts, prefix, poster_cid, expected, *, ranked_logo):

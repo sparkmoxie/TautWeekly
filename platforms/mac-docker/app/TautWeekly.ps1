@@ -5589,7 +5589,6 @@ function Get-DesignLogoExportSimple {
     $safeKey = Get-SafeFilePart $RatingKey
     $diagPath = Join-Path $DesignMediaDir ("logo_probe_" + $safeKey + ".json")
     $zipPath = Join-Path $DesignMediaDir ("logo_probe_" + $safeKey + ".zip")
-    $extractPath = Join-Path $DesignMediaDir ("logo_probe_" + $safeKey)
 
     $diag = [ordered]@{
         RatingKey = $RatingKey
@@ -5601,6 +5600,7 @@ function Get-DesignLogoExportSimple {
         Complete = $false
         Downloaded = $false
         IsZip = $false
+        ArchiveRead = $false
         ExportedFiles = @()
         LogoFound = $false
         LogoSrc = ""
@@ -5733,46 +5733,34 @@ function Get-DesignLogoExportSimple {
             throw "Tautulli returned a single data file instead of a ZIP; no logo image was included."
         }
 
-        Remove-Item $extractPath -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
-        Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+        # Read the chosen entry directly. The Windows PowerShell archive
+        # module and archive-provided extraction paths are unnecessary here.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+        $diag.ArchiveRead = $true
+        try {
+            $files = @($archive.Entries | Where-Object { $_.Name })
+            $diag.ExportedFiles = @($files | ForEach-Object { $_.Name })
+            $imageFiles = @($files | Where-Object {
+                [IO.Path]::GetExtension($_.Name) -match '^\.(png|svg|webp|jpg|jpeg)$'
+            })
 
-        $files = @(
-            Get-ChildItem -Path $extractPath -Recurse -File -ErrorAction SilentlyContinue
-        )
+            # Prefer filenames explicitly containing logo; otherwise a
+            # level-9 export with a single image is unambiguous.
+            $candidate = $imageFiles | Where-Object { $_.Name -match '(?i)logo' } |
+                Sort-Object Length -Descending | Select-Object -First 1
+            if ($null -eq $candidate -and $imageFiles.Count -eq 1) { $candidate = $imageFiles[0] }
 
-        $diag.ExportedFiles = @($files | ForEach-Object { $_.Name })
-
-        $imageFiles = @(
-            $files |
-            Where-Object { $_.Extension -match '^\.(png|svg|webp|jpg|jpeg)$' }
-        )
-
-        # Prefer filenames explicitly containing logo; otherwise a logo-only
-        # level-9 export with a single image is unambiguous.
-        $candidate = @(
-            $imageFiles |
-            Where-Object { $_.Name -match '(?i)logo' } |
-            Sort-Object Length -Descending |
-            Select-Object -First 1
-        )
-
-        if ($candidate.Count -eq 0 -and $imageFiles.Count -eq 1) {
-            $candidate = @($imageFiles[0])
-        }
-
-        if ($candidate.Count -gt 0) {
-            $ext = $candidate[0].Extension.ToLowerInvariant()
-            $finalName = "logo_" + $safeKey + $ext
-            $finalPath = Join-Path $DesignMediaDir $finalName
-
-            Copy-Item -Path $candidate[0].FullName -Destination $finalPath -Force
-
-            if ((Test-Path $finalPath) -and (Get-Item $finalPath).Length -gt 64) {
+            if ($null -ne $candidate -and $candidate.Length -gt 64) {
+                $ext = [IO.Path]::GetExtension($candidate.Name).ToLowerInvariant()
+                $finalName = "logo_" + $safeKey + $ext
+                $finalPath = Join-Path $DesignMediaDir $finalName
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($candidate, $finalPath, $true)
                 $diag.LogoFound = $true
                 $diag.LogoSrc = "media/" + $finalName
             }
         }
+        finally { $archive.Dispose() }
 
         if (-not $diag.LogoFound) {
             throw "Export completed, but no logo image was found in the archive."
@@ -5793,7 +5781,6 @@ function Get-DesignLogoExportSimple {
         catch { }
 
         Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
-        Remove-Item $extractPath -Recurse -Force -ErrorAction SilentlyContinue
 
         if ($exportId -gt 0) {
             try {
