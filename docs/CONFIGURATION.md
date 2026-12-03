@@ -375,12 +375,18 @@ Manager saves these settings under `PickOfTheWeek` in `config.json`.
 
 The selected item must still be available in an active library included in
 the newsletter at render time. If Plex cannot verify it, the newsletter
-continues with its usual feature or fallback. Pick uses the automatic
-feature’s Tautulli artwork proxy and logo fallbacks for verified same-item
-artwork. Desktop shows the poster and an available Plex title logo. Mobile
-uses the banner or Plex Background and keeps the title in text. Desktop
-shows the title in text if Plex cannot supply a usable logo. The Custom Text
-Card has its own settings and can be used independently.
+continues with its usual feature or fallback. Desktop shows the poster and
+an available Plex title logo, or the title in text if Plex cannot supply a
+usable logo. Mobile keeps the title in text.
+
+When Plex verifies the same title for Pick of the Week, Hot New Release, or
+Featured Trending, those cards use a usable Plex **Banner** first and the
+current Plex **Background** when no Banner is usable. Selecting a Background
+is optional. To change the mobile image used as the fallback, edit the title
+in Plex, select a different **Background**, save it, and generate a new
+newsletter preview.
+
+The Custom Text Card has its own settings and can be used independently.
 
 ## Branding and mail
 
