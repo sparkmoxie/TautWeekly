@@ -248,6 +248,9 @@ assert.equal((await pickSearch("https://app.plex.tv/desktop/#!/server/fictional-
 const [movie] = (await pickSearch("the odyssey")).data.items;
 const [show] = (await pickSearch("house of the dragon")).data.items;
 const savePick = (selection) => api("/api/v1/config", "PUT", { values: { PickOfTheWeekEnabled: true, PickOfTheWeekSelection: selection } });
+const missingPick = await api("/api/v1/config", "PUT", { values: { PickOfTheWeekEnabled: true } });
+assert.equal(missingPick.status, 400);
+assert.equal(missingPick.data.error.fields.PickOfTheWeekSelection, "Choose a Plex title from the search results.");
 assert.equal((await savePick({ ...pickSelection(movie), serverId: "wrong-server" })).status, 400);
 assert.ok((await savePick(pickSelection(movie))).data.postSave.generatePreviews);
 assert.equal((await api("/api/v1/pick/selection")).data.item.ratingKey, movie.ratingKey);
@@ -346,7 +349,12 @@ html = preview.html("demo-normal");
 assert.equal(newsletterPick(html), undefined);
 assert.ok(html.includes('<section class="panel hero"'));
 assert.equal((await api("/api/v1/pick/selection")).data.item, null);
-assert.equal((await savePick(null)).data.editor.fields.find(({ name }) => name === "PickOfTheWeekSelection").value, null);
+const clearedEnabledPick = await savePick(null);
+assert.equal(clearedEnabledPick.status, 400);
+assert.equal(clearedEnabledPick.data.error.fields.PickOfTheWeekSelection, "Choose a Plex title from the search results.");
+const clearedDisabledPick = await api("/api/v1/config", "PUT", { values: { PickOfTheWeekEnabled: false, PickOfTheWeekSelection: null } });
+assert.equal(clearedDisabledPick.status, 200);
+assert.equal(clearedDisabledPick.data.editor.fields.find(({ name }) => name === "PickOfTheWeekSelection").value, null);
 
 const pickBorderColor = "PickOfTheWeekStackedBorderColor";
 for (const [submitted, expected] of [["#72aef7", "#72aef7"], ["#bfa1fb", "#bfa1fb"], [" ", "#E5A00D"]]) {

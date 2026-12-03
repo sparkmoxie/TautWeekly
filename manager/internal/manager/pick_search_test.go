@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -424,6 +426,89 @@ func TestPickSearchAndSavedSelectionAPI(t *testing.T) {
 	if state.metadataRequests.Load() != before || editorField(t, afterClear, "PickOfTheWeekSelection").Value != nil ||
 		editorField(t, afterClear, "PickOfTheWeekStars").Value != int64(0) {
 		t.Fatal("disabling or clearing required a Plex lookup or retained cleared fields")
+	}
+}
+
+func TestPickSaveRequiresSelectedTitle(t *testing.T) {
+	const enabledField = "PickOfTheWeekEnabled"
+	const selectionField = "PickOfTheWeekSelection"
+	const requiredMessage = "Choose a Plex title from the search results."
+	server, root, cookie, csrf, state := setupPickAPI(t)
+	save := func(request ConfigSaveRequest, wantStatus int, wantError string) {
+		t.Helper()
+		body, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := mutationRequestForTest(server, http.MethodPut, "/api/v1/config", body, cookie, csrf)
+		if response.Code != wantStatus {
+			t.Fatalf("save returned %d, want %d: %s", response.Code, wantStatus, response.Body)
+		}
+		if wantError != "" {
+			var result apiError
+			if json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Error.Fields[selectionField] != wantError {
+				t.Fatalf("save did not report %q on %s: %s", wantError, selectionField, response.Body)
+			}
+			if ReadConfigEditor(root).Revision != request.ExpectedRevision {
+				t.Fatal("rejected save changed the configuration")
+			}
+		}
+	}
+
+	enable := validConfigSaveRequest(t, ReadConfigEditor(root))
+	enable.Values[enabledField] = json.RawMessage(`true`)
+	delete(enable.Values, selectionField)
+	save(enable, http.StatusUnprocessableEntity, requiredMessage)
+	enable.Values[selectionField] = json.RawMessage(`null`)
+	save(enable, http.StatusUnprocessableEntity, requiredMessage)
+	enable.Values[selectionField] = json.RawMessage(`"Synthetic Movie"`)
+	save(enable, http.StatusUnprocessableEntity, "Choose a movie or TV show from the Plex results, or clear the selection.")
+	if state.metadataRequests.Load() != 0 {
+		t.Fatal("missing or malformed selection made a Plex metadata request")
+	}
+
+	stored, _, _, _ := readConfigDocument(root)
+	stored[pickConfigKey] = map[string]any{"Enabled": true}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	response := requestForTest(server, http.MethodGet, "/api/v1/config/editor", nil, cookie)
+	var legacy ConfigEditorView
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &legacy) != nil || !legacy.Valid ||
+		editorField(t, legacy, enabledField).Value != true || editorField(t, legacy, selectionField).Value != nil {
+		t.Fatalf("incomplete existing pick could not be opened: %d %s", response.Code, response.Body)
+	}
+	recoverPick := validConfigSaveRequest(t, legacy)
+	delete(recoverPick.Values, enabledField)
+	delete(recoverPick.Values, selectionField)
+	save(recoverPick, http.StatusUnprocessableEntity, requiredMessage)
+	recoverPick.Values[selectionField] = json.RawMessage(`{"ratingKey":"` + pickTestMovieID + `","serverId":"pick-machine","sectionId":"1","type":"movie","guid":"plex://movie/synthetic"}`)
+	save(recoverPick, http.StatusOK, "")
+
+	edit := validConfigSaveRequest(t, ReadConfigEditor(root))
+	edit.Values["ServerLabel"] = json.RawMessage(`"Edited Plex"`)
+	delete(edit.Values, selectionField)
+	before := state.metadataRequests.Load()
+	save(edit, http.StatusOK, "")
+	if state.metadataRequests.Load() != before {
+		t.Fatal("an unchanged selection triggered a new Plex lookup")
+	}
+	clear := validConfigSaveRequest(t, ReadConfigEditor(root))
+	clear.Values[selectionField] = json.RawMessage(`null`)
+	save(clear, http.StatusUnprocessableEntity, requiredMessage)
+	clear.Values[enabledField] = json.RawMessage(`false`)
+	save(clear, http.StatusOK, "")
+	edit = validConfigSaveRequest(t, ReadConfigEditor(root))
+	edit.Values["ServerLabel"] = json.RawMessage(`"Disabled Pick"`)
+	save(edit, http.StatusOK, "")
+	final := ReadConfigEditor(root)
+	if editorField(t, final, enabledField).Value != false || editorField(t, final, selectionField).Value != nil ||
+		editorField(t, final, "ServerLabel").Value != "Disabled Pick" {
+		t.Fatal("a disabled pick with no title blocked an unrelated edit")
 	}
 }
 

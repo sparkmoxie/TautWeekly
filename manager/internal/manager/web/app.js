@@ -1386,10 +1386,11 @@ function createPickEditor(fields) {
     selection.value = JSON.stringify(identity);
     search.value = "";
     showSelection(item, item ? `Selected ${item.title}.` : "Selection cleared.");
-    search.focus({ preventScroll: true });
-    search.setAttribute("aria-invalid", "false");
+    search.removeAttribute("aria-invalid");
     find("#config-error-PickOfTheWeekSelection").textContent = "";
     find(".pick-search").classList.remove("invalid");
+    updateConfigSaveAvailability();
+    search.focus({ preventScroll: true });
   }
 
   async function runSearch(direction = 0) {
@@ -1482,7 +1483,10 @@ function createPickEditor(fields) {
     else highlight(active < 0 ? (direction === 1 ? 0 : results.length - 1) : (active + direction + results.length) % results.length);
   });
   clear.addEventListener("click", () => choose(null));
-  enabled.addEventListener("change", updateEnabled);
+  enabled.addEventListener("change", () => {
+    updateEnabled();
+    updateConfigSaveAvailability();
+  });
   stack.addEventListener("change", () => { border.disabled = !stack.checked; });
   section.addEventListener("show", loadSelection);
   section.addEventListener("hide", closeResults);
@@ -2888,21 +2892,34 @@ function customTextCardBodyError() {
   return "";
 }
 
+function pickTitleError() {
+  const selection = byId("config-PickOfTheWeekSelection")?.value;
+  if (byId("config-PickOfTheWeekEnabled")?.checked && (!selection || selection === "null")) {
+    return "Choose a Plex title from the search results.";
+  }
+  return "";
+}
+
 function updateConfigSaveAvailability() {
   const button = byId("config-save-button");
   if (!button) return;
-  const message = customTextCardBodyError();
-  const enabled = Boolean(byId("config-CustomTextCardEnabled")?.checked);
-  const input = activeRichCardEditor?.textbox || byId("config-CustomTextCardBody");
-  const control = document.querySelector('[data-config-field="CustomTextCardBody"]');
-  const error = byId("config-error-CustomTextCardBody");
-  button.disabled = button.dataset.busy === "true" || Boolean(message);
+  const cardError = customTextCardBodyError();
+  const pickError = pickTitleError();
+  button.disabled = button.dataset.busy === "true" || Boolean(cardError || pickError);
+  renderRequiredConfigField(activeRichCardEditor?.textbox || byId("config-CustomTextCardBody"),
+    byId("config-error-CustomTextCardBody"), Boolean(byId("config-CustomTextCardEnabled")?.checked), cardError);
+  renderRequiredConfigField(byId("pick-search-text"), byId("config-error-PickOfTheWeekSelection"),
+    Boolean(byId("config-PickOfTheWeekEnabled")?.checked), pickError);
+}
+
+function renderRequiredConfigField(input, error, enabled, message) {
   if (input) {
     if (input instanceof HTMLTextAreaElement) input.required = enabled;
     if (input.getAttribute("aria-required") !== String(enabled)) input.setAttribute("aria-required", String(enabled));
   }
+  const control = error?.closest("[data-config-field]");
   if (message && error) {
-    error.textContent = message;
+    if (error.textContent !== message) error.textContent = message;
     error.dataset.liveValidation = "true";
     if (input && input.getAttribute("aria-invalid") !== "true") input.setAttribute("aria-invalid", "true");
     if (input && input.dataset.liveValidation !== "true") input.dataset.liveValidation = "true";
@@ -2935,7 +2952,7 @@ function savedWithoutVerificationMessage(plan) {
 
 async function submitConfig(event) {
   event.preventDefault();
-  if (customTextCardBodyError()) {
+  if (customTextCardBodyError() || pickTitleError()) {
     updateConfigSaveAvailability();
     return;
   }
