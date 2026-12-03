@@ -6,6 +6,18 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-02
+
+### Changed
+
+- Select multiple configuration backups in Manager and delete them with one confirmation.
+
+### Fixed
+
+- Size the inline Seerr emoji to match nearby text and Unicode emoji in the Custom Text Card editor, previews, and email.
+- Remove country and subdivision flag choices that can appear as two letters or generic flags in the emoji picker. Existing card text is kept.
+- Remove the emoji picker's horizontal scrollbar.
+
 ## [0.31.0] - 2026-12-02
 
 ### Added

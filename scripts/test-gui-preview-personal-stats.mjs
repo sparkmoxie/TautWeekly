@@ -355,8 +355,8 @@ for (const id of previewIds) {
   assert.match(renderedCard, /<em>Having trouble connecting\?<\/em>/);
   assert.match(renderedCard, /href="https:\/\/seerr\.dev\/"[^>]*><span style="color:#72aef7"><strong>Seerr Requests &amp; Issues/);
   assert.match(renderedCard, /href="https:\/\/www\.githubstatus\.com\/"[^>]*><span style="color:#82d5a5"><strong>Status Page/);
-  assert.match(renderedCard, /class="demo-card-emoji" src="media\/seerr-emoji\.png" alt="Seerr" width="18" height="18"/);
-  assert.ok(renderedCard.includes('src="media/tickets.gif"'));
+  assert.match(renderedCard, /class="demo-card-emoji" src="media\/seerr-emoji\.png" alt="Seerr" width="13" height="13" style="display:inline-block;width:13px;height:13px;vertical-align:-2px;border:0"/);
+  assert.ok(renderedCard.includes('src="media/tickets.gif" width="18" height="18"'));
 }
 const groupedLink = customCardFixture.renderBody({ version: 1, paragraphs: [{ align: "right", runs: [
   { text: "Alpha  ", bold: true },
@@ -367,6 +367,18 @@ assert.equal(occurrences(groupedLink, '<a href="https://seerr.dev/"'), 1);
 assert.match(groupedLink, /align="right"[^>]*white-space:pre-wrap/);
 assert.match(groupedLink, /<strong>Alpha&#160;&#160;<\/strong><a /);
 assert.match(groupedLink, /<span style="font-size:16px;color:#82d5a5"><em> Beta<\/em><\/span><span style="font-size:11px"><strong> and gamma<br><\/strong><\/span><\/a><br>/);
+const seerr = { emoji: "seerr" };
+const sizedEmoji = customCardFixture.renderBody({ version: 1, paragraphs: [
+  { runs: [{ text: "Earlier line\n😡 ", size: "sm" }, { text: "  ", size: "md" }, seerr, seerr, { text: " ☹️", size: "lg" }] },
+  { runs: [{ text: "Earlier line\n ", size: "sm" }, seerr, { text: " 🙂\nLater line", size: "lg" }] },
+  { runs: [{ text: "Earlier line", size: "lg" }, { image: "a".repeat(64), alt: "Local image" }, seerr, { text: "\nLater line", size: "lg" }] },
+] }, "");
+const emojiDimensions = [...sizedEmoji.matchAll(/class="demo-card-emoji"[^>]*width="(\d+)" height="\1" style="display:inline-block;width:\1px;height:\1px;vertical-align:-2px;border:0"/g)]
+  .map((match) => Number(match[1]));
+assert.deepEqual(emojiDimensions, [11, 11, 16, 13]);
+assert.match(sizedEmoji, /Earlier line<br>😡/);
+assert.match(sizedEmoji, /☹️/);
+assert.match(sizedEmoji, /\[Image: Local image\]/);
 for (const id of ["seerr", "action", "birthday"]) {
   setCardField("TitleGif", { value: id });
   const rendered = preview.html("demo-normal");
