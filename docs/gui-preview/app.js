@@ -8,6 +8,9 @@ const state = {
   editor: null,
   backups: [],
   backupMaximum: 10,
+  selectedBackupIDs: new Set(),
+  backupDeleteConfirming: false,
+  backupMutationRunning: false,
   verification: { last: null, smtp: null },
   verificationRunning: false,
   smtpVerificationRunning: false,
@@ -69,6 +72,7 @@ let pendingSecretReveal = null;
 let sessionRecoveryPromise = null;
 let applicationRefreshPromise = null;
 let authenticationEpoch = 0;
+let backupMutationRevision = 0;
 let updateInstallPollTimer;
 let updateCheckAvailabilityTimer;
 let deliveryStatusPollTimer;
@@ -264,6 +268,7 @@ async function enterApplication(preferredView = "") {
 
 async function loadAll() {
   const loadAuthenticationEpoch = authenticationEpoch;
+  const loadBackupRevision = backupMutationRevision;
   setGlobalStatus("Refreshing local status…");
   try {
     const [status, config, editor, configurationStatus, backups, verification, discovery, previews, operation, history, scheduleOperation, startup, authAccess, about, diagnostics, capabilities, updates] = await Promise.all([
@@ -291,8 +296,7 @@ async function loadAll() {
     state.editor = editor;
     state.setupWorkflow = configurationStatus?.available ? configurationStatus : null;
     state.cache = configurationStatus?.cache || null;
-    state.backupMaximum = Number(backups.maximumEntries) || 10;
-    state.backups = (backups.backups || []).slice(0, state.backupMaximum);
+    if (loadBackupRevision === backupMutationRevision) setBackups(backups);
     state.verification = verification || { last: null, smtp: null };
     state.discovery = discovery.last || null;
     state.previews = previews.previews || [];
@@ -3025,26 +3029,74 @@ function clearConfigErrors() {
   document.querySelectorAll(".config-field-error").forEach((error) => { error.textContent = ""; });
 }
 
+function setBackups(backups) {
+  state.backupMaximum = Number(backups.maximumEntries) || 10;
+  state.backups = (backups.backups || []).slice(0, state.backupMaximum);
+}
+
+function renderBackupSelection() {
+  const total = state.backups.length;
+  const selected = state.selectedBackupIDs.size;
+  const selectAll = byId("backup-select-all");
+  const bulkDelete = byId("backup-delete-selected");
+  const bulkCancel = byId("backup-delete-cancel");
+  selectAll.parentElement.hidden = total === 0;
+  selectAll.checked = total > 0 && selected === total;
+  selectAll.indeterminate = selected > 0 && selected < total;
+  selectAll.disabled = state.backupMutationRunning;
+  bulkDelete.hidden = selected < 2;
+  bulkDelete.disabled = state.backupMutationRunning;
+  bulkDelete.textContent = state.backupDeleteConfirming ? `Confirm delete (${selected})` : `Delete selected (${selected})`;
+  bulkCancel.hidden = !state.backupDeleteConfirming;
+  bulkCancel.disabled = state.backupMutationRunning;
+  const count = `${total} / ${state.backupMaximum}` + (total ? " · newest first" : "") + (selected ? ` · ${selected} selected` : "");
+  if (byId("backup-count").textContent !== count) setText("backup-count", count);
+  for (const checkbox of byId("backup-list").querySelectorAll(".backup-check")) {
+    checkbox.checked = state.selectedBackupIDs.has(checkbox.value);
+    checkbox.disabled = state.backupMutationRunning;
+  }
+  for (const button of byId("backup-list").querySelectorAll("button")) button.disabled = state.backupMutationRunning;
+}
+
 function renderBackups() {
+  const available = new Set(state.backups.map((backup) => backup.id));
+  for (const id of state.selectedBackupIDs) {
+    if (!available.has(id)) state.selectedBackupIDs.delete(id);
+  }
+  state.backupDeleteConfirming = false;
   const list = byId("backup-list");
   list.replaceChildren();
-  setText("backup-count", state.backups.length ? `${state.backups.length} / ${state.backupMaximum} · newest first` : `0 / ${state.backupMaximum}`);
   if (!state.backups.length) {
     const empty = document.createElement("div");
     empty.className = "config-empty";
     empty.textContent = "No backup exists yet. The first update to an existing config.json creates one automatically.";
     list.append(empty);
+    renderBackupSelection();
     return;
   }
   for (const backup of state.backups) {
     const row = document.createElement("article");
     row.className = "backup-row";
-    const copy = document.createElement("div");
+    const selection = document.createElement("label");
+    selection.className = "backup-select";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "backup-check";
+    checkbox.value = backup.id;
+    checkbox.setAttribute("aria-label", `Select configuration backup from ${formatDate(backup.createdAtUtc)}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) state.selectedBackupIDs.add(backup.id);
+      else state.selectedBackupIDs.delete(backup.id);
+      state.backupDeleteConfirming = false;
+      renderBackupSelection();
+    });
+    const copy = document.createElement("span");
     const title = document.createElement("strong");
     title.textContent = formatDate(backup.createdAtUtc);
     const detail = document.createElement("small");
     detail.textContent = `${formatBytes(backup.sizeBytes)} · revision ${String(backup.revision || "").slice(0, 10)}`;
     copy.append(title, detail);
+    selection.append(checkbox, copy);
     const restoreButton = document.createElement("button");
     restoreButton.type = "button";
     restoreButton.className = "button button-secondary";
@@ -3077,7 +3129,7 @@ function renderBackups() {
     };
     restoreButton.addEventListener("click", () => {
       if (row.dataset.backupAction === "restore") {
-        restoreBackup(backup, restoreButton, cancel);
+        restoreBackup(backup, restoreButton);
         return;
       }
       row.dataset.backupAction = "restore";
@@ -3090,7 +3142,7 @@ function renderBackups() {
     });
     deleteButton.addEventListener("click", () => {
       if (row.dataset.backupAction === "delete") {
-        deleteBackup(backup, deleteButton, cancel);
+        deleteBackups([backup.id]);
         return;
       }
       row.dataset.backupAction = "delete";
@@ -3100,36 +3152,80 @@ function renderBackups() {
       deleteButton.setAttribute("aria-label", `Permanently delete configuration backup from ${formatDate(backup.createdAtUtc)}`);
       cancel.hidden = false;
     });
-    cancel.addEventListener("click", resetConfirmation);
+    cancel.addEventListener("click", () => {
+      const action = row.dataset.backupAction === "restore" ? restoreButton : deleteButton;
+      resetConfirmation();
+      action.focus();
+    });
     actions.append(cancel, restoreButton, deleteButton);
-    row.append(copy, actions);
+    row.append(selection, actions);
     list.append(row);
   }
+  renderBackupSelection();
 }
 
-async function deleteBackup(backup, button, cancel) {
-  button.disabled = true;
-  cancel.disabled = true;
-  setSwappingButtonElementText(button, "Deleting...");
-  setGlobalStatus("Deleting the selected local configuration backup...");
+async function deleteBackups(ids) {
+  if (state.backupMutationRunning) return;
+  state.backupMutationRunning = true;
+  backupMutationRevision += 1;
+  const epoch = authenticationEpoch;
+  const keepFocus = Boolean(document.activeElement?.closest(".backup-panel"));
+  const gone = new Set();
+  let deleted = 0;
+  let failure = "";
+  let refreshFailure = "";
+  renderBackupSelection();
+  setGlobalStatus(ids.length === 1 ? "Deleting configuration backup…" : `Deleting ${ids.length} configuration backups…`);
   try {
-    await request(`/api/v1/config/backups/${encodeURIComponent(backup.id)}`, { method: "DELETE" });
-    const result = await request("/api/v1/config/backups");
-    state.backupMaximum = Number(result.maximumEntries) || 10;
-    state.backups = (result.backups || []).slice(0, state.backupMaximum);
-    renderBackups();
-    setGlobalStatus("Configuration backup deleted permanently.", true);
-  } catch (error) {
-    setGlobalStatus(error.message, true);
-    button.disabled = false;
-    cancel.disabled = false;
-    setSwappingButtonElementText(button, "Confirm delete");
+    // Use the existing per-backup route and keep the outcome of each deletion.
+    for (const id of ids) {
+      try {
+        await request(`/api/v1/config/backups/${encodeURIComponent(id)}`, { method: "DELETE" });
+        gone.add(id);
+        deleted += 1;
+      } catch (error) {
+        if (error.code === "backup-not-found") gone.add(id);
+        else failure ||= error.message;
+      }
+      if (epoch !== authenticationEpoch) return;
+    }
+    try {
+      const result = await request("/api/v1/config/backups");
+      if (epoch !== authenticationEpoch) return;
+      setBackups(result);
+    } catch (error) {
+      if (epoch !== authenticationEpoch) return;
+      refreshFailure = error.message;
+    }
+    state.backups = state.backups.filter((backup) => !gone.has(backup.id));
+    const unavailable = gone.size - deleted;
+    let message = ids.length === 1 && deleted === 1
+      ? "Configuration backup deleted permanently."
+      : `Deleted ${deleted} of ${ids.length} selected configuration backups.`;
+    if (unavailable) message += ` ${unavailable === 1 ? "One was" : `${unavailable} were`} already unavailable.`;
+    if (failure) message += ` ${failure}`;
+    if (refreshFailure) message += " The backup list could not be refreshed.";
+    setGlobalStatus(message, !failure && !refreshFailure);
+  } finally {
+    if (epoch === authenticationEpoch) {
+      state.backupMutationRunning = false;
+      backupMutationRevision += 1;
+      renderBackups();
+      if (keepFocus && document.activeElement === document.body) {
+        byId("backup-select-all").focus({ preventScroll: true });
+        if (document.activeElement === document.body) byId("backup-heading").focus({ preventScroll: true });
+      }
+    }
   }
 }
 
-async function restoreBackup(backup, button, cancel) {
-  button.disabled = true;
-  cancel.disabled = true;
+async function restoreBackup(backup, button) {
+  if (state.backupMutationRunning) return;
+  const epoch = authenticationEpoch;
+  state.backupMutationRunning = true;
+  state.backupDeleteConfirming = false;
+  backupMutationRevision += 1;
+  renderBackupSelection();
   setSwappingButtonElementText(button, "Restoring...");
   setGlobalStatus("Validating and restoring the selected backup...");
   try {
@@ -3137,15 +3233,20 @@ async function restoreBackup(backup, button, cancel) {
       method: "POST",
       body: JSON.stringify({ expectedRevision: state.editor.revision }),
     });
+    if (epoch !== authenticationEpoch) return;
     await loadAll();
+    if (epoch !== authenticationEpoch) return;
     selectView("configuration");
     setGlobalStatus(result.safetyBackup ? "Backup restored. The replaced configuration was saved as a new safety backup." : "Backup restored.", true);
   } catch (error) {
-    setGlobalStatus(error.message, true);
+    if (epoch === authenticationEpoch) setGlobalStatus(error.message, true);
   } finally {
-    button.disabled = false;
-    cancel.disabled = false;
-    setSwappingButtonElementText(button, "Restore");
+    if (epoch === authenticationEpoch) {
+      state.backupMutationRunning = false;
+      backupMutationRevision += 1;
+      renderBackupSelection();
+      if (button.isConnected) setSwappingButtonElementText(button, "Confirm restore");
+    }
   }
 }
 
@@ -5013,6 +5114,9 @@ async function logout() {
 
 function showAuthentication() {
   authenticationEpoch += 1;
+  state.selectedBackupIDs = new Set();
+  state.backupDeleteConfirming = false;
+  state.backupMutationRunning = false;
   destroyRichCardEditor();
   byId("config-sections").replaceChildren();
   clearHouseholdPrimary();
@@ -5261,6 +5365,26 @@ byId("update-install-button").addEventListener("click", installUpdate);
 byId("update-copy-command").addEventListener("click", copyUpdateCommand);
 byId("logout-button").addEventListener("click", logout);
 byId("refresh-button").addEventListener("click", refreshApplicationStatus);
+byId("backup-select-all").addEventListener("change", () => {
+  if (state.selectedBackupIDs.size) state.selectedBackupIDs.clear();
+  else state.selectedBackupIDs = new Set(state.backups.map((backup) => backup.id));
+  state.backupDeleteConfirming = false;
+  renderBackupSelection();
+});
+byId("backup-delete-selected").addEventListener("click", () => {
+  if (state.backupMutationRunning || state.selectedBackupIDs.size < 2) return;
+  if (state.backupDeleteConfirming) {
+    deleteBackups(state.backups.filter((backup) => state.selectedBackupIDs.has(backup.id)).map((backup) => backup.id));
+    return;
+  }
+  state.backupDeleteConfirming = true;
+  renderBackupSelection();
+});
+byId("backup-delete-cancel").addEventListener("click", () => {
+  state.backupDeleteConfirming = false;
+  renderBackupSelection();
+  byId("backup-delete-selected").focus();
+});
 byId("access-status-button").addEventListener("click", openAccessSettings);
 byId("update-status-button").addEventListener("click", openUpdateSettings);
 byId("manager-version-badge").addEventListener("click", openUpdateSettings);

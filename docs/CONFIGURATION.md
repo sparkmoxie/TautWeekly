@@ -8,13 +8,17 @@ Manager **Config** is the setup source on Windows, NAS/Docker, macOS Docker
 Desktop, native Linux, and FreeBSD Podman. Terminal setup scripts remain
 expert/recovery fallbacks on those packages.
 
-Manager **Config > Configuration backups** lists private backup metadata, can
-validate/restore one selected backup while first saving the current config, and
-can permanently delete one selected backup only after **Confirm delete**.
-Deletion leaves the live `config.json` unchanged and cannot be undone. Manager
-and expert/recovery writers retain the newest 10 recognized backups; each new
-overflow backup removes the oldest. Startup safely normalizes existing excess,
-including legacy timestamp names, without adopting unrelated files or symlinks.
+Manager **Config > Configuration backups** lists private backup metadata.
+Restoring a backup validates it and first saves the current configuration.
+To remove one backup, use its **Delete** action. To remove several, check the
+rows or select all, then choose **Delete selected**. The checkbox beside
+**Private local backups** selects all from an empty selection and clears the
+selection when any rows are checked. Both delete actions require **Confirm
+delete**. Deletion leaves the live `config.json` unchanged and cannot be undone.
+Manager and expert/recovery writers retain the newest 10 recognized backups.
+Each new overflow backup removes the oldest. Startup safely normalizes existing
+excess, including legacy timestamp names, without adopting unrelated files or
+symlinks.
 
 Manager operation history and configuration diagnostics each use count-only
 FIFO retention of the newest 20 completed records. Each new overflow record
@@ -294,9 +298,9 @@ pasting text with supported formatting.
 Open the emoji picker to search by name, tag such as `:joy:`, or emoji glyph.
 Matching tags appear as you type. Select a result to insert it at the cursor.
 Unicode emoji stay in the text. The Seerr logo appears first in the picker and
-renders as an 18×18 local image. Email includes one inline copy when the logo
-is used, even if you insert it more than once. Plain text uses `Seerr`, and
-the logo does not use one of the three local image slots.
+renders as a square local image sized to match nearby text. Email includes one
+inline copy when the logo is used, even if you insert it more than once. Plain
+text uses `Seerr`, and the logo does not use one of the three local image slots.
 
 [Try the Custom Text Card in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
 

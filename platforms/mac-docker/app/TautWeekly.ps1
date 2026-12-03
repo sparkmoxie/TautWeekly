@@ -1187,11 +1187,34 @@ function Get-CustomTextCardPreviewImageSource {
     }
 }
 
+function Get-CustomTextCardEmojiTextSize {
+    param([object[]]$Runs, [int]$Index)
+
+    # The saved emoji run has no size. Follow nearby text without crossing
+    # a line break or a card image.
+    foreach ($direction in @(-1, 1)) {
+        for ($i = $Index + $direction; $i -ge 0 -and $i -lt $Runs.Count; $i += $direction) {
+            $run = $Runs[$i]
+            if ($run.IsEmoji) { continue }
+            if ($null -ne $run.Image) { break }
+            $text = $run.Text
+            $lineBreak = if ($direction -lt 0) { $text.LastIndexOf("`n") } else { $text.IndexOf("`n") }
+            if ($lineBreak -ge 0) {
+                $text = if ($direction -lt 0) { $text.Substring($lineBreak + 1) } else { $text.Substring(0, $lineBreak) }
+            }
+            if (Test-CustomTextCardHasText $text) { return $run.Size }
+            if ($lineBreak -ge 0) { break }
+        }
+    }
+    return ''
+}
+
 function ConvertTo-CustomTextCardBodyHtml {
     param([object]$Document, [string]$ImageMode)
 
     $html = New-Object System.Text.StringBuilder
     $previewSources = @{}
+    $fontSizes = @{ sm = 11; md = 13; lg = 16 }
     $emojiSource = ''
     if ($null -ne $Document.SeerrEmoji -and (Test-Path -LiteralPath $Document.SeerrEmoji.Path -PathType Leaf)) {
         $emojiSource = if ($ImageMode -eq 'Preview') { '../assets/' + $Document.SeerrEmoji.File } else { 'cid:' + $Document.SeerrEmoji.Cid }
@@ -1214,7 +1237,8 @@ function ConvertTo-CustomTextCardBodyHtml {
         })
         $textOffset = 0
         $activeLink = ''
-        foreach ($run in $paragraph.Runs) {
+        for ($index = 0; $index -lt $paragraph.Runs.Count; $index++) {
+            $run = $paragraph.Runs[$index]
             if ($run.Href -cne $activeLink) {
                 if ($activeLink -ne '') { [void]$html.Append('</a>') }
                 $activeLink = $run.Href
@@ -1226,7 +1250,9 @@ function ConvertTo-CustomTextCardBodyHtml {
                 $textOffset++
                 $label = HtmlEncode $run.Text
                 if ($emojiSource -eq '') { [void]$html.Append($label); continue }
-                [void]$html.Append('<img src="' + (HtmlEncode $emojiSource) + '" alt="' + $label + '" width="18" height="18" style="display:inline-block;width:18px;height:18px;border:0;vertical-align:middle;">')
+                $textSize = Get-CustomTextCardEmojiTextSize -Runs $paragraph.Runs -Index $index
+                $pixels = if ($textSize -ne '') { $fontSizes[$textSize] } else { $fontSizes.md }
+                [void]$html.Append('<img src="' + (HtmlEncode $emojiSource) + '" alt="' + $label + '" width="' + $pixels + '" height="' + $pixels + '" style="display:inline-block;width:' + $pixels + 'px;height:' + $pixels + 'px;border:0;vertical-align:-2px;">')
                 continue
             }
             if ($null -ne $run.Image) {
@@ -1249,13 +1275,7 @@ function ConvertTo-CustomTextCardBodyHtml {
             $textOffset += $run.Text.Length
             if ($run.Bold) { $text = '<strong>' + $text + '</strong>' }
             if ($run.Italic) { $text = '<em>' + $text + '</em>' }
-            $size = switch ($run.Size) {
-                'sm' { 'font-size:11px;' }
-                'md' { 'font-size:13px;' }
-                'lg' { 'font-size:16px;' }
-                default { '' }
-            }
-            $style = $size
+            $style = if ($run.Size -ne '') { 'font-size:' + $fontSizes[$run.Size] + 'px;' } else { '' }
             if ($run.Color -ne '') { $style += 'color:' + $run.Color + ';' }
             if ($style -ne '') { $text = '<span style="' + $style + '">' + $text + '</span>' }
             [void]$html.Append($text)

@@ -6,6 +6,7 @@
     ["Pink", "#f99ca5"], ["Purple", "#c8adff"]
   ];
   const sizes = [["Small", "sm"], ["Medium", "md"], ["Large", "lg"]];
+  const fontSizes = new Map([["sm", 11], ["md", 13], ["lg", 16]]);
   const alignments = [["Left", "left"], ["Center", "center"], ["Right", "right"]];
   const editorBase = new URL(".", document.currentScript.src);
   const seerrEmoji = { id: "seerr", label: "Seerr", src: new URL("media/seerr-emoji.png", editorBase).href, tags: ["seerr"], search: "seerr requests logo" };
@@ -137,7 +138,7 @@
     marker.dataset.cardEmoji = seerrEmoji.id;
     marker.src = seerrEmoji.src;
     marker.alt = seerrEmoji.label;
-    marker.width = marker.height = 18;
+    marker.width = marker.height = fontSizes.get("md");
     marker.draggable = false;
     return marker;
   }
@@ -198,9 +199,27 @@
     finally { delete editor.saveUndoState; }
   }
 
-  function collectParagraphs(root, knownImages) {
+  function emojiSize(runs, index) {
+    // The saved emoji run has no size. Follow nearby text without crossing
+    // a line break or a card image.
+    for (const direction of [-1, 1]) {
+      for (let i = index + direction; i >= 0 && i < runs.length; i += direction) {
+        const run = runs[i];
+        if (run.emoji) continue;
+        if (run.image) break;
+        const lineBreak = direction < 0 ? run.text.lastIndexOf("\n") : run.text.indexOf("\n");
+        const text = lineBreak < 0 ? run.text : direction < 0 ? run.text.slice(lineBreak + 1) : run.text.slice(0, lineBreak);
+        if (hasText(text)) return fontSizes.get(run.size) ?? fontSizes.get("md");
+        if (lineBreak >= 0) break;
+      }
+    }
+    return fontSizes.get("md");
+  }
+
+  function collectParagraphs(root, knownImages, sizeEmoji = false) {
     return Array.from(root.childNodes).map((block) => {
       const runs = [];
+      const emojiMarkers = new Map();
       const paragraph = { runs };
       const alignment = alignments.find(([, value]) => block.classList?.contains(alignClass(value)));
       if (alignment) paragraph.align = alignment[1];
@@ -219,7 +238,10 @@
         if (!(node instanceof HTMLElement)) return;
         if (node instanceof HTMLImageElement) {
           const id = node.dataset.cardImage;
-          if (node.dataset.cardEmoji === seerrEmoji.id && node.src === seerrEmoji.src) runs.push({ emoji: seerrEmoji.id });
+          if (node.dataset.cardEmoji === seerrEmoji.id && node.src === seerrEmoji.src) {
+            if (sizeEmoji) emojiMarkers.set(runs.length, node);
+            runs.push({ emoji: seerrEmoji.id });
+          }
           else if (hashPattern.test(id) && knownImages[id]) runs.push({ image: id, alt: node.alt });
           return;
         }
@@ -235,6 +257,11 @@
         for (const child of node.childNodes) visit(child, next);
       }
       visit(block, {});
+      for (const [index, marker] of emojiMarkers) {
+        const size = String(emojiSize(runs, index));
+        if (marker.getAttribute("width") !== size) marker.setAttribute("width", size);
+        if (marker.getAttribute("height") !== size) marker.setAttribute("height", size);
+      }
       return paragraph;
     });
   }
@@ -355,10 +382,10 @@
     });
     const paragraphs = existing?.paragraphs || legacy.split(/\r\n?|\n/).map((line) => ({ runs: line ? [{ text: line }] : [] }));
     loadEditorBody(editor, bodyFragment(paragraphs, images));
-    const initial = JSON.stringify(collectParagraphs(textbox, images));
+    const initial = JSON.stringify(collectParagraphs(textbox, images, true));
     let error = "";
     function sync() {
-      const paragraphs = collectParagraphs(textbox, images);
+      const paragraphs = collectParagraphs(textbox, images, true);
       const untouched = JSON.stringify(paragraphs) === initial;
       const runs = paragraphs.flatMap((paragraph) => paragraph.runs);
       const activeImages = Object.fromEntries(runs.filter((run) => run.image).map((run) => [run.image, images[run.image]]));
