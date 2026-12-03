@@ -12,6 +12,7 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Use the same mobile artwork lookup in Hot New Release, Featured Trending, and Pick of the Week when Plex verifies the same title. Prefer a usable Banner, then the current Plex Background.
 - Keep the Tautulli artwork fallback for automatic features when direct Plex cannot verify the title.
+- Remove the grey block from empty cells in Manager’s Settings → Updates panel across all builds.
 
 ## [0.31.4] - 2026-12-03
 
