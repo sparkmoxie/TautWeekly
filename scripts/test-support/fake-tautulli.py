@@ -38,8 +38,10 @@ HERO_PARITY_CASES = {
     "odyssey-hero": PICK_MOVIE,
     "street-fighter-hero": STREET_FIGHTER,
     "odyssey-background": PICK_MOVIE,
+    "odyssey-changed-background": PICK_MOVIE,
     "odyssey-export-logo": PICK_MOVIE,
     "odyssey-native-banner": PICK_MOVIE,
+    "odyssey-stale-history": PICK_MOVIE,
     "odyssey-generic-proxy": PICK_MOVIE,
     "odyssey-missing-art": PICK_MOVIE,
     "odyssey-conflicting-identity": PICK_MOVIE,
@@ -51,6 +53,8 @@ HERO_PARITY_BACKDROPS = {
     "odyssey-export-logo": ("banner/5000", "420", "spider-man-brand-new-day.jpg"),
     "street-fighter-hero": ("banner/1000", "420", "lioness.jpg"),
 }
+ODYSSEY_NATIVE_BANNER_MODES = {"odyssey-native-banner", "odyssey-stale-history"}
+HERO_PARITY_RECENT_MODES = set(HERO_PARITY_BACKDROPS) | ODYSSEY_NATIVE_BANNER_MODES | {"odyssey-changed-background"}
 ODYSSEY_LOGO_EXPORT_ID = "64"
 PICK_HERO_ARTWORK = {
     "preferred-pick-art": {
@@ -139,6 +143,11 @@ def parity_metadata(item, mode, forbidden):
         {"type": "banner", "url": f"{prefix}/banner/3000"},
         {"type": "background", "url": f"{prefix}/art/3000"},
     ]
+    if mode == "odyssey-changed-background":
+        # Plex's selected Background changed while Tautulli still advertises a
+        # working older Background. Plex also lists an unavailable Banner.
+        item["art"] = f"{prefix}/art/6000"
+        item["Image"][2]["url"] = item["art"]
     logo = f"{prefix}/clearLogo/6000" if mode == "odyssey-export-logo" else ODYSSEY_LOGO_PATH
     item["Image"].append({"type": "clearLogo", "url": logo})
 
@@ -1647,8 +1656,11 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "odyssey-generic-proxy":
                 artwork[("art",)] = "lioness.jpg"
                 artwork[("banner", "5000")] = "lioness.jpg"
-            if mode == "odyssey-native-banner":
+            if mode in ODYSSEY_NATIVE_BANNER_MODES:
                 artwork[("banner", "3000")] = "lioness.jpg"
+            if mode == "odyssey-changed-background":
+                artwork[("art", "5000")] = "hadestown.jpg"
+                artwork[("art", "6000")] = "spider-man-brand-new-day.jpg"
             if mode in ("odyssey-hero", "odyssey-export-logo"):
                 # Direct Plex and Tautulli's proxy can return distinct bytes,
                 # even when the server-relative source is the same.
@@ -1987,17 +1999,25 @@ class Handler(BaseHTTPRequestHandler):
             rating_key = query.get("rating_key", "")
             if self.server.pick_fixtures:
                 if parity_key and rating_key == parity_key:
+                    image_path = query.get("img", "")
                     if fixture_mode == "odyssey-missing-art":
-                        if query.get("img", "").endswith("/banner/4000"):
+                        if image_path.endswith("/banner/4000"):
                             self.write_artwork_redirect()
                         else:
                             self.write_json({"error": "virtual hero rendition unavailable"}, status=404)
                         return
                     if query.get("fallback") == "poster":
                         artwork = HERO_PARITY_POSTERS[parity_key]
+                    elif fixture_mode in ODYSSEY_NATIVE_BANNER_MODES or fixture_mode == "odyssey-changed-background":
+                        prefix = f"/library/metadata/{parity_key}"
+                        if image_path == f"{prefix}/art/5000" or not image_path:
+                            artwork = "hadestown.jpg"
+                        elif fixture_mode == "odyssey-changed-background" and image_path == f"{prefix}/art/6000":
+                            artwork = "spider-man-brand-new-day.jpg"
+                        else:
+                            self.write_json({"error": "virtual proxy rendition unavailable"}, status=404)
+                            return
                     elif fixture_mode == "odyssey-generic-proxy" and not query.get("img"):
-                        artwork = "hadestown.jpg"
-                    elif fixture_mode == "odyssey-native-banner" and query.get("img") == f"/library/metadata/{parity_key}/art/5000":
                         artwork = "hadestown.jpg"
                     else:
                         route, height, artwork = HERO_PARITY_BACKDROPS.get(fixture_mode, ("", "", "motor-city.jpg"))
@@ -2124,7 +2144,8 @@ class Handler(BaseHTTPRequestHandler):
                 rows = history_rows(section_id, self.current_scenario())
             if parity_key and not historical_movie_query:
                 pick = pick_metadata(parity_key)
-                rows = [dict(row, rating_key=parity_key, title=pick["title"], guid=pick["guid"])
+                history_guid = "plex://movie/previous-odyssey-identity" if fixture_mode == "odyssey-stale-history" else pick["guid"]
+                rows = [dict(row, rating_key=parity_key, title=pick["title"], guid=history_guid, year=pick["year"])
                         if row["rating_key"] == "quiet-trending-movie" else row for row in rows]
             user_id = query.get("user_id", "")
             if user_id and self.current_scenario() != "platform-tie":
@@ -2160,13 +2181,13 @@ class Handler(BaseHTTPRequestHandler):
                 rows = []
             else:
                 rows = current_rows.get(section_id, current_rows["99"])
-            if section_id == "10" and (fixture_mode in HERO_PARITY_BACKDROPS or fixture_mode == "preferred-pick-art"):
+            if section_id == "10" and (fixture_mode in HERO_PARITY_RECENT_MODES or fixture_mode == "preferred-pick-art"):
                 key = parity_key or PICK_MOVIE
                 pick = pick_metadata(key)
                 if parity_key:
                     parity_metadata(pick, fixture_mode, self.server.base_url + "/forbidden-art")
                 replaced = "quiet-trending-movie" if self.current_scenario() == "quiet" else "selected-movie"
-                rows = [dict(row, rating_key=key, title=pick["title"], guid=pick["guid"],
+                rows = [dict(row, rating_key=key, title=pick["title"], guid=pick["guid"], year=pick["year"],
                              summary=pick["summary"]) if row["rating_key"] == replaced else row for row in rows]
             start = int(query.get("start", "0"))
             count = int(query.get("count", "100"))
@@ -2196,6 +2217,8 @@ class Handler(BaseHTTPRequestHandler):
                     "odyssey-background": ("", f"{prefix}/art/5000"),
                     "odyssey-export-logo": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
                     "odyssey-native-banner": ("", f"{prefix}/art/5000"),
+                    "odyssey-stale-history": ("", f"{prefix}/art/5000"),
+                    "odyssey-changed-background": (f"{prefix}/banner/3000", f"{prefix}/art/5000"),
                     "odyssey-generic-proxy": (f"{prefix}/banner/5000", ""),
                     "odyssey-missing-art": (f"{prefix}/banner/4000", self.server.base_url + "/forbidden-art"),
                     "odyssey-conflicting-identity": (f"{prefix}/banner/3000", f"{prefix}/art/3000"),
