@@ -370,13 +370,16 @@ func saveConfig(ctx context.Context, root string, request ConfigSaveRequest, now
 		next[customCardBodyKey] = fallback
 	}
 	validateConfigRelationships(next, fieldErrors)
+	selected := pickSelectionFromDisk(nextPick["Selection"])
+	if enabled, _ := nextPick["Enabled"].(bool); enabled && selected == nil && fieldErrors["PickOfTheWeekSelection"] == "" {
+		fieldErrors["PickOfTheWeekSelection"] = "Choose a Plex title from the search results."
+	}
 	if len(fieldErrors) > 0 {
 		return ConfigSaveResult{}, fieldErrors, nil
 	}
 	if len(nextPick) > 0 {
 		next[pickConfigKey] = nextPick
 	}
-	selected := pickSelectionFromDisk(nextPick["Selection"])
 	if selected != nil && !pickSelectionMatches(selected, pickSelectionFromDisk(storedPick["Selection"])) {
 		if !verifyPickConfigSelection(ctx, next, *selected) {
 			fieldErrors["PickOfTheWeekSelection"] = "Choose a currently available title in the saved Plex server and newsletter libraries."

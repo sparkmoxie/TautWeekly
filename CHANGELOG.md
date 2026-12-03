@@ -6,6 +6,12 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.31.6] - 2026-12-03
+
+### Fixed
+
+- Require a selected Plex title before saving an enabled Pick of the Week in Manager.
+
 ## [0.31.5] - 2026-12-03
 
 ### Fixed

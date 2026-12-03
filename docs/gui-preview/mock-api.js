@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.31.5";
-  const PREVIOUS_VERSION = "0.31.4";
+  const DEMO_VERSION = "0.31.6";
+  const PREVIOUS_VERSION = "0.31.5";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -767,9 +767,11 @@
             values.PickOfTheWeekStackedBorderColor = color || defaultPickBorderColor;
           }
         }
-        const selection = values.PickOfTheWeekSelection;
+        const selection = currentValue("PickOfTheWeekSelection");
         const savedSelection = editorFields.find(({ name }) => name === "PickOfTheWeekSelection")?.value;
-        if (selection && JSON.stringify(selection) !== JSON.stringify(savedSelection) && !pickItem(selection, currentValue("IncludedLibraryIds"))) {
+        if (currentValue("PickOfTheWeekEnabled") && !selection) {
+          fields.PickOfTheWeekSelection = "Choose a Plex title from the search results.";
+        } else if (selection && JSON.stringify(selection) !== JSON.stringify(savedSelection) && !pickItem(selection, currentValue("IncludedLibraryIds"))) {
           fields.PickOfTheWeekSelection = "Choose a currently available title in the saved Plex server and newsletter libraries.";
         }
         if (Object.keys(fields).length) {
