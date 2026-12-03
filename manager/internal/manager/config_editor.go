@@ -192,7 +192,7 @@ func configDefinitions() []configDefinition {
 		{Name: "PickOfTheWeekHeading", Label: "Section heading", Group: "Pick of the Week", Type: "text", Default: "Pick of the Week", Max: customTitleMax},
 		{Name: "PickOfTheWeekReview", Label: "Personal review", Group: "Pick of the Week", Type: "textarea", Default: "", Max: customBodyMax},
 		{Name: "PickOfTheWeekStars", Label: "Personal rating", Group: "Pick of the Week", Type: "pick-stars", Default: int64(0), Min: starsMin, Max: starsMax},
-		{Name: "PickOfTheWeekStackedBorderColor", Label: "Stacked pick border color", Group: "Pick of the Week", Type: "color", Default: "#72aef7"},
+		{Name: "PickOfTheWeekStackedBorderColor", Label: "Stacked pick border color", Group: "Pick of the Week", Type: "color", Default: "#E5A00D"},
 		{Name: "PickOfTheWeekStackedBorderOpacity", Label: "Stacked pick border opacity", Group: "Pick of the Week", Type: "range", Default: int64(34), Min: opacityMin, Max: opacityMax},
 		{Name: "IncludedLibraryIds", Label: "Included library IDs", Group: "Advanced", Type: "string-list", Help: "Comma-separated Tautulli section IDs. Empty retains legacy all-library scope.", Default: []string{}},
 		{Name: "ExcludedUserIds", Label: "Excluded user IDs", Group: "Advanced", Type: "string-list", Help: "Comma-separated Tautulli user IDs.", Default: []string{}},
@@ -867,6 +867,9 @@ func parseAndValidateConfigValue(raw json.RawMessage, definition configDefinitio
 		}
 		if definition.Type == "color" && text != "" && !validHexColor(text) {
 			return nil, "Choose a six-digit hexadecimal color."
+		}
+		if definition.Name == "PickOfTheWeekStackedBorderColor" && text == "" {
+			return definition.Default, ""
 		}
 		if strings.HasPrefix(definition.Name, "CustomTextCard") || pickConfigField(definition.Name) {
 			if definition.Type == "textarea" {

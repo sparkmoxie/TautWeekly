@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import binascii
+from io import BytesIO
 import json
 import struct
 import time
@@ -13,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from xml.etree.ElementTree import Element, SubElement, tostring
+from zipfile import ZipFile
 
 
 DELETED_HISTORY_SCENARIOS = (
@@ -27,6 +29,28 @@ PICK_MOVIE = "9007199254740993"
 PICK_SHOW = "9007199254740995"
 PICK_SEASON = "9007199254740996"
 PICK_EPISODE = "9007199254740997"
+STREET_FIGHTER = "9007199254740999"
+ODYSSEY_LOGO_REFERENCE = "metadata://clearLogos/tv.plex.agents.movie_" + "1" * 40
+ODYSSEY_LOGO_PATH = (
+    f"/library/metadata/{PICK_MOVIE}/file?url=metadata%3A%2F%2FclearLogos%2Ftv%2Eplex%2Eagents%2Emovie_" + "1" * 40
+)
+HERO_PARITY_CASES = {
+    "odyssey-hero": PICK_MOVIE,
+    "street-fighter-hero": STREET_FIGHTER,
+    "odyssey-background": PICK_MOVIE,
+    "odyssey-export-logo": PICK_MOVIE,
+    "odyssey-generic-proxy": PICK_MOVIE,
+    "odyssey-missing-art": PICK_MOVIE,
+    "odyssey-conflicting-identity": PICK_MOVIE,
+}
+HERO_PARITY_POSTERS = {PICK_MOVIE: "odyssey-poster.jpg", STREET_FIGHTER: "street-fighter-poster.jpg"}
+HERO_PARITY_BACKDROPS = {
+    "odyssey-hero": ("banner/5000", "420", "spider-man-brand-new-day.jpg"),
+    "odyssey-background": ("art/5000", "600", "hadestown.jpg"),
+    "odyssey-export-logo": ("banner/5000", "420", "spider-man-brand-new-day.jpg"),
+    "street-fighter-hero": ("banner/1000", "420", "lioness.jpg"),
+}
+ODYSSEY_LOGO_EXPORT_ID = "64"
 PICK_HERO_ARTWORK = {
     "preferred-pick-art": {
         "poster": "hadestown.jpg", "banner": "lioness.jpg", "logo": "the-odyssey-logo.png",
@@ -37,6 +61,7 @@ PICK_HERO_ARTWORK = {
 }
 PICK_MEDIA = {
     PICK_MOVIE: ("10", "movie", "The Odyssey", 2026, "the-odyssey.jpg"),
+    STREET_FIGHTER: ("10", "movie", "Street Fighter", 2026, "motor-city.jpg"),
     PICK_SHOW: ("20", "show", "House of the Dragon", 2022, "house-of-the-dragon.jpg"),
     "1984": ("10", "movie", "The Long Way Home", 2024, "motor-city.jpg"),
     "1985": ("10", "movie", "1984", 1984, "motor-city.jpg"),
@@ -85,6 +110,36 @@ def pick_metadata(key: str) -> dict[str, object] | None:
             Rating=[{"image": "imdb://image.rating", "type": "audience", "value": "8.3"}],
         )
     return item
+
+
+def parity_metadata(item, mode, forbidden):
+    prefix = item["key"]
+    if mode == "street-fighter-hero":
+        item.update(summary="A new challenger enters the arena.", banner=f"{prefix}/banner/1000",
+                    clearLogo=f"{prefix}/clearLogo/1000")
+        return
+    if mode == "odyssey-missing-art":
+        # Keep a valid same-item request that redirects alongside candidates that
+        # must never be requested, even if the fixture would return usable art.
+        item.update(thumb="/library/metadata/9800/thumb/1000", art=forbidden, banner=f"{prefix}/banner/4000")
+        item["Image"] = [
+            {"type": "coverPoster", "url": "/library/metadata/9800/thumb/1000"},
+            {"type": "background", "url": forbidden},
+            {"type": "clearLogo", "url": f"{ODYSSEY_LOGO_PATH}&other=forbidden-art"},
+            {"type": "clearLogo", "url": ODYSSEY_LOGO_PATH.replace(PICK_MOVIE, "9800")},
+            {"type": "clearLogo", "url": f"{prefix}/file?url=http%3A%2F%2Fexample.test%2Fforbidden-art"},
+            {"type": "clearLogo", "url": f"{prefix}/clearLogo/4001"},
+        ]
+        return
+    item.pop("thumb")
+    item.pop("art")
+    item["Image"] = [
+        {"type": "coverPoster", "url": f"{prefix}/thumb/3000"},
+        {"type": "banner", "url": f"{prefix}/banner/3000"},
+        {"type": "background", "url": f"{prefix}/art/3000"},
+    ]
+    logo = f"{prefix}/clearLogo/6000" if mode == "odyssey-export-logo" else ODYSSEY_LOGO_PATH
+    item["Image"].append({"type": "clearLogo", "url": logo})
 
 
 def library_response(command: str, scenario: str, query: dict[str, str]) -> object:
@@ -1332,13 +1387,21 @@ class Handler(BaseHTTPRequestHandler):
         self.handle_request(parsed, query)
 
     def write_pick_image(self, name: str) -> None:
-        art_root = Path(__file__).resolve().parents[2] / "docs/gui-preview/media"
-        payload = (art_root / name).read_bytes()
+        fixture = Path(__file__).with_name("pick-newsletter-artwork") / name
+        if not fixture.is_file():
+            fixture = Path(__file__).resolve().parents[2] / "docs/gui-preview/media" / name
+        payload = fixture.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", "image/png" if name.endswith(".png") else "image/jpeg")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def write_artwork_redirect(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", "/forbidden-art")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def pick_fixture_mode(self) -> str | None:
         missing_file = self.server.pick_missing_file
@@ -1379,7 +1442,7 @@ class Handler(BaseHTTPRequestHandler):
             parts = urlparse(query.get("url", "")).path.strip("/").split("/")
         is_section_query = len(parts) == 4 and parts[:2] == ["library", "sections"] and parts[3] == "all"
         is_pick_item = len(parts) >= 3 and parts[:2] == ["library", "metadata"] and parts[2].isdigit()
-        if path not in ("/identity", "/library/sections", "/virtual/pick-clear-logo.png") and not is_section_query and not is_pick_item:
+        if path not in ("/identity", "/library/sections") and not is_section_query and not is_pick_item:
             return False
         if self.headers.get("X-Plex-Token") != "virtual-plex-token" or "X-Plex-Token" in query:
             self.write_json({"error": "invalid virtual Plex credential"}, status=401)
@@ -1387,6 +1450,7 @@ class Handler(BaseHTTPRequestHandler):
         wants_xml = self.headers.get("Accept", "").startswith("application/xml")
         missing_file = self.server.pick_missing_file
         missing_mode = self.pick_fixture_mode()
+        parity_key = HERO_PARITY_CASES.get(missing_mode)
         missing_movie = missing_mode == ""
         if path == "/identity":
             attrs = {"machineIdentifier": "fixture-current", "size": "0"}
@@ -1406,8 +1470,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.write_xml(tostring(container, encoding="unicode"))
             else:
                 self.write_json({"MediaContainer": {"size": len(rows), "Directory": rows}})
-        elif path == "/virtual/pick-clear-logo.png":
-            self.write_pick_image("the-odyssey-logo.png")
         elif is_section_query:
             section, title = parts[2], query.get("title", "").casefold()
             if missing_mode == "failed-title-libraries":
@@ -1474,20 +1536,38 @@ class Handler(BaseHTTPRequestHandler):
                         section = "98"
                     if missing_mode == "png-pick-artwork":
                         item["Image"] = [{"type": "coverPoster", "url": item.pop("thumb")}]
+                    if missing_mode == "preferred-pick-art":
+                        item.update(thumb=f"/library/metadata/{key}/thumb/2000", banner=f"/library/metadata/{key}/banner/2000")
                     if missing_mode == "fallback-pick-art":
                         item["Image"] = [
                             {"type": "clearLogo", "url": "/library/metadata/9800/clearLogo/3000"},
                             {"type": "clearLogo", "url": f"/library/metadata/{key}/clearLogo/2001"},
                         ]
+                if key == parity_key:
+                    parity_metadata(item, missing_mode, self.server.base_url + "/forbidden-art")
+                    if missing_mode == "odyssey-export-logo" and not wants_xml:
+                        # The exact native details expose the current JPEG logo.
+                        # Ordinary JSON metadata has no clearLogo, so the
+                        # automatic hero proceeds to the established exporter.
+                        item["Image"] = [image for image in item["Image"] if image["type"] != "clearLogo"]
+                    if missing_mode == "odyssey-conflicting-identity":
+                        item.update(guid="plex://movie/replaced-automatic-hero", librarySectionID="98")
+                        section = "98"
                 self.write_pick_metadata([item], section, section_key)
             elif parts[3] == "clearLogos":
-                if key == PICK_MOVIE and missing_mode != "fallback-pick-art":
+                if key == parity_key and key == STREET_FIGHTER:
+                    document = Element("MediaContainer", {"size": "1"})
+                    SubElement(document, "Photo", {"selected": "1", "thumb": f"/library/metadata/{key}/clearLogo/1000"})
+                    self.write_xml(tostring(document, encoding="unicode"))
+                elif key == PICK_MOVIE and missing_mode != "fallback-pick-art" and not parity_key:
                     self.write_xml(
-                        '<MediaContainer size="1"><Photo selected="1" key="/virtual/pick-clear-logo.png" '
-                        'thumb="/virtual/pick-clear-logo.png" /></MediaContainer>'
+                        f'<MediaContainer size="1"><Photo selected="1" key="/library/metadata/{key}/clearLogo/1000" '
+                        f'thumb="/library/metadata/{key}/clearLogo/1000" /></MediaContainer>'
                     )
                 else:
                     self.write_xml('<MediaContainer size="0" />')
+            elif key == parity_key:
+                self.handle_parity_artwork(parts, query, missing_mode)
             elif parts[3] == "images" and key == PICK_MOVIE and missing_mode == "fallback-pick-art":
                 self.write_xml(
                     '<MediaContainer size="2"><Image type="clearLogo" url="/library/metadata/9800/clearLogo/3000" />'
@@ -1510,18 +1590,71 @@ class Handler(BaseHTTPRequestHandler):
                     ("art", "1000"): essential_fallback["banner"],
                     ("thumb", "2000"): preferred["poster"],
                     ("banner", "2000"): preferred["banner"],
+                    ("clearLogo", "1000"): preferred["logo"],
                     ("clearLogo", "3000"): essential_fallback["logo"],
                 }.get((parts[3], parts[4]))
                 if artwork:
                     self.write_pick_image(artwork)
                 else:
                     self.write_json({"error": "virtual artwork unavailable"}, status=404)
+            elif key == PICK_MOVIE and parts[3:] == ["clearLogo", "1000"]:
+                self.write_pick_image("the-odyssey-logo.png")
             elif media and parts[3] in ("art", "thumb"):
                 name = "the-odyssey-logo.png" if key == PICK_MOVIE and missing_mode == "png-pick-artwork" else media[-1]
                 self.write_pick_image(name)
             else:
                 self.write_json({"error": "virtual artwork unavailable"}, status=404)
         return True
+
+    def handle_parity_artwork(self, parts, query, mode):
+        rendition = tuple(parts[3:])
+        if mode == "odyssey-missing-art":
+            if rendition == ("banner", "4000"):
+                self.write_artwork_redirect()
+                return
+            if rendition == ("clearLogo", "4001"):
+                payload = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00"
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if rendition == ("file",) and query.get("url") == ODYSSEY_LOGO_REFERENCE:
+                self.write_pick_image("the-odyssey-logo.png")
+                return
+        elif mode == "street-fighter-hero":
+            artwork = {("thumb",): HERO_PARITY_POSTERS[STREET_FIGHTER],
+                       ("thumb", "1000"): HERO_PARITY_POSTERS[STREET_FIGHTER], ("banner", "1000"): "lioness.jpg",
+                       ("art", "1000"): "motor-city.jpg", ("clearLogo", "1000"): "hadestown-logo.png"}
+            if rendition in artwork:
+                self.write_pick_image(artwork[rendition])
+                return
+        else:
+            if mode != "odyssey-export-logo" and rendition == ("file",) and query.get("url") == ODYSSEY_LOGO_REFERENCE:
+                self.write_pick_image("the-odyssey-logo.png")
+                return
+            artwork = {("thumb",): "odyssey-stale-poster.jpg", ("thumb", "3000"): "odyssey-stale-poster.jpg",
+                       ("thumb", "2000"): "odyssey-stale-poster.jpg",
+                       ("art", "3000"): "hadestown.jpg", ("art", "2000"): "motor-city.jpg",
+                       ("art", "5000"): "motor-city.jpg"}
+            if mode == "odyssey-background":
+                # Some PMS routes require the selected image's revision.
+                del artwork[("thumb",)]
+            if mode == "odyssey-export-logo":
+                artwork[("clearLogo", "6000")] = "the-odyssey.jpg"
+            if mode == "odyssey-generic-proxy":
+                artwork[("art",)] = "lioness.jpg"
+                artwork[("banner", "5000")] = "lioness.jpg"
+            if mode in ("odyssey-hero", "odyssey-export-logo"):
+                # Direct Plex and Tautulli's proxy can return distinct bytes,
+                # even when the server-relative source is the same.
+                artwork[("banner", "3000")] = "lioness.jpg"
+                artwork[("banner", "5000")] = "motor-city.jpg"
+            if rendition in artwork:
+                self.write_pick_image(artwork[rendition])
+                return
+        self.write_json({"error": "virtual hero rendition unavailable"}, status=404)
 
     def handle_request(self, parsed, query: dict[str, str]) -> None:
 
@@ -1535,6 +1668,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.server.pick_fixtures and self.handle_pick_plex(parsed.path, query):
+            return
+
+        if self.server.pick_fixtures and parsed.path == "/forbidden-art":
+            self.write_pick_image("the-odyssey-logo.png")
             return
 
         if parsed.path in {"/identity", "/library/sections"}:
@@ -1794,6 +1931,27 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         command = query.get("cmd", "")
+        fixture_mode = self.pick_fixture_mode() if self.server.pick_fixtures else None
+        parity_key = HERO_PARITY_CASES.get(fixture_mode)
+        if fixture_mode == "odyssey-export-logo":
+            if command == "export_metadata" and query.get("rating_key") == PICK_MOVIE and query.get("logo_level") == "9":
+                self.api_success({"export_id": int(ODYSSEY_LOGO_EXPORT_ID)})
+                return
+            if command == "get_exports_table":
+                self.api_success({"data": [{"export_id": int(ODYSSEY_LOGO_EXPORT_ID), "complete": 1}]})
+                return
+            if command == "download_export" and query.get("export_id") == ODYSSEY_LOGO_EXPORT_ID:
+                buffer = BytesIO()
+                with ZipFile(buffer, "w") as archive:
+                    media = Path(__file__).resolve().parents[2] / "docs/gui-preview/media"
+                    archive.write(media / "the-odyssey-logo.png", "The Odyssey/logo.png")
+                payload = buffer.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
         if command == "download_export" and self.current_scenario() == "rating-export-fallback":
             if query.get("export_id") == "59":
                 # Current Tautulli show exports do not expose ratingImage, but
@@ -1825,10 +1983,30 @@ class Handler(BaseHTTPRequestHandler):
         if command == "pms_image_proxy":
             rating_key = query.get("rating_key", "")
             if self.server.pick_fixtures:
-                fixture = self.pick_fixture_mode()
-                if fixture == "preferred-pick-art" and rating_key == PICK_MOVIE:
+                if parity_key and rating_key == parity_key:
+                    if fixture_mode == "odyssey-missing-art":
+                        if query.get("img", "").endswith("/banner/4000"):
+                            self.write_artwork_redirect()
+                        else:
+                            self.write_json({"error": "virtual hero rendition unavailable"}, status=404)
+                        return
+                    if query.get("fallback") == "poster":
+                        artwork = HERO_PARITY_POSTERS[parity_key]
+                    elif fixture_mode == "odyssey-generic-proxy" and not query.get("img"):
+                        artwork = "hadestown.jpg"
+                    else:
+                        route, height, artwork = HERO_PARITY_BACKDROPS.get(fixture_mode, ("", "", "motor-city.jpg"))
+                        if (query.get("img") != f"/library/metadata/{parity_key}/{route}" or
+                                query.get("width") != "1200" or query.get("height") != height):
+                            artwork = "motor-city.jpg"
+                    self.write_pick_image(artwork)
+                    return
+                if fixture_mode == "png-pick-artwork" and rating_key == PICK_MOVIE:
+                    self.write_json({"error": "virtual JPEG proxy rendition unavailable"}, status=404)
+                    return
+                if fixture_mode == "preferred-pick-art" and rating_key == PICK_MOVIE:
                     art_kind = "banner" if query.get("img", "").endswith("/banner/2000") else "poster"
-                    self.write_pick_image(PICK_HERO_ARTWORK[fixture][art_kind])
+                    self.write_pick_image(PICK_HERO_ARTWORK[fixture_mode][art_kind])
                     return
                 images = {
                     "selected-movie": "hadestown.jpg",
@@ -1939,6 +2117,10 @@ class Handler(BaseHTTPRequestHandler):
                 rows = history_rows("10", self.current_scenario()) + history_rows("20", self.current_scenario())
             else:
                 rows = history_rows(section_id, self.current_scenario())
+            if parity_key and not historical_movie_query:
+                pick = pick_metadata(parity_key)
+                rows = [dict(row, rating_key=parity_key, title=pick["title"], guid=pick["guid"])
+                        if row["rating_key"] == "quiet-trending-movie" else row for row in rows]
             user_id = query.get("user_id", "")
             if user_id and self.current_scenario() != "platform-tie":
                 rows = [row for row in rows if str(row.get("user_id", "")) == user_id]
@@ -1973,10 +2155,14 @@ class Handler(BaseHTTPRequestHandler):
                 rows = []
             else:
                 rows = current_rows.get(section_id, current_rows["99"])
-            if self.server.pick_fixtures and section_id == "10" and self.pick_fixture_mode() == "preferred-pick-art":
-                pick = pick_metadata(PICK_MOVIE)
-                rows = [dict(row, rating_key=PICK_MOVIE, title=pick["title"], guid=pick["guid"],
-                             summary=pick["summary"]) if row["rating_key"] == "selected-movie" else row for row in rows]
+            if section_id == "10" and (fixture_mode in HERO_PARITY_BACKDROPS or fixture_mode == "preferred-pick-art"):
+                key = parity_key or PICK_MOVIE
+                pick = pick_metadata(key)
+                if parity_key:
+                    parity_metadata(pick, fixture_mode, self.server.base_url + "/forbidden-art")
+                replaced = "quiet-trending-movie" if self.current_scenario() == "quiet" else "selected-movie"
+                rows = [dict(row, rating_key=key, title=pick["title"], guid=pick["guid"],
+                             summary=pick["summary"]) if row["rating_key"] == replaced else row for row in rows]
             start = int(query.get("start", "0"))
             count = int(query.get("count", "100"))
             self.api_success({"recently_added": rows[start : start + count]})
@@ -1996,10 +2182,33 @@ class Handler(BaseHTTPRequestHandler):
         if command == "get_metadata":
             key = query.get("rating_key", "")
             scenario = self.current_scenario()
-            if self.server.pick_fixtures and key == PICK_MOVIE and self.pick_fixture_mode() in PICK_HERO_ARTWORK:
+            if parity_key and key == parity_key:
+                pick = pick_metadata(key)
+                parity_metadata(pick, fixture_mode, self.server.base_url + "/forbidden-art")
+                prefix = pick["key"]
+                banner, art = {
+                    "odyssey-hero": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
+                    "odyssey-background": ("", f"{prefix}/art/5000"),
+                    "odyssey-export-logo": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
+                    "odyssey-generic-proxy": (f"{prefix}/banner/5000", ""),
+                    "odyssey-missing-art": (f"{prefix}/banner/4000", self.server.base_url + "/forbidden-art"),
+                    "odyssey-conflicting-identity": (f"{prefix}/banner/3000", f"{prefix}/art/3000"),
+                    "street-fighter-hero": (pick.get("banner"), pick.get("art")),
+                }[fixture_mode]
+                self.api_success({
+                    "rating_key": key, "media_type": "movie", "section_id": "10", "guid": pick["guid"],
+                    "title": pick["title"], "year": str(pick["year"]), "summary": pick["summary"],
+                    "rating": "9.4", "rating_image": "rottentomatoes://image.rating.ripe",
+                    "audience_rating": "9.7", "audience_rating_image": "rottentomatoes://image.rating.upright",
+                    "genres": ["Adventure", "Fantasy"], "banner": banner, "art": art,
+                    "added_at": int(time.time()) - (8 * 86400 if scenario == "quiet" else 120),
+                    "thumb": pick.get("thumb", f"{prefix}/thumb/2000"),
+                })
+                return
+            if key == PICK_MOVIE and fixture_mode in PICK_HERO_ARTWORK:
                 pick = pick_metadata(key)
                 self.api_success({
-                    "rating_key": key, "media_type": "movie", "section_id": "98" if self.pick_fixture_mode() == "fallback-pick-art" else "10",
+                    "rating_key": key, "media_type": "movie", "section_id": "98" if fixture_mode == "fallback-pick-art" else "10",
                     "guid": pick["guid"], "title": pick["title"], "year": str(pick["year"]), "summary": pick["summary"],
                     "rating": "9.4", "rating_image": "rottentomatoes://image.rating.ripe",
                     "audience_rating": "9.7", "audience_rating_image": "rottentomatoes://image.rating.upright",

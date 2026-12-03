@@ -271,14 +271,14 @@
     const input = (name) => document.getElementById(`config-PickOfTheWeek${name}`);
     const selection = JSON.parse(input("Selection")?.value || "null");
     const item = input("Enabled")?.checked ? window.TautWeeklyDemoControls?.pickItem(selection) : null;
-    const color = String(input("StackedBorderColor")?.value || "#72aef7");
+    const color = String(input("StackedBorderColor")?.value || "").trim();
     return {
       item,
       stack: input("Stack")?.checked ?? true,
       heading: String(input("Heading")?.value || "").trim() || "Pick of the Week",
       review: String(input("Review")?.value || "").trim(),
       stars: Math.max(0, Math.min(5, Number(input("Stars")?.value) || 0)),
-      color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#72aef7",
+      color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#E5A00D",
       opacity: Math.max(0, Math.min(100, Number(input("StackedBorderOpacity")?.value ?? 34))),
     };
   }

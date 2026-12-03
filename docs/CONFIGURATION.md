@@ -354,9 +354,11 @@ distinguish titles with the same name. Save and generate a local preview.
 Add a card heading, an optional personal review, and up to five stars. By
 default, **Also show Hot New Release or Trending below my pick** keeps the
 automatic feature. When both cards appear, the pick uses its own border color
-and opacity. Set opacity to zero to hide that border. A pick that appears alone
-uses the standard gold border, including on a quiet week. Turn off the checkbox
-to use the pick as the main feature.
+and opacity. Missing, blank, or invalid colors use gold at the configured
+opacity. Existing valid colors, including blue (`#72aef7`), stay in effect
+until changed. Set opacity to zero to hide the stacked border. A pick that
+appears alone uses the standard gold border, including on a quiet week. Turn off
+the checkbox to use the pick as the main feature.
 
 Manager saves these settings under `PickOfTheWeek` in `config.json`.
 
@@ -368,13 +370,17 @@ Manager saves these settings under `PickOfTheWeek` in `config.json`.
 | `Review` | empty | Optional plain text, up to 2,000 characters |
 | `Stars` | `0` | Whole stars from 1 to 5, with 0 clearing the rating |
 | `ShowAutomatic` | `true` | Keeps the automatic feature below the pick when available |
-| `StackedBorderColor` | `#72aef7` | Six-digit hex color used when both features appear |
+| `StackedBorderColor` | `#E5A00D` | Six-digit hex color used when both features appear |
 | `StackedBorderOpacity` | `34` | Border opacity from 0 to 100 for the stacked layout |
 
 The selected item must still be available in an active library included in
 the newsletter at render time. If Plex cannot verify it, the newsletter
-continues with its usual feature or fallback. The Custom Text Card has its own
-settings and can be used independently.
+continues with its usual feature or fallback. Pick uses the automatic
+feature’s Tautulli artwork proxy and logo fallbacks for verified same-item
+artwork. Desktop shows the poster and an available Plex title logo. Mobile
+uses the banner or Plex Background and keeps the title in text. Desktop
+shows the title in text if Plex cannot supply a usable logo. The Custom Text
+Card has its own settings and can be used independently.
 
 ## Branding and mail
 
