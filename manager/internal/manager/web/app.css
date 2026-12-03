@@ -36,7 +36,7 @@
 .backup-select, .backup-select-all { min-height: 44px; cursor: pointer; }
 .backup-select { gap: .7rem; }
 .backup-select-all { min-width: 25px; }
-.backup-check { appearance: none; display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; margin: 0; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.backup-check { appearance: none; display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; margin: 0; border: 1px solid var(--dim); border-radius: 4px; background: var(--surface); cursor: pointer; }
 .backup-select:hover .backup-check:not(:disabled), .backup-select-all:hover .backup-check:not(:disabled) { border-color: var(--gold-bright); }
 .backup-check:checked, .backup-check:indeterminate { border-color: var(--gold-bright); background: var(--gold-bright); color: #17140b; }
 .backup-check:checked::after { content: ""; width: 8px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }

@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "73f839ef1be6fa1716f8acc9b57225d19053adb82543de831bcd648e47fe52e2",
-      "bytes": 99290,
+      "sha256": "bdcb19d9cc70736df8314c904a6ce3a499baee4515e7649a9e80ec30e9502ecd",
+      "bytes": 99282,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 18455,
-        "sha256": "598aca0412709fc329f19e0eefa6544805ed4c4d51b7bce319ccc04797529139"
+        "bytes": 18457,
+        "sha256": "9680f6d27fe7eac2c379ab7a6dd3fe29f8a04c71150f0a49165d9f1b8bee3f3e"
       },
       "br": {
         "file": "precompressed/app.css.br",
         "bytes": 15716,
-        "sha256": "eea3adc1a39febbab5f839f16e2627838821c139adf47024840ba41ba031e4b7"
+        "sha256": "b8250d2efb2486a5aff82463426ddceda88121fdf700293a86a7fb92cfd1f56e"
       }
     },
     "app.js": {
