@@ -1,34 +1,35 @@
 # Configuration reference
 
-TautWeekly for Plex writes live settings to `config.json`. Docker editions keep
-it under `data/`; Windows keeps it beside the application; native Linux uses
-`/var/lib/tautweekly`; and FreeBSD uses `/var/db/tautweekly`. Start from the
-platform's `config.example.json` only for recovery or an expert manual setup.
 Manager **Config** is the setup source on Windows, NAS/Docker, macOS Docker
 Desktop, native Linux, and FreeBSD Podman. Terminal setup scripts remain
-expert/recovery fallbacks on those packages.
+expert/recovery fallbacks, alongside the platform's `config.example.json`.
+Live settings go in `config.json` under `data/` on Docker editions, beside the
+application on Windows, in `/var/lib/tautweekly` on native Linux, and in
+`/var/db/tautweekly` on FreeBSD.
 
 Manager **Config > Configuration backups** lists private backup metadata.
-Restoring a backup validates it and first saves the current configuration.
-To remove one backup, use its **Delete** action. To remove several, check the
-rows or select all, then choose **Delete selected**. The checkbox beside
-**Private local backups** selects all from an empty selection and clears the
-selection when any rows are checked. Both delete actions require **Confirm
-delete**. Deletion leaves the live `config.json` unchanged and cannot be undone.
-Manager and expert/recovery writers retain the newest 10 recognized backups.
-Each new overflow backup removes the oldest. Startup safely normalizes existing
-excess, including legacy timestamp names, without adopting unrelated files or
-symlinks.
+Restore validates the backup and first saves the current configuration. Use
+**Delete** for one backup or **Delete selected** for checked rows. The checkbox
+beside **Private local backups** selects all when clear and clears any existing
+selection. **Confirm delete** permanently removes the backup files while
+preserving live `config.json`. Manager and terminal fallback writers keep the
+10 newest recognized backups. Startup applies the limit to legacy timestamp
+names too and ignores unrelated files and symlinks.
 
-Manager operation history and configuration diagnostics each use count-only
-FIFO retention of the newest 20 completed records. Each new overflow record
-removes the oldest; record age does not otherwise expire an entry.
+Manager keeps the latest 20 completed records each for operation history and
+configuration diagnostics. Records expire only when newer entries replace them.
 
 ## Newsletter resource evidence
 
-Artwork is reused only within the current renderer process for the same exact server, item identity and image transform. A later run still obtains fresh live artwork; recipient history and watched state stay isolated. Existing image sizes, animation frames, timing and visual output are preserved.
+Each render run fetches fresh live artwork and reuses matching assets only for
+the exact server, item, and image transform within that process. Recipient
+history and watched state stay isolated. Image sizes, animation frames, timing,
+and visual output are preserved.
 
-Sanitized renderer results may include `emailSizeMetrics`: message count and maximum HTML bytes, serialized MIME bytes, inline-image count and largest inline-image bytes. The measurements describe messages prepared before SMTP and do not prove acceptance or inbox delivery. Synthetic active/quiet/welcome and maximum-content fixtures enforce message-size budgets in CI.
+Sanitized renderer results may include `emailSizeMetrics` with message count and
+maximum HTML bytes, serialized MIME bytes, inline-image count, and inline-image
+bytes. These measurements cover message preparation before SMTP. CI enforces
+size budgets with synthetic active, quiet, welcome, and maximum-content fixtures.
 
 ## Native Manager public access
 
@@ -168,9 +169,8 @@ may be stale, complete these steps before PreviewAll or TestEmail:
    library.
 2. Run Plex **Manage Library → Refresh All Metadata** for every included movie
    and TV library, and wait for all refreshes to finish.
-3. In Tautulli, open each same **Library → Media Info** tab, choose
-   **Refresh media info**, and wait. The control is per library; repeat it for
-   every included section.
+3. In Tautulli **Library → Media Info**, run the per-library
+   **Refresh media info** for each included section and wait for it to finish.
 4. In Manager, open **Verify**, generate PreviewAll, and send a controlled
    TestEmail. Use the documented terminal verifier only as a recovery fallback.
 
@@ -266,10 +266,8 @@ manifest contents. An `unseeded` result means the cache is enabled but no
 qualifying live refresh or render has written an entry; it is not evidence of
 a cache hit.
 
-The full result from **Validate, save, and verify** is retained for Verify,
-including after refresh; the manual check is an optional later recheck. When
-disabled, **Enable Cache Storage** only navigates to and focuses the Config
-setting; it does not toggle or save it.
+When the cache is disabled, **Enable Cache Storage** opens Config and focuses
+the setting for you to edit and save.
 
 Existing configurations migrate safely because missing keys use the defaults
 without rewriting `config.json`; setup preserves explicit values on
@@ -295,12 +293,11 @@ alignment, or an emoji. Select text and use the link button or **Ctrl+K**
 to edit or remove it. The editor supports undo, redo, clear formatting, and
 pasting text with supported formatting.
 
-Open the emoji picker to search by name, tag such as `:joy:`, or emoji glyph.
-Matching tags appear as you type. Select a result to insert it at the cursor.
-Unicode emoji stay in the text. The Seerr logo appears first in the picker and
-renders as a square local image sized to match nearby text. Email includes one
-inline copy when the logo is used, even if you insert it more than once. Plain
-text uses `Seerr`, and the logo does not use one of the three local image slots.
+Search the emoji picker by name, tag such as `:joy:`, or glyph. Matching tags
+appear as you type. Select a result to insert it at the cursor. Unicode emoji
+stay in the text. The Seerr logo appears first and renders as a local square
+image sized to the text. Email includes one inline copy, plain text uses
+`Seerr`, and the logo leaves all three local image slots available.
 
 [Try the Custom Text Card in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
 
@@ -315,17 +312,13 @@ text uses `Seerr`, and the logo does not use one of the three local image slots.
 | `CustomTextCardBody` | empty | Up to 2,000 characters | Literal body for text-only cards and compatibility fallback for formatted cards |
 | `CustomTextCardDocument` | unset | Versioned document set by Manager | Optional structured body with text runs, paragraph alignment, named links, and local images |
 
-The Manager balances the card layout when either optional heading is omitted.
-Saving the card disabled retains its title, GIF, subheading, body, border color,
-and opacity. Re-enabling it restores those saved values; only rendering is
-suppressed while disabled.
-The in-field title control shows a local add-reaction glyph when no GIF is
-selected and a 24×24 preview after selection. Selecting the active GIF again,
-or pressing Delete/Backspace while the control is focused, clears it. The
-stored asset ID never changes the title text. Delivered HTML places the
-allowlisted GIF immediately after the uppercase title at 18×18 pixels using a
-selected-only `image/gif` CID; previews use the byte-identical packaged asset.
-If the ID or asset is missing or unsafe, rendering continues with no GIF.
+The layout adapts when you omit either heading. Disabling the card hides it
+and keeps all saved values. The title control shows an add-reaction glyph or a
+24×24 GIF preview. Select the active GIF again or press Delete or Backspace
+while the control has focus to clear it. Email attaches only the selected
+allowlisted GIF as `image/gif` and displays it at 18×18 pixels after the
+uppercase title. Previews use the same packaged asset. Missing or unsafe
+selections leave the title text intact.
 
 The body supports absolute HTTP and HTTPS links. Select a local PNG, JPEG,
 or GIF with the image button and enter a short description. A card accepts up
@@ -345,11 +338,10 @@ card starts disabled when these keys are absent.
 
 ## Pick of the Week
 
-In Manager, open **Config → Pick of the Week**, turn it on, and choose a
-movie or show from the results. Search by title, an exact Plex rating key, or
-a Plex item link. An eligible season or episode link resolves to its series.
-Results show the year, media type, library, and available poster so you can
-distinguish titles with the same name. Save and generate a local preview.
+Enable **Config → Pick of the Week** in Manager and select a movie or show by
+title, exact Plex rating key, or Plex item link. Eligible season and episode
+links resolve to their series. Results show the year, media type, library, and
+available poster. Save your pick and generate a local preview.
 
 Add a card heading, an optional personal review, and up to five stars. By
 default, **Also show Hot New Release or Trending below my pick** keeps the
@@ -379,12 +371,10 @@ continues with its usual feature or fallback. Desktop shows the poster and
 an available Plex title logo, or the title in text if Plex cannot supply a
 usable logo. Mobile keeps the title in text.
 
-When Plex verifies the same title for Pick of the Week, Hot New Release, or
-Featured Trending, those cards use a usable Plex **Banner** first and the
-current Plex **Background** when no Banner is usable. Selecting a Background
-is optional. To change the mobile image used as the fallback, edit the title
-in Plex, select a different **Background**, save it, and generate a new
-newsletter preview.
+Pick of the Week, Hot New Release, and Featured Trending try the same verified
+title's Plex **Banner** first on mobile. If no Banner is usable, they use the
+current Plex **Background**. To customize this optional fallback, choose a
+different **Background** in Plex, save, and generate a new preview.
 
 The Custom Text Card has its own settings and can be used independently.
 
@@ -408,12 +398,9 @@ The Custom Text Card has its own settings and can be used independently.
 
 ### Provider-neutral SMTP setup
 
-Before opening Manager Config, obtain the submission settings from the mail
-service administrator. You need the outbound SMTP hostname, STARTTLS port,
-whether authentication is required, the exact username format, an SMTP-capable
-credential, and the sender addresses that account may use. Do not substitute an
-incoming IMAP/POP host, a webmail URL, or settings copied from an unrelated
-account.
+Ask your mail service administrator for the outbound SMTP hostname, STARTTLS
+port, authentication requirements, exact username format, SMTP credential, and
+authorized sender addresses before opening Manager Config.
 
 1. Set `SmtpHost` to the submission hostname and `SmtpPort` to its documented
    STARTTLS port. Port 587 is common, but the administrator's submission setting
@@ -446,9 +433,8 @@ account.
    SMTP sign-in when configured, sender permission, and message submission.
    Check the mailbox before enabling or relying on the schedule.
 
-Implicit SMTPS on port 465 is not the supported transport. Use a provider's
-STARTTLS settings. When sign-in is enabled, the SMTP transport requires a
-successful `235` response before it sends `MAIL FROM`.
+When sign-in is enabled, SMTP waits for a successful `235` response before
+sending `MAIL FROM`.
 
 ## Content and eligibility
 
@@ -470,11 +456,9 @@ Legacy configuration files may still contain `MinimumEpisodeSeconds`. Current
 builds ignore that retired key; a fixed 120-second episode rule no longer
 qualifies personal TV or server-wide activity.
 
-Direct configured SMTP remains the standard delivery path. Production messages
-stay personalized with exactly one envelope recipient. The recommended cadence
-is 30 seconds between production attempts and 10 seconds between controlled
-Test All messages; existing configurations keep their explicit values. Avoid
-running Test All or a manual production batch near the scheduled send.
+Production messages use configured SMTP and one envelope recipient each. The
+delays above are the recommended defaults. Existing configurations keep their
+explicit values. Avoid running Test All or a manual batch near a scheduled send.
 
 Spacing reduces cadence but cannot override provider quotas, reputation, or
 account-protection controls. Authentication failure, a temporary 4xx
@@ -496,11 +480,10 @@ fallback accepts rows or ranges such as `1,3-4`, `all`, or Enter to keep the
 displayed scope. At least one active movie or TV library is required for a
 newly saved selection.
 
-`IncludedLibraryIds` is applied to raw Tautulli history and recently-added
-rows before any newsletter calculations. New/recent releases, Trending detection,
-Trending, the hero, Binge Champion, and each user's personal totals therefore
-share the selected scope. Per-user Plex sharing rules are not queried or
-intersected; this is a single administrator-controlled scope.
+`IncludedLibraryIds` filters Tautulli history and recently-added rows before
+any newsletter calculation. Releases, Trending, the hero, Binge Champion, and
+personal totals all use this administrator-controlled scope independently of
+per-user Plex sharing rules.
 
 ### Weekly activity qualification
 
@@ -524,19 +507,17 @@ show, displays the unique episode count with correct singular/plural copy, and
 retains the show-level rating; per-show duration and episode-level rating rows
 are omitted.
 
-Movie **TRENDING THIS WEEK** ranks qualified movies by play count, unique
-viewers, qualified watch time, then most recent activity. Its hero/footer line
-is `Most watched across <server> this week • N play(s)`.
+Movie **TRENDING THIS WEEK** ranks qualified movies by plays, unique viewers,
+qualified watch time, then latest activity. The line reads
+`Most watched across <server> this week • N play(s)`.
 
-A new movie produces the **HOT NEW RELEASE** hero. New movies with qualified
-activity rank by play count, unique viewers, qualified watch time, then added
-date. The line is
-`Most-watched new release across <server> this week • N play(s)`; when no new
-movie has qualified activity, the newest movie is featured with `Freshly
-added!`. Its footer is the existing full-width **TRENDING THIS WEEK** movie
-card, and new movie/TV shelves retain their established behavior. The count
-above the date lists each category with new additions, separated by `•` when
-both are present. A movie-only week shows a count such as `1 NEW MOVIE`.
+**HOT NEW RELEASE** ranks new movies by qualified plays, unique viewers,
+qualified watch time, then added date. Its line reads
+`Most-watched new release across <server> this week • N play(s)`. If none has
+qualified activity, the newest movie appears with `Freshly added!`. The
+full-width **TRENDING THIS WEEK** movie card goes in the footer. Counts above
+the date show categories with new additions, such as `1 NEW MOVIE`, separated
+by `•` when both appear.
 
 **Binge Champion** considers qualified movie and episode rows and ranks users
 by qualified watch time, play count, unique movie/TV-show count, then recency.
