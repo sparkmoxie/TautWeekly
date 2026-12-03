@@ -94,6 +94,7 @@ $requiredFunctions = @(
     'Read-CustomTextCardImage',
     'Read-CustomTextCardDocument',
     'Get-CustomTextCardPreviewImageSource',
+    'Get-CustomTextCardEmojiTextSize',
     'ConvertTo-CustomTextCardBodyHtml',
     'ConvertTo-CustomTextCardBodyPlainText',
     'Add-CustomTextCardLinkedImages',
@@ -690,6 +691,16 @@ foreach ($relativePath in $rendererPaths) {
                 ) },
                 @{ runs = @(
                     @{ text = "Terminal break`n"; href = $status }
+                ) },
+                @{ runs = @(
+                    @{ text = $rocket; size = 'lg' },
+                    @{ text = '  ' },
+                    @{ emoji = 'seerr' },
+                    @{ text = "`n"; size = 'lg' },
+                    @{ emoji = 'seerr' },
+                    @{ text = " $rocket"; size = 'sm' },
+                    @{ image = $imageID; alt = 'Repeated image' },
+                    @{ emoji = 'seerr' }
                 ) }
             )
             images = $images
@@ -717,9 +728,11 @@ foreach ($relativePath in $rendererPaths) {
         Assert-True ($plainText.Contains("  Start  middle  ($status)  End  `r`n Next ")) "$relativePath lost literal spaces or a link destination in the text fallback"
         Assert-True ($emailHtml.Contains('Terminal break<br></a><br></div>')) "$relativePath lost the visible blank line after a terminal soft break"
         $seerrCid = 'custom_emoji_seerr'
-        $seerrEmailMarker = 'src="cid:custom_emoji_seerr" alt="Seerr" width="18" height="18"'
-        Assert-True (([regex]::Matches($emailHtml, [regex]::Escape($seerrEmailMarker))).Count -eq 2) "$relativePath did not render both fixed-size Seerr emoji runs"
-        Assert-True (([regex]::Matches($emailHtml, "src=`"cid:$cid`"")).Count -eq 2) "$relativePath did not reuse the same CID for both image occurrences"
+        $seerrPattern = 'alt="Seerr" width="(\d+)" height="\1" style="display:inline-block;width:\1px;height:\1px;border:0;vertical-align:-2px;"'
+        $expectedSizes = '13,13,16,11,13'
+        $emailSizes = [regex]::Matches($emailHtml, 'src="cid:custom_emoji_seerr" ' + $seerrPattern) | ForEach-Object { $_.Groups[1].Value }
+        Assert-True (($emailSizes -join ',') -eq $expectedSizes) "$relativePath did not size each Seerr emoji to nearby text in email"
+        Assert-True (([regex]::Matches($emailHtml, "src=`"cid:$cid`"")).Count -eq 3) "$relativePath did not reuse the same CID for repeated image occurrences"
         Assert-True (-not $emailHtml.Contains('data:') -and -not $emailHtml.Contains($unusedID)) "$relativePath leaked unwanted image data to email HTML"
         Send-NewsletterMail @fixtureMail -Html $emailHtml
         Assert-True ($script:linkedResourceIds.Count -eq 3 -and $seerrCid -in $script:linkedResourceIds -and
@@ -736,7 +749,8 @@ foreach ($relativePath in $rendererPaths) {
         finally { $view.Dispose() }
 
         $previewHtml = Get-CustomTextCardTableHtml -ImageMode Preview
-        Assert-True ($previewHtml.Contains('src="../assets/seerr-emoji.png" alt="Seerr" width="18" height="18"')) "$relativePath did not preview the Seerr emoji from bundled local assets"
+        $previewSizes = [regex]::Matches($previewHtml, 'src="\.\./assets/seerr-emoji\.png" ' + $seerrPattern) | ForEach-Object { $_.Groups[1].Value }
+        Assert-True (($previewSizes -join ',') -eq $expectedSizes) "$relativePath did not size each bundled Seerr emoji to nearby text in preview"
         $fileName = "custom-card-$imageID.png"
         Assert-True ($previewHtml.Contains("src=`"custom-card/$fileName`"") -and -not $previewHtml.Contains('data:')) "$relativePath did not use a local image in preview HTML"
         $previewImages = @(Get-ChildItem -LiteralPath $previewFolder -File)

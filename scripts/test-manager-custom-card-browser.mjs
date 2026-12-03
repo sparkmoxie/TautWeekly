@@ -175,13 +175,15 @@ try {
     await placeBodyCaret();
     if (mobile) await emojiTrigger.tap();
     else await emojiTrigger.click();
-    await page.waitForFunction(() => document.querySelectorAll(".rich-card-emoji-grid button").length > 1700);
+    await page.waitForFunction(() => document.querySelectorAll(".rich-card-emoji-grid button").length > 1400);
     assert.equal(await search.evaluate((element) => element === document.activeElement), true);
     assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), "Seerr");
     assert.equal(await results.locator("img").evaluate((image) => image.decode().then(() => image.width)), 18);
     assert.equal(await results.evaluate((grid) => {
       const cell = grid.firstElementChild.offsetHeight;
-      return grid.scrollHeight > grid.clientHeight && grid.clientHeight > 2 * cell && grid.clientHeight < 4 * cell;
+      const { overflowX, overflowY } = getComputedStyle(grid);
+      return overflowX === "hidden" && overflowY === "auto" && grid.scrollWidth === grid.clientWidth
+        && grid.scrollHeight > grid.clientHeight && grid.clientHeight > 2 * cell && grid.clientHeight < 4 * cell;
     }), true);
     const instantTags = await search.evaluate((element) => {
       element.value = ":jo";
@@ -193,6 +195,13 @@ try {
       await search.fill(glyph);
       assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), label);
     }
+    for (const query of [":us:", ":uk:", ":england:", ":scotland:", ":wales:"]) {
+      await search.fill(query);
+      assert.equal(await results.getByRole("button").count(), 0, query);
+    }
+    await search.fill(":rainbow_flag:");
+    assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), "rainbow flag :rainbow_flag:");
+    assert.equal(await results.evaluate((grid) => grid.scrollWidth === grid.clientWidth), true);
     await search.fill(":joy:");
     assert.equal(await results.getByRole("button").first().getAttribute("aria-label"), "face with tears of joy :joy:");
     await search.press("ArrowDown");
@@ -218,7 +227,14 @@ try {
     assert.deepEqual(emojiDocument.paragraphs[0].runs.find((run) => run.emoji), { emoji: "seerr" });
     assert.equal(await page.evaluate(() => loadAll()), true);
     assert.equal(await fallback.inputValue(), "Before Seerr😂after");
-    assert.equal(await body.locator("img[data-card-emoji=seerr]").getAttribute("alt"), "Seerr");
+    const marker = body.locator("img[data-card-emoji=seerr]");
+    assert.equal(await marker.getAttribute("alt"), "Seerr");
+    const measureSeerr = () => marker.evaluate(async (image) => {
+      await image.decode();
+      const { width, height } = image.getBoundingClientRect();
+      return [width, height, getComputedStyle(image).verticalAlign];
+    });
+    assert.deepEqual(await measureSeerr(), [13, 13, "-2px"]);
     await emojiTrigger.click();
     await search.fill(":not-a-real-emoji");
     assert.equal(await results.getByRole("button").count(), 0);
@@ -233,6 +249,19 @@ try {
     });
     assert.equal(await fallback.inputValue(), "Before Pasted textSeerr😂after");
     assert.equal(await body.locator("img[data-card-emoji]").count(), 1);
+
+    await body.press("ControlOrMeta+End");
+    await page.keyboard.insertText(" 🇺🇸");
+    for (const [label, size] of [["Small", 11], ["Large", 16]]) {
+      await body.press("ControlOrMeta+a");
+      await page.getByRole("button", { name: label + " text", exact: true }).click();
+      assert.deepEqual(await measureSeerr(), [size, size, "-2px"]);
+    }
+    await save.click();
+    await page.waitForFunction((count) => window.savedConfigRequests.length === count && !document.querySelector("#config-save-button").disabled, ++saveCount);
+    assert.equal(await page.evaluate(() => loadAll()), true);
+    assert.equal(await fallback.inputValue(), "Before Pasted textSeerr😂after 🇺🇸");
+    assert.deepEqual(await measureSeerr(), [16, 16, "-2px"]);
 
     await body.press("ControlOrMeta+a");
     await page.getByRole("button", { name: "Clear formatting", exact: true }).click();

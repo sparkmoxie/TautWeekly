@@ -26,6 +26,7 @@
   const colors = new Set(["#e5a00d", "#72aef7", "#82d5a5", "#f99ca5", "#c8adff"]);
   const alignments = new Set(["left", "center", "right"]);
   const sizes = new Map([["sm", 11], ["md", 13], ["lg", 16]]);
+  const defaultSize = sizes.get("md");
   const imageId = /^[a-f0-9]{64}$/;
   const maxImageBytes = 128 * 1024;
   const maxImageDimension = 2048;
@@ -133,11 +134,25 @@
     return { sync, get: (id) => cache.get(id)?.source, get revision() { return revision; } };
   }
 
-  function renderRun(run, text, imageSources) {
+  function emojiSize(runs, index) {
+    for (const direction of [-1, 1]) {
+      for (let neighbor = index + direction; neighbor >= 0 && neighbor < runs.length; neighbor += direction) {
+        const { run, text } = runs[neighbor];
+        if (typeof run?.image === "string" && imageId.test(run.image)) break;
+        if (text === null) continue;
+        const lines = text.split(/\r\n?|\n/);
+        if ((direction < 0 ? lines.at(-1) : lines[0]).trim()) return sizes.get(run.size) ?? defaultSize;
+        if (lines.length > 1) break;
+      }
+    }
+    return defaultSize;
+  }
+
+  function renderRun(run, text, imageSources, emojiPixels) {
     if (!run || typeof run !== "object") return "";
     if (Object.hasOwn(run, "emoji")) {
       if (run.emoji !== "seerr" || Object.keys(run).length !== 1) return "";
-      return `<img class="demo-card-emoji" src="${escape(seerrEmojiUrl)}" alt="Seerr" width="18" height="18" style="display:inline-block;width:18px;height:18px;vertical-align:middle;border:0">`;
+      return `<img class="demo-card-emoji" src="${escape(seerrEmojiUrl)}" alt="Seerr" width="${emojiPixels}" height="${emojiPixels}" style="display:inline-block;width:${emojiPixels}px;height:${emojiPixels}px;vertical-align:-2px;border:0">`;
     }
     if (typeof run.image === "string" && imageId.test(run.image)) {
       const alt = typeof run.alt === "string" ? run.alt.trim() : "";
@@ -176,7 +191,7 @@
       let html = "";
       let activeLink = "";
       let offset = 0;
-      for (const { run, text } of runs) {
+      for (const [runIndex, { run, text }] of runs.entries()) {
         const link = text === null ? "" : safeLink(run.href);
         if (link !== activeLink) {
           if (activeLink) html += "</a>";
@@ -184,7 +199,8 @@
           activeLink = link;
         }
         const end = offset + (text?.length ?? 1);
-        html += renderRun(run, shaped.slice(offset, end), imageSources);
+        const emojiPixels = run?.emoji === "seerr" ? emojiSize(runs, runIndex) : defaultSize;
+        html += renderRun(run, shaped.slice(offset, end), imageSources, emojiPixels);
         offset = end;
       }
       if (activeLink) html += "</a>";

@@ -293,6 +293,8 @@ foreach ($engine in $engines) {
             $richCardMimeArgs = @()
             $richCardHtmlMarkers = @()
             $richPreviewImages = @{}
+            $seerrDisplaySizes = @(11, 13, 16)
+            $seerrStyle = 'display:inline-block;width:{0}px;height:{0}px;border:0;vertical-align:-2px;'
             if ($scenario -eq 'active') {
                 # The built-in graphics and a tiny generated JPEG exercise
                 # all approved MIME types without reaching a public image host.
@@ -324,6 +326,8 @@ foreach ($engine in $engines) {
                 finally { $sha256.Dispose() }
                 $imageRuns.Add($imageRuns[0]) # Two references to one MIME part.
                 $rocket = [char]::ConvertFromUtf32(0x1f680)
+                $angryFace = [char]::ConvertFromUtf32(0x1f621)
+                $frowningFace = [char]::ConvertFromUtf32(0x1f641)
                 $requestsLink = 'https://requests.example.test/seerr?a=1&b=2'
                 $statusLink = 'https://status.example.test/'
                 $configOverrides['CustomTextCardDocument'] = @{
@@ -337,7 +341,9 @@ foreach ($engine in $engines) {
                             @{ text = ".`nSecond <line>"; size = 'md' }
                         ) },
                         @{ align = 'center'; runs = $imageRuns.ToArray() },
-                        @{ align = 'center'; runs = @(@{ emoji = 'seerr' }, @{ text = ' and ' }, @{ emoji = 'seerr' }) }
+                        @{ align = 'center'; runs = @(@{ text = "$angryFace  " }, @{ emoji = 'seerr' }, @{ text = "  $frowningFace" }) },
+                        @{ align = 'center'; runs = @(@{ text = "$angryFace "; size = 'sm' }, @{ emoji = 'seerr' }, @{ text = " $frowningFace"; size = 'sm' }) },
+                        @{ align = 'center'; runs = @(@{ text = "$angryFace "; size = 'lg' }, @{ emoji = 'seerr' }, @{ text = " $frowningFace"; size = 'lg' }) }
                     )
                     images = $images
                 }
@@ -351,7 +357,8 @@ foreach ($engine in $engines) {
                 $richCardMimeArgs += @(
                     '--require-plain', "$rocket Visit Seerr Requests & Issues ($requestsLink) or check Status Page ($statusLink).",
                     '--require-plain', 'Second <line>',
-                    '--require-plain', 'Seerr and Seerr',
+                    '--require-plain', "$angryFace  Seerr  $frowningFace",
+                    '--require-plain', "$angryFace Seerr $frowningFace",
                     '--require-related-cid-type', 'custom_emoji_seerr=image/png',
                     '--require-cid-sha256', "custom_emoji_seerr=$seerrEmojiHash",
                     '--require-cid-png-dimensions', 'custom_emoji_seerr=36x36',
@@ -360,6 +367,9 @@ foreach ($engine in $engines) {
                     '--forbid-html', 'data:image/',
                     '--forbid-html', 'Synthetic &lt;notice&gt;'
                 )
+                foreach ($displaySize in $seerrDisplaySizes) {
+                    $richCardMimeArgs += @('--require-html', ($seerrStyle -f $displaySize))
+                }
             }
             if ($scenario -eq $quietNoHistoryScenario) {
                 $configOverrides['IncludedLibraryIds'] = @()
@@ -637,7 +647,10 @@ foreach ($engine in $engines) {
                     foreach ($file in $richPreviewImages.Keys) {
                         Assert-True ($previewHtml.Contains("custom-card/$file")) "$($engine.Name)/$scenario $($previewPath.Name) did not reference a local card image."
                     }
-                    Assert-True ($previewHtml.Contains('src="../assets/seerr-emoji.png" alt="Seerr" width="18" height="18"')) "$($engine.Name)/$scenario $($previewPath.Name) did not use the fixed-size bundled Seerr emoji."
+                    foreach ($displaySize in $seerrDisplaySizes) {
+                        $emojiMarker = 'src="../assets/seerr-emoji.png" alt="Seerr" width="{0}" height="{0}" style="{1}"' -f $displaySize, ($seerrStyle -f $displaySize)
+                        Assert-True ($previewHtml.Contains($emojiMarker)) "$($engine.Name)/$scenario $($previewPath.Name) lost the ${displaySize}px Seerr emoji or its text alignment."
+                    }
                     Assert-True (-not $previewHtml.Contains('cid:custom_card_') -and -not $previewHtml.Contains('cid:custom_emoji_') -and -not $previewHtml.Contains('data:image/')) "$($engine.Name)/$scenario $($previewPath.Name) leaked an email image reference or embedded bytes."
                 }
                 else {

@@ -294,9 +294,9 @@ pasting text with supported formatting.
 Open the emoji picker to search by name, tag such as `:joy:`, or emoji glyph.
 Matching tags appear as you type. Select a result to insert it at the cursor.
 Unicode emoji stay in the text. The Seerr logo appears first in the picker and
-renders as an 18×18 local image. Email includes one inline copy when the logo
-is used, even if you insert it more than once. Plain text uses `Seerr`, and
-the logo does not use one of the three local image slots.
+renders as a square local image sized to match nearby text. Email includes one
+inline copy when the logo is used, even if you insert it more than once. Plain
+text uses `Seerr`, and the logo does not use one of the three local image slots.
 
 [Try the Custom Text Card in the GUI preview](https://sparkmoxie.github.io/TautWeekly/gui-preview/?demo=custom-card#configuration).
 

@@ -326,6 +326,7 @@
   gap: var(--emoji-gap);
   width: 100%;
   max-height: calc(3 * var(--emoji-cell) + 2 * var(--emoji-gap) + .5rem + 2px);
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -341,7 +342,8 @@
 .rich-card .rich-card-emoji-grid.tagged button { gap: .3rem; justify-content: flex-start; }
 .rich-card-emoji-tag { overflow: hidden; color: var(--muted); font: .7rem ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .rich-card-emoji-status { width: 100%; color: var(--muted); font-size: .68rem; }
-.rich-card-emoji { display: inline-block; flex: 0 0 18px; width: 18px; height: 18px; vertical-align: -3px; }
+.rich-card-emoji { display: inline-block; vertical-align: -2px; }
+.rich-card-emoji-grid .rich-card-emoji { flex: 0 0 18px; width: 18px; height: 18px; }
 .rich-card-editor {
   min-height: 125px;
   max-height: 410px;

@@ -130,7 +130,9 @@ original first frame is transparent.
 | `custom-title-birthday.gif` | 626,491 | 71,989 | 69,069 |
 | `seerr-emoji.png` | 37,813 | 2,586 | 2,582 |
 
-The static Seerr emoji ships at 36×36 and displays at 18×18 in the card body.
+The static Seerr emoji ships at 36×36 and displays at 13×13 pixels by default.
+It also matches nearby text on the same line at the Small (11 px), Medium
+(13 px), and Large (16 px) body text sizes.
 Email includes one inline PNG when any body run uses the logo. Its CID is
 separate from the title GIF and from uploaded images.
 

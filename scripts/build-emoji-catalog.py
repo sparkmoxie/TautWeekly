@@ -13,6 +13,7 @@ GEMOJI_URL = "https://raw.githubusercontent.com/github/gemoji/ee6e06c648e85d6017
 GIST_SHA256 = "be61c50c6b6b6add49f25dee73f148c14a06240644b7bc67c21a43a1bc6032a9"
 GEMOJI_SHA256 = "b174ae2aeb321b52f64adb9ff412f966a7f338839d780784dd15dcad702c2dd6"
 CATALOG = Path(__file__).resolve().parents[1] / "manager/internal/manager/web/emoji-catalog.js"
+REGION_FLAGS = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}|\U0001F3F4[\U000E0020-\U000E007E]+\U000E007F")
 
 
 def read_pinned(path, expected_hash):
@@ -33,7 +34,9 @@ def build_catalog(gist, gemoji):
     for shortcode in shortcode_order:
         entry = entries_by_shortcode[shortcode]
         glyph = entry["emoji"]
-        if glyph in entries_by_glyph:
+        # Regional-indicator pairs and subdivision tags fall back to letters
+        # or an indistinguishable black flag on systems without flag glyphs.
+        if glyph in entries_by_glyph or REGION_FLAGS.fullmatch(glyph):
             continue
         label = entry["description"]
         # Preserve actual shortcode spellings and the canonical alias order.

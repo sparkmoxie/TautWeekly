@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "81426e443c829e1d14a8d06321333d2aaabaf34a9aefd554d17fa4e2d1678c0f",
-      "bytes": 97605,
+      "sha256": "8a8b51d08a62c876d4d37b73cc4c6624368124f058fb6e4aba9ad76d09581968",
+      "bytes": 97670,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 18041,
-        "sha256": "5a769c2ee47be3fcfe604e11e1530b84e54fa5e81bdffce0cfcf1ed23ff62f2d"
+        "bytes": 18049,
+        "sha256": "f34eea5c1ec431d8a49c5d98c790ccbedfcd7a8dd8650c6d5ab001558fd84918"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 15403,
-        "sha256": "ebb8e2e3d9e3b3c2f63d275b017c652a3fa4cd0e12a5266ce18e377f1c6d6ec5"
+        "bytes": 15405,
+        "sha256": "6e54b49c44a61a9ef1f8eb5ba3e0215a0a86a51cff9baf9b15140343dbe3a056"
       }
     },
     "app.js": {
@@ -44,17 +44,17 @@
       }
     },
     "emoji-catalog.js": {
-      "sha256": "de15e3c9fab4ba28176b256866b9c54880f6067adfb3db57defa607c9f54ecb1",
-      "bytes": 72448,
+      "sha256": "00f19855dd9b51f4ad13a244e9b29e208211f5d98692d5b9af60d3319a6b1738",
+      "bytes": 60605,
       "gzip": {
         "file": "precompressed/emoji-catalog.js.gz",
-        "bytes": 22049,
-        "sha256": "ad1b3ac9ece0e8f7caba7cd7b1723cb033b0db6b57dd597e026bbcb4f5920073"
+        "bytes": 18336,
+        "sha256": "24e79d64ca2b33de37f23ee7af49c98a9f01837d7288319c3c018cece188bba9"
       },
       "br": {
         "file": "precompressed/emoji-catalog.js.br",
-        "bytes": 17788,
-        "sha256": "02189520b14729810dd16f11f07ce5147b904612aa14e5abdd2bb0a036f4c9b4"
+        "bytes": 14791,
+        "sha256": "e64ccd2dcfe53ee69d5eac71ee215f4917a99fe0604b8c3d861f9c25a1d2aef7"
       }
     },
     "favicon.ico": {
@@ -134,17 +134,17 @@
       "bytes": 19796
     },
     "rich-card.js": {
-      "sha256": "44dee9916703d17ff24012e46ddc7fd4e5d6ebc1461ab9230df8d598bb035c62",
-      "bytes": 35878,
+      "sha256": "0efe20ef10092b4ceb40022edf953fefefe1b604cdc460c9c54b39caf453d662",
+      "bytes": 37162,
       "gzip": {
         "file": "precompressed/rich-card.js.gz",
-        "bytes": 9669,
-        "sha256": "2aa5b6a786f18f85708cd3df645e1a5139527e6308dec3130a003b405d408ded"
+        "bytes": 10050,
+        "sha256": "18a869a58ec70f91cc916dc02d6183078e80bfa2bc796982525a2c1eebccfa64"
       },
       "br": {
         "file": "precompressed/rich-card.js.br",
-        "bytes": 8490,
-        "sha256": "d3f86d28c4e73c4f925e8a668e3b9a8780d0985f1e59be90dd069478e196b8b7"
+        "bytes": 8836,
+        "sha256": "7eb1f9d983650642b783a291ea7b805a47599bdabb283e86fbca7a69981ddbb9"
       }
     },
     "sha256-0.11.1.min.js": {
