@@ -21,6 +21,7 @@ try {
             Invoke-Expression (Load-Function $ast 'Get-PosterPath')
             Invoke-Expression (Load-Function $ast 'Get-OptionalStringProperty')
             Invoke-Expression (Load-Function $ast 'Set-DesignHeroBackdrop')
+            Invoke-Expression (Load-Function $ast 'Get-VerifiedAutomaticHeroPlex')
             Invoke-Expression (Load-Function $ast 'Get-DesignHeroAssets')
             Invoke-Expression (Load-Function $ast 'Write-TautWeeklyStructuredResult')
             # Execute every writer rather than matching source whitespace: the

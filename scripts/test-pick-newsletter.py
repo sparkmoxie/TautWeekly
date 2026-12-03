@@ -234,7 +234,8 @@ def assert_pick_display(html, *, stars=4, has_review=True, mail=False, has_logo=
 
 def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, mail_archive,
                *, smoke=False, lookup_repair_only=False, display_repair_only=False,
-               hero_parity_only=False, automatic_hero_only=False, app_root=None, legacy_card=False):
+               hero_parity_only=False, verified_hero_only=False, automatic_hero_only=False,
+               app_root=None, legacy_card=False):
     relative, program, container = ENGINES[engine]
     executable = shutil.which(program)
     if executable is None:
@@ -276,7 +277,8 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
     if not legacy_card:
         plain_card += " (https://status.example.test/)"
 
-    def render(name, pick, *, user="1", scenario="active", mode="PreviewAll", libraries=None):
+    def render(name, pick, *, user="1", scenario="active", mode="PreviewAll", libraries=None,
+               direct_plex=True):
         state.write_text(scenario, encoding="ascii")
         case = work / engine / name
         case.mkdir()
@@ -285,6 +287,8 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         config = dict(base, PickOfTheWeek=pick)
         if libraries is not None:
             config["IncludedLibraryIds"] = libraries
+        if not direct_plex:
+            config["PlexToken"] = "unavailable-virtual-plex-token"
         config_path = data / "config.json"
         config_path.write_text(json.dumps(config), encoding="utf-8")
         env = dict(
@@ -447,7 +451,7 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             finally:
                 missing.unlink()
 
-    def assert_current_hero_artwork(movie, *, automatic_only=False):
+    def assert_current_hero_artwork(movie, *, automatic_only=False, verified_only=False):
         def logo_lookup_summary(case_name, key):
             case = work / engine / case_name
             calls = json.loads((case / "requests.json").read_text(encoding="utf-8"))
@@ -497,6 +501,67 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                 raise AssertionError(f"{context}: {'; '.join(mismatches)}. Artwork requests: {evidence}")
             return tuple(cids[cid].get_payload(decode=True) for cid in names)
 
+        if not automatic_only:
+            root = f"/library/metadata/{MOVIE}"
+            for name, selected, asset in (
+                ("odyssey-native-banner", "banner/3000", "lioness.jpg"),
+                ("odyssey-changed-background", "art/6000", "spider-man-brand-new-day.jpg"),
+            ):
+                missing.write_text(name, encoding="ascii")
+                try:
+                    for scenario, heading in (("active", "HOT NEW RELEASE"), ("quiet", "TRENDING THIS WEEK")):
+                        case_name = f"{name}-{scenario}"
+                        print(f"[CASE] Pick artwork SMTP: {engine}/{case_name}", flush=True)
+                        cids, parts = render(case_name, movie, scenario=scenario, mode="SendTest")
+                        assert f"{heading}: The Odyssey" in parts["text/plain"], case_name
+                        assert "Beverly’s Pick of the Week: The Odyssey" in parts["text/plain"], case_name
+                        expected = ("odyssey-poster.jpg", asset, "the-odyssey-logo.png")
+                        check_artwork(case_name, MOVIE, cids, parts, "hero", f"poster_{MOVIE}", expected, ranked_logo=False)
+                        check_artwork(case_name, MOVIE, cids, parts, "pick", "pick_poster", expected, ranked_logo=False)
+
+                        features = assert_pick_display(parts["text/html"], mail=True, has_logo=True)
+                        caption, = (index for index, block in enumerate(features.blocks)
+                                    if has_class(block["table"], "design-hero-caption") and heading in "".join(block["text"]))
+                        for block, cid in ((features.blocks[caption + 1], "hero_banner"),
+                                           (features.tables[1], "pick_banner")):
+                            banners = [attr.get("src") for tag, attr in block["elements"]
+                                       if tag == "img" and has_class(attr, "design-mobile-banner")]
+                            assert banners == [f"cid:{cid}"], case_name
+                        calls = json.loads((work / engine / case_name / "requests.json").read_text(encoding="utf-8"))
+                        assert any(call["path"] == f"{root}/{selected}" and call["has_plex_token"] for call in calls), case_name
+                        assert not any(call["path"] == f"{root}/art/5000" or
+                                       call["query"].get("img") == f"{root}/art/5000" for call in calls), case_name
+                        if name == "odyssey-changed-background":
+                            assert any(call["path"] == f"{root}/banner/3000" for call in calls), case_name
+                finally:
+                    missing.unlink()
+
+            missing.write_text("odyssey-native-banner", encoding="ascii")
+            try:
+                case_name = "odyssey-native-banner-plex-unavailable"
+                print(f"[CASE] Pick artwork SMTP: {engine}/{case_name}", flush=True)
+                cids, parts = render(case_name, movie, mode="SendTest", direct_plex=False)
+                assert "HOT NEW RELEASE: The Odyssey" in parts["text/plain"]
+                assert not Features(parts["text/html"]).tables
+                assert cids["hero_banner"].get_payload(decode=True) == (ART_FIXTURES / "hadestown.jpg").read_bytes()
+            finally:
+                missing.unlink()
+
+            missing.write_text("odyssey-stale-history", encoding="ascii")
+            try:
+                case_name = "odyssey-stale-history-quiet"
+                print(f"[CASE] Pick artwork SMTP: {engine}/{case_name}", flush=True)
+                cids, parts = render(case_name, movie, scenario="quiet", mode="SendTest")
+                assert "TRENDING THIS WEEK: The Odyssey" in parts["text/plain"]
+                assert "Beverly’s Pick of the Week: The Odyssey" in parts["text/plain"]
+                assert cids["hero_banner"].get_payload(decode=True) == (ART_FIXTURES / "hadestown.jpg").read_bytes()
+                assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / "lioness.jpg").read_bytes()
+            finally:
+                missing.unlink()
+
+        if verified_only:
+            return
+
         for name, scenario, key, title, backdrop, height, expected in (
             ("odyssey-hero", "active", MOVIE, "The Odyssey", "banner/5000", "420",
              ("odyssey-poster.jpg", "spider-man-brand-new-day.jpg", "the-odyssey-logo.png")),
@@ -542,12 +607,14 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                 proxy = [call for call in calls if call["query"].get("cmd") == "pms_image_proxy" and
                          call["query"].get("rating_key") == key]
                 assert any(call["query"].get("fallback") == "poster" and call["has_api_key"] for call in proxy)
-                assert any(call["query"].get("img") == f"{exact_path}/{backdrop}" and
-                           call["query"].get("height") == height and call["query"].get("fallback") == "art" and
-                           call["has_api_key"] for call in proxy)
                 if name == "odyssey-background":
+                    assert any(call["path"] == exact_path + "/art/3000" and call["has_plex_token"] for call in calls)
                     assert any(call["path"] == exact_path + "/thumb" and call["has_plex_token"] for call in calls)
                     assert any(call["path"] == exact_path + "/thumb/3000" and call["has_plex_token"] for call in calls)
+                else:
+                    assert any(call["query"].get("img") == f"{exact_path}/{backdrop}" and
+                               call["query"].get("height") == height and call["query"].get("fallback") == "art" and
+                               call["has_api_key"] for call in proxy)
                 if name == "street-fighter-hero":
                     assert any(call["path"] == exact_path + "/clearLogo/1000" and call["has_plex_token"] for call in calls)
                 elif name == "odyssey-export-logo":
@@ -564,32 +631,30 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         if automatic_only:
             return
 
-        # Plex's verified native Banner wins over both an advertised Tautulli
-        # Background and the same-item default art offered after a generic proxy response.
-        for name, revision in (("odyssey-native-banner", "3000"), ("odyssey-generic-proxy", "5000")):
-            missing.write_text(name, encoding="ascii")
-            try:
-                cids, parts = render(name, movie, mode="SendTest")
-                assert "HOT NEW RELEASE: Selected Movie" in parts["text/plain"]
-                features = assert_pick_display(parts["text/html"], mail=True, has_logo=True)
-                banners = [attr.get("src") for tag, attr in features.tables[1]["elements"]
-                           if tag == "img" and has_class(attr, "design-mobile-banner")]
-                assert banners == ["cid:pick_banner"], name
-                assert cids["pick_banner"].get_content_type() == "image/jpeg", name
-                assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / "lioness.jpg").read_bytes(), name
-                calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
-                root = f"/library/metadata/{MOVIE}"
-                banner_path = f"{root}/banner/{revision}"
-                assert any(call["path"] == banner_path and call["has_plex_token"] for call in calls), name
-                art_proxy = [call for call in calls if call["query"].get("cmd") == "pms_image_proxy" and
-                             call["query"].get("rating_key") == MOVIE and call["query"].get("fallback") == "art"]
-                if name == "odyssey-generic-proxy":
-                    assert any(call["query"].get("img") == banner_path and call["has_api_key"] for call in art_proxy)
-                assert all(call["query"].get("img", "").startswith(f"{root}/banner/") for call in art_proxy), name
-                assert not any(call["path"] == f"{root}/art" or call["path"].startswith(f"{root}/art/")
-                               for call in calls), name
-            finally:
-                missing.unlink()
+        # A generic proxy response must never replace the verified native Banner.
+        name = "odyssey-generic-proxy"
+        missing.write_text(name, encoding="ascii")
+        try:
+            cids, parts = render(name, movie, mode="SendTest")
+            assert "HOT NEW RELEASE: Selected Movie" in parts["text/plain"]
+            features = assert_pick_display(parts["text/html"], mail=True, has_logo=True)
+            banners = [attr.get("src") for tag, attr in features.tables[1]["elements"]
+                       if tag == "img" and has_class(attr, "design-mobile-banner")]
+            assert banners == ["cid:pick_banner"], name
+            assert cids["pick_banner"].get_content_type() == "image/jpeg", name
+            assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / "lioness.jpg").read_bytes(), name
+            calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
+            root = f"/library/metadata/{MOVIE}"
+            banner_path = f"{root}/banner/5000"
+            assert any(call["path"] == banner_path and call["has_plex_token"] for call in calls), name
+            art_proxy = [call for call in calls if call["query"].get("cmd") == "pms_image_proxy" and
+                         call["query"].get("rating_key") == MOVIE and call["query"].get("fallback") == "art"]
+            assert any(call["query"].get("img") == banner_path and call["has_api_key"] for call in art_proxy)
+            assert all(call["query"].get("img", "").startswith(f"{root}/banner/") for call in art_proxy), name
+            assert not any(call["path"] == f"{root}/art" or call["path"].startswith(f"{root}/art/")
+                           for call in calls), name
+        finally:
+            missing.unlink()
 
         name = "odyssey-missing-art"
         missing.write_text(name, encoding="ascii")
@@ -656,8 +721,8 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
 
     movie = choice(MOVIE, "movie", "10")
     show = choice(SHOW, "show", "20", ShowAutomatic=False, Review="", Stars=0)
-    if hero_parity_only or automatic_hero_only:
-        assert_current_hero_artwork(movie, automatic_only=automatic_hero_only)
+    if hero_parity_only or verified_hero_only or automatic_hero_only:
+        assert_current_hero_artwork(movie, automatic_only=automatic_hero_only, verified_only=verified_hero_only)
         return
     if not smoke and not display_repair_only:
         assert_lookup_compatibility(movie)
@@ -813,6 +878,7 @@ def main():
     selection.add_argument("--lookup-repair-only", action="store_true", help="Run the Plex lookup compatibility scenarios")
     selection.add_argument("--display-repair-only", action="store_true", help="Run the focused Pick email layout and artwork scenarios")
     selection.add_argument("--hero-parity-only", action="store_true", help="Compare The Odyssey and Street Fighter in captured SMTP")
+    selection.add_argument("--verified-hero-only", action="store_true", help="Check verified Banner and selected Background parity in SMTP")
     selection.add_argument("--automatic-hero-only", action="store_true", help="Verify the established automatic artwork without a Pick")
     args = parser.parse_args()
 
@@ -847,7 +913,7 @@ def main():
             run_engine(engine, work, tautulli, smtp_port, state, missing, email_path, mail_archive,
                        smoke=args.smoke, lookup_repair_only=args.lookup_repair_only,
                        display_repair_only=args.display_repair_only, hero_parity_only=args.hero_parity_only,
-                       automatic_hero_only=args.automatic_hero_only,
+                       verified_hero_only=args.verified_hero_only, automatic_hero_only=args.automatic_hero_only,
                        app_root=args.app_root, legacy_card=args.legacy_card)
             print(f"[PASS] Pick of the Week: {engine}", flush=True)
         if args.keep:
