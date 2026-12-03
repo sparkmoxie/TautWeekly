@@ -5113,7 +5113,7 @@ async function logout() {
 
 function showAuthentication() {
   authenticationEpoch += 1;
-  state.selectedBackupIDs.clear();
+  state.selectedBackupIDs = new Set();
   state.backupDeleteConfirming = false;
   state.backupMutationRunning = false;
   destroyRichCardEditor();

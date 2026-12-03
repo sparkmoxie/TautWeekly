@@ -16,17 +16,17 @@
       }
     },
     "app.js": {
-      "sha256": "aea33912651e8bd281bcf1981cfaa61ec45c8b83dd5b6651b4b57fd9d6970aef",
-      "bytes": 278526,
+      "sha256": "07247e3a5dab0bcc5e3572284ba33ec393f398ed0294c28987498073cb89b65b",
+      "bytes": 278530,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 61244,
-        "sha256": "075984b4e066235f7df4324fd35a4356195703090a578d8a5fe7bcf299c7b85e"
+        "bytes": 61240,
+        "sha256": "a358d52bddd959211e587cb285d16b00fe7aba59a5618334492a8da0227f44c2"
       },
       "br": {
         "file": "precompressed/app.js.br",
         "bytes": 49664,
-        "sha256": "53e9aa9deb8d5e3b7b155a1d3a410fda4b0be541742621f41f4a37ea071eaed7"
+        "sha256": "a890a0595ac4a00453057a0b7cdccff2fe7c45789ea8a364b1510569027d1d0b"
       }
     },
     "dompurify-3.5.0.min.js": {
