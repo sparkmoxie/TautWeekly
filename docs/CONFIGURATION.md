@@ -8,13 +8,15 @@ Manager **Config** is the setup source on Windows, NAS/Docker, macOS Docker
 Desktop, native Linux, and FreeBSD Podman. Terminal setup scripts remain
 expert/recovery fallbacks on those packages.
 
-Manager **Config > Configuration backups** lists private backup metadata, can
-validate/restore one selected backup while first saving the current config, and
-can permanently delete one selected backup only after **Confirm delete**.
-Deletion leaves the live `config.json` unchanged and cannot be undone. Manager
-and expert/recovery writers retain the newest 10 recognized backups; each new
-overflow backup removes the oldest. Startup safely normalizes existing excess,
-including legacy timestamp names, without adopting unrelated files or symlinks.
+Manager **Config > Configuration backups** lists private backup metadata.
+Restoring a backup validates it and first saves the current configuration.
+To remove one backup, use its **Delete** action. To remove several, check the
+rows or select all, then choose **Delete selected**. Both require **Confirm
+delete**. Deletion leaves the live `config.json` unchanged and cannot be undone.
+Manager and expert/recovery writers retain the newest 10 recognized backups.
+Each new overflow backup removes the oldest. Startup safely normalizes existing
+excess, including legacy timestamp names, without adopting unrelated files or
+symlinks.
 
 Manager operation history and configuration diagnostics each use count-only
 FIFO retention of the newest 20 completed records. Each new overflow record

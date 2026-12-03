@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "8a8b51d08a62c876d4d37b73cc4c6624368124f058fb6e4aba9ad76d09581968",
-      "bytes": 97670,
+      "sha256": "73f839ef1be6fa1716f8acc9b57225d19053adb82543de831bcd648e47fe52e2",
+      "bytes": 99290,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 18049,
-        "sha256": "f34eea5c1ec431d8a49c5d98c790ccbedfcd7a8dd8650c6d5ab001558fd84918"
+        "bytes": 18455,
+        "sha256": "598aca0412709fc329f19e0eefa6544805ed4c4d51b7bce319ccc04797529139"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 15405,
-        "sha256": "6e54b49c44a61a9ef1f8eb5ba3e0215a0a86a51cff9baf9b15140343dbe3a056"
+        "bytes": 15716,
+        "sha256": "eea3adc1a39febbab5f839f16e2627838821c139adf47024840ba41ba031e4b7"
       }
     },
     "app.js": {
-      "sha256": "78e719f0e1c3fec1b90aeb1c207b29338618d53ce857b1e90dd073b386bc30a7",
-      "bytes": 273207,
+      "sha256": "aea33912651e8bd281bcf1981cfaa61ec45c8b83dd5b6651b4b57fd9d6970aef",
+      "bytes": 278526,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 59988,
-        "sha256": "e0902bbd981af3788588f3e1c0573cacbd859881ce73f144c0bd048488cc9528"
+        "bytes": 61244,
+        "sha256": "075984b4e066235f7df4324fd35a4356195703090a578d8a5fe7bcf299c7b85e"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 48709,
-        "sha256": "fd35dc05f4548b1221508f8e6086b1738bc1406f5bf2ec9992edc5e3beccc644"
+        "bytes": 49664,
+        "sha256": "53e9aa9deb8d5e3b7b155a1d3a410fda4b0be541742621f41f4a37ea071eaed7"
       }
     },
     "dompurify-3.5.0.min.js": {

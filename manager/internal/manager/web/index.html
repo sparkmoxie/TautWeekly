@@ -225,7 +225,20 @@
           <div class="config-actions"><div><strong>Save configuration</strong><small id="config-save-copy">The Manager checks your settings before saving them.</small></div><div class="config-action-buttons"><button class="button button-secondary" id="config-reset-button" type="button">Discard edits</button><button class="button button-primary" id="config-save-button" type="submit">Validate, save, and verify</button></div></div>
         </form>
         <div class="section-heading"><div><span class="eyebrow">Recovery</span><h2>Configuration backups</h2></div><p>Backups expose metadata only. Rolling retention keeps the newest 10 and removes the oldest on overflow. Restoring validates the selected file and first saves the current configuration. Deletion is manual, confirmed, and permanent.</p></div>
-        <section class="backup-panel" aria-labelledby="backup-heading"><div class="panel-heading"><h2 id="backup-heading">Private local backups</h2><small id="backup-count">Checking</small></div><div class="backup-list" id="backup-list"></div></section>
+        <section class="backup-panel" aria-labelledby="backup-heading">
+          <div class="panel-heading backup-panel-heading">
+            <div class="backup-heading">
+              <label class="backup-select-all" hidden><input type="checkbox" class="backup-check" id="backup-select-all" aria-label="Select all configuration backups"></label>
+              <h2 id="backup-heading" tabindex="-1">Private local backups</h2>
+              <div class="backup-bulk-actions">
+                <button class="button button-danger" id="backup-delete-selected" type="button" hidden>Delete selected</button>
+                <button class="button button-secondary" id="backup-delete-cancel" type="button" hidden>Cancel</button>
+              </div>
+            </div>
+            <small id="backup-count" aria-live="polite">Checking</small>
+          </div>
+          <div class="backup-list" id="backup-list"></div>
+        </section>
       </section>
 
       <section class="view" id="view-schedule" data-panel="schedule" hidden>
