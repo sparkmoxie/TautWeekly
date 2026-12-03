@@ -123,6 +123,9 @@ Action uses the same animation bytes as the welcome icon under a separate
 title filename and CID. Seerr retains its static logo first frame. Birthday's
 original first frame is transparent.
 
+The Manager and public GUI Preview use smaller lossless WebP copies where
+available for the title animation picker. See the [artwork credits](https://github.com/sparkmoxie/TautWeekly/blob/main/THIRD_PARTY_NOTICES.md#bundled-artwork).
+
 | Asset | Source bytes | Resized reference bytes | Shipped bytes |
 |---|---:|---:|---:|
 | `custom-title-seerr.gif` | 128,191 | 81,732 | 69,062 |

@@ -52,9 +52,9 @@ opens Config with a centered announcement and two independently labeled links.
 Edit the announcement and choose **See card in newsletter** to inspect the
 result. The two destinations are public examples. Local PNG, JPEG, and GIF
 images appear in the newsletter preview and stay in the browser until
-reload. The title picker includes Seerr, Action, and Birthday. Its GIFs are
-mirrored from the email bundle. Open the body emoji picker to search by
-name, tag, or glyph and try the bundled Seerr logo.
+reload. The title picker includes Seerr, Action, and Birthday and uses local
+WebP or GIF images. The newsletter preview uses the email GIFs. Open the body
+emoji picker to search by name, tag, or glyph and try the bundled Seerr logo.
 The explicit 2x email sizing exception and lossless compression are documented
 in [Email assets](../EMAIL-ASSETS.md).
 

@@ -2,31 +2,31 @@
   "schemaVersion": 1,
   "assets": {
     "app.css": {
-      "sha256": "bdcb19d9cc70736df8314c904a6ce3a499baee4515e7649a9e80ec30e9502ecd",
-      "bytes": 99282,
+      "sha256": "4477edb28e8595b78573455fd32deafc4cd22cc6ea7d9e20ec4a26202158069d",
+      "bytes": 99234,
       "gzip": {
         "file": "precompressed/app.css.gz",
-        "bytes": 18457,
-        "sha256": "9680f6d27fe7eac2c379ab7a6dd3fe29f8a04c71150f0a49165d9f1b8bee3f3e"
+        "bytes": 18446,
+        "sha256": "8b9c36ba5ee8c06545c787cfa3432d1889d76b2d94b47c0326b8faa4c0f147ac"
       },
       "br": {
         "file": "precompressed/app.css.br",
-        "bytes": 15716,
-        "sha256": "b8250d2efb2486a5aff82463426ddceda88121fdf700293a86a7fb92cfd1f56e"
+        "bytes": 15702,
+        "sha256": "698782e5427018e466272fb65dde8852077cfef06bef3a06c0c01e0591ef471a"
       }
     },
     "app.js": {
-      "sha256": "2fa5b15daafb49aba281a6fa8172f4bf4074aec934bc0b3a260046ba540b8404",
-      "bytes": 278571,
+      "sha256": "4f06d72691bcffdce110f9ca8181e50b6d3787509265dfa677998302516bc0c0",
+      "bytes": 278574,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 61245,
-        "sha256": "7467b3fe5a1ab0b1890e9b3efda0da3e32eee8ee20ab27125275ebbcabf44ca5"
+        "bytes": 61248,
+        "sha256": "426f62aba29d177cf647ea997d59f29139fdf055d1c1fb4b451ac63cbdb85a75"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 49645,
-        "sha256": "cf4ed4fb5684b58cd9a9325d99e04400be0b19d8178e065db17a17de4bf436c6"
+        "bytes": 49676,
+        "sha256": "7204504de54b9d615bd79d5352402ee7326d0b028e37c01f9ab8c94545709517"
       }
     },
     "dompurify-3.5.0.min.js": {
@@ -81,13 +81,25 @@
       "sha256": "3f86568fd4cfb0bb51ad16003dc2d086059b3dee0ae77134edbd5ea7479c5c74",
       "bytes": 33868
     },
+    "media/custom-title-action.webp": {
+      "sha256": "b210ff5266de071c2dc6f7c0334940ea5958027b499bd44886a387645b20f316",
+      "bytes": 32340
+    },
     "media/custom-title-birthday.gif": {
       "sha256": "656458e0431683212e65c67c57d357008e53f1a18fc005d9250edaf1dc565858",
       "bytes": 69069
     },
+    "media/custom-title-birthday.webp": {
+      "sha256": "03d90849f4f28f1df39a3a3dbc752a78fdb878ee7899facfccf35c3cac610a36",
+      "bytes": 46542
+    },
     "media/custom-title-seerr.gif": {
       "sha256": "e3887ffab55b82de1bcff03c705e581aadfd8ee0d49c4a9a5664e38e5fb312a7",
       "bytes": 69062
+    },
+    "media/custom-title-seerr.webp": {
+      "sha256": "050d43949254fefb6424b8ebf45d804c4fc302520c9a13620cf3b6bb58b4952b",
+      "bytes": 43716
     },
     "media/imdb.png": {
       "sha256": "861b938278f4e9cafc3c8a3f2d81cbe5d98956abeb0f8bbcdfdae83bffb8a373",
