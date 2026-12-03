@@ -62,9 +62,9 @@ const titleGifChoices = Object.freeze([
   { id: "tickets", label: "Tickets", file: "tickets.gif" },
   { id: "warning", label: "Warning", file: "warning.gif" },
   { id: "alert", label: "Alert", file: "alert.gif" },
-  { id: "seerr", label: "Seerr", file: "custom-title-seerr.gif" },
-  { id: "action", label: "Action", file: "custom-title-action.gif" },
-  { id: "birthday", label: "Birthday", file: "custom-title-birthday.gif" },
+  { id: "seerr", label: "Seerr", file: "custom-title-seerr.webp" },
+  { id: "action", label: "Action", file: "custom-title-action.webp" },
+  { id: "birthday", label: "Birthday", file: "custom-title-birthday.webp" },
 ]);
 const activeSecretReveals = new Map();
 let pendingSecretReveal = null;

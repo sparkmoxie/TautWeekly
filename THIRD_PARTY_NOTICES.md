@@ -5,12 +5,19 @@
 Original TautWeekly logos, package artwork, images, and animations are
 distributed under the repository's [MIT License](LICENSE).
 
-The Seerr title GIF animates the [Seerr project logo](https://github.com/seerr-team/seerr/blob/e460211e0f6e0bd43e2a5cd429d46267321a216f/public/os_icon.svg).
+The Seerr title animation uses the [Seerr project logo](https://github.com/seerr-team/seerr/blob/e460211e0f6e0bd43e2a5cd429d46267321a216f/public/os_icon.svg).
 The source logo is covered by the [Seerr MIT License](https://github.com/seerr-team/seerr/blob/e460211e0f6e0bd43e2a5cd429d46267321a216f/LICENSE),
 Copyright © 2020 sct. The MIT terms are included in [LICENSE](LICENSE).
 
 The Windows asset-repair helper retrieves the canonical custom movie and TV
 animations from this repository rather than from an external artwork project.
+
+The Custom Text Card title animations Celebrate, Construction, Rocket, Tickets,
+Warning, Alert, Action, and Birthday use artwork from
+[Google's Animated Noto Emoji catalog](https://googlefonts.github.io/noto-emoji-animation/),
+licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+TautWeekly resized and optimized the GIFs and re-encoded selected copies as
+lossless WebP for the Manager and public GUI Preview.
 
 ## Simple Icons platform glyphs
 

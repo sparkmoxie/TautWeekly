@@ -66,6 +66,7 @@ export function generatedPreviewFiles(base = root) {
   for (const name of [
     "pick-star.gif", "pick-clapper.gif", "rt_ripe.png", "rt_rotten.png", "rt_upright.png", "rt_spilled.png", "imdb.png",
     "custom-title-seerr.gif", "custom-title-action.gif", "custom-title-birthday.gif", "seerr-emoji.png",
+    "custom-title-seerr.webp", "custom-title-action.webp", "custom-title-birthday.webp",
   ]) {
     output.set(demo + "media/" + name, fs.readFileSync(path.join(base, web + "media", name)));
   }
