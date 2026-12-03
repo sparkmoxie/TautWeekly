@@ -7021,7 +7021,9 @@ function Set-DesignHeroBackdrop {
     # hint can still resolve to a valid image after the selection has changed.
     $canonicalArt = "/library/metadata/$RatingKey/art"
     $artHint = Resolve-PickPlexArtworkPath -Path $Art -RatingKey $RatingKey -Field 'art'
-    $paths = @(Get-PickPlexArtworkPaths -Metadata $Metadata -RatingKey $RatingKey -Field 'art') + $canonicalArt
+    $paths = @(Get-PickPlexArtworkPaths -Metadata $Metadata -RatingKey $RatingKey -Field 'art')
+    if ($paths.Count -eq 0) { return }
+    $paths += $canonicalArt
     foreach ($path in ($paths | Select-Object -Unique)) {
         $native = Save-PickPlexImage -Connection $Connection -Path $path -OutputName $nativeName
         if (-not $native) { continue }
