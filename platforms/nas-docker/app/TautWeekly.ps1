@@ -6918,7 +6918,8 @@ function Get-DesignPmsImage {
         [int]$Width = 1200,
         [int]$Height = 450,
         [string]$Format = "jpg",
-        [object]$PickConnection
+        [object]$PickConnection,
+        [switch]$SkipRatingKeyFallback
     )
 
     $local = Join-Path $DesignMediaDir $OutputName
@@ -6954,10 +6955,14 @@ function Get-DesignPmsImage {
         }
     }
     catch {
-        Write-Log "Design image fetch failed ($OutputName); trying the item's Plex artwork when available." "WARN"
+        if ($SkipRatingKeyFallback) {
+            Write-Log "Design image fetch failed ($OutputName)." "WARN"
+        } else {
+            Write-Log "Design image fetch failed ($OutputName); trying the item's Plex artwork when available." "WARN"
+        }
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($ImagePath) -and $RatingKey -match '^[0-9]+$') {
+    if (-not $SkipRatingKeyFallback -and -not [string]::IsNullOrWhiteSpace($ImagePath) -and $RatingKey -match '^[0-9]+$') {
         Remove-Item -LiteralPath $local -Force -ErrorAction SilentlyContinue
         try {
             # Never download an unapproved external URL directly. Omitting img
@@ -7096,11 +7101,12 @@ function Set-DesignHeroBackdrop {
     param([object]$Assets, [string]$RatingKey, [string[]]$Banners, [string[]]$Art, [object]$PickConnection, [Xml.XmlElement]$PickMetadata)
 
     $safeKey = Get-SafeFilePart $RatingKey
-    $verifiedNative = ''
     foreach ($source in @(
         @{ Paths = $Banners; Height = 420; Prefix = 'banner_'; Field = 'banner' },
         @{ Paths = $Art; Height = 600; Prefix = 'art_'; Field = 'art' }
     )) {
+        $verifiedNative = ''
+        $verifiedNativePath = ''
         foreach ($path in $source.Paths) {
             if ([string]::IsNullOrWhiteSpace($path)) { continue }
             $asset = if ($null -eq $PickConnection) {
@@ -7114,11 +7120,13 @@ function Set-DesignHeroBackdrop {
                 $nativeName = 'pick_' + $source.Prefix + $safeKey + '.jpg'
                 $native = Save-PickPlexImage -Connection $PickConnection -Path $verifiedPath -OutputName $nativeName
                 if (-not $native) { continue }
-                if (-not $verifiedNative) { $verifiedNative = $native }
+                $verifiedNative = $native
+                $verifiedNativePath = $verifiedPath
                 # Tautulli cannot proxy the encoded Plex metadata bundle route.
                 if ($verifiedPath.Contains('?')) { continue }
                 Get-DesignPmsImage -ImagePath $verifiedPath -RatingKey $RatingKey -OutputName "pick_proxy_banner_$safeKey.jpg" `
-                    -Fallback 'art' -Width 1200 -Height $source.Height -Format 'jpg' -PickConnection $PickConnection
+                    -Fallback 'art' -Width 1200 -Height $source.Height -Format 'jpg' -PickConnection $PickConnection `
+                    -SkipRatingKeyFallback:($source.Field -ceq 'banner')
             }
             if ($asset) {
                 $Assets.BannerSrc = $asset
@@ -7126,15 +7134,19 @@ function Set-DesignHeroBackdrop {
                 return
             }
         }
-    }
-    if ($null -ne $PickConnection) {
-        foreach ($field in @('banner', 'art')) {
-            foreach ($path in @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $ratingKey -Field $field)) {
-                $asset = Save-PickPlexImage -Connection $PickConnection -Path $path -OutputName "pick_banner_$safeKey.jpg"
+
+        if ($null -ne $PickConnection) {
+            # Finish this artwork type on Plex before considering the next one.
+            foreach ($path in @(Get-PickPlexArtworkPaths -Metadata $PickMetadata -RatingKey $RatingKey -Field $source.Field)) {
+                $asset = if ($path -ceq $verifiedNativePath) {
+                    $verifiedNative
+                } else {
+                    Save-PickPlexImage -Connection $PickConnection -Path $path -OutputName "pick_banner_$safeKey.jpg"
+                }
                 if ($asset) { $Assets.BannerSrc = $asset; return }
             }
+            if ($verifiedNative) { $Assets.BannerSrc = $verifiedNative; return }
         }
-        $Assets.BannerSrc = $verifiedNative
     }
 }
 
