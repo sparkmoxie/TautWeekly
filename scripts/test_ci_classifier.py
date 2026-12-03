@@ -62,6 +62,47 @@ class ClassifierTests(unittest.TestCase):
             {"manager", "package", "installer", "container", "container_arm64"},
         )
 
+    def test_gui_preview_sync_selects_manager_and_pages(self):
+        self.assert_gates(["scripts/sync-gui-preview.mjs"], {"manager", "pages"})
+
+    def test_title_animation_picker_paths_skip_full_renderer(self):
+        paths = [
+            "docs/gui-preview/README.md",
+            "docs/gui-preview/app.css",
+            "docs/gui-preview/app.js",
+            "docs/gui-preview/index.html",
+            "docs/gui-preview/media/custom-title-action.webp",
+            "docs/gui-preview/media/custom-title-birthday.webp",
+            "docs/gui-preview/media/custom-title-seerr.webp",
+            "docs/gui-preview/mock-api.js",
+            "manager/internal/manager/web/app.css",
+            "manager/internal/manager/web/app.js",
+            "manager/internal/manager/web/media/custom-title-action.webp",
+            "manager/internal/manager/web/media/custom-title-birthday.webp",
+            "manager/internal/manager/web/media/custom-title-seerr.webp",
+            "manager/internal/manager/web/precompressed/app.css.br",
+            "manager/internal/manager/web/precompressed/app.css.gz",
+            "manager/internal/manager/web/precompressed/app.js.br",
+            "manager/internal/manager/web/precompressed/app.js.gz",
+            "manager/internal/manager/web/precompressed/manifest.json",
+            "scripts/sync-gui-preview.mjs",
+            "scripts/test-manager-accessibility.py",
+        ]
+        self.assert_gates(paths, {"manager", "package", "installer", "container", "container_arm64", "pages"})
+
+    def test_picker_mixed_with_renderer_inputs_keeps_renderer_validation(self):
+        picker_paths = [
+            "manager/internal/manager/web/media/custom-title-action.webp",
+            "docs/gui-preview/media/custom-title-action.webp",
+            "scripts/sync-gui-preview.mjs",
+        ]
+        expected = {"renderer", "manager", "package", "installer", "container", "container_arm64", "pages"}
+        for renderer_path in ["templates/tautweekly.xml", "platforms/windows/assets/custom-title-action.gif"]:
+            with self.subTest(renderer_path=renderer_path):
+                self.assert_gates(picker_paths + [renderer_path], expected)
+        self.assert_gates(picker_paths + ["scripts/test-sendall-recipient-policy.ps1"], expected | {"powershell"})
+        self.assert_gates(picker_paths + ["scripts/build-releases.ps1"], set(GATES))
+
     def test_household_manager_files_select_consumers(self):
         self.assert_gates(
             ["manager/internal/manager/household.go", "manager/internal/manager/household_test.go"],
@@ -147,7 +188,14 @@ class ClassifierTests(unittest.TestCase):
         self.assert_gates(["scripts/validate-release-history.ps1"], set())
 
     def test_unknown_executable_input_fails_closed(self):
-        self.assert_gates(["tools/new-build-helper.py"], set(GATES) - {"pages"})
+        for path in ["tools/new-build-helper.py", "scripts/sync-other-preview.mjs"]:
+            with self.subTest(path=path):
+                self.assert_gates([path], set(GATES) - {"pages"})
+
+    def test_classifier_changes_select_every_gate(self):
+        for path in ["scripts/ci_classifier.py", "scripts/test_ci_classifier.py"]:
+            with self.subTest(path=path):
+                self.assert_gates([path], set(GATES))
 
     def test_release_builder_selects_every_payload_consumer(self):
         self.assert_gates(["scripts/build-releases.ps1"], set(GATES) - {"pages"})

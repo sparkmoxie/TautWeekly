@@ -246,6 +246,11 @@ def classify_path(raw_path: str) -> dict[str, bool]:
             enable(result, "container", "container_arm64")
             return result
 
+        if path == "scripts/sync-gui-preview.mjs":
+            # The sync script only generates the public Manager demo under docs/.
+            enable(result, "manager", "pages")
+            return result
+
         if path == "scripts/precompress-manager-assets.mjs":
             enable(result, "manager", "package", "installer", "container", "container_arm64")
             return result
