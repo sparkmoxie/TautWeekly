@@ -6,6 +6,8 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-02
+
 ### Fixed
 
 - Let Pick of the Week use the automatic feature’s Tautulli poster and wide-image proxy and Plex logo fallbacks for a verified title. Keep the title in text when a usable logo is unavailable.
