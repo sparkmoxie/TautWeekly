@@ -39,6 +39,7 @@ HERO_PARITY_CASES = {
     "street-fighter-hero": STREET_FIGHTER,
     "odyssey-background": PICK_MOVIE,
     "odyssey-export-logo": PICK_MOVIE,
+    "odyssey-native-banner": PICK_MOVIE,
     "odyssey-generic-proxy": PICK_MOVIE,
     "odyssey-missing-art": PICK_MOVIE,
     "odyssey-conflicting-identity": PICK_MOVIE,
@@ -1646,6 +1647,8 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "odyssey-generic-proxy":
                 artwork[("art",)] = "lioness.jpg"
                 artwork[("banner", "5000")] = "lioness.jpg"
+            if mode == "odyssey-native-banner":
+                artwork[("banner", "3000")] = "lioness.jpg"
             if mode in ("odyssey-hero", "odyssey-export-logo"):
                 # Direct Plex and Tautulli's proxy can return distinct bytes,
                 # even when the server-relative source is the same.
@@ -1994,6 +1997,8 @@ class Handler(BaseHTTPRequestHandler):
                         artwork = HERO_PARITY_POSTERS[parity_key]
                     elif fixture_mode == "odyssey-generic-proxy" and not query.get("img"):
                         artwork = "hadestown.jpg"
+                    elif fixture_mode == "odyssey-native-banner" and query.get("img") == f"/library/metadata/{parity_key}/art/5000":
+                        artwork = "hadestown.jpg"
                     else:
                         route, height, artwork = HERO_PARITY_BACKDROPS.get(fixture_mode, ("", "", "motor-city.jpg"))
                         if (query.get("img") != f"/library/metadata/{parity_key}/{route}" or
@@ -2190,6 +2195,7 @@ class Handler(BaseHTTPRequestHandler):
                     "odyssey-hero": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
                     "odyssey-background": ("", f"{prefix}/art/5000"),
                     "odyssey-export-logo": (f"{prefix}/banner/5000", f"{prefix}/art/2000"),
+                    "odyssey-native-banner": ("", f"{prefix}/art/5000"),
                     "odyssey-generic-proxy": (f"{prefix}/banner/5000", ""),
                     "odyssey-missing-art": (f"{prefix}/banner/4000", self.server.base_url + "/forbidden-art"),
                     "odyssey-conflicting-identity": (f"{prefix}/banner/3000", f"{prefix}/art/3000"),

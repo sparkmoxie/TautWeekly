@@ -564,25 +564,32 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
         if automatic_only:
             return
 
-        name = "odyssey-generic-proxy"
-        missing.write_text(name, encoding="ascii")
-        try:
-            cids, parts = render(name, movie, mode="SendTest")
-            assert "HOT NEW RELEASE: Selected Movie" in parts["text/plain"]
-            payload = cids["pick_banner"].get_payload(decode=True)
-            assert payload == (ART_FIXTURES / "hadestown.jpg").read_bytes()
-            assert 'src="cid:pick_banner"' in parts["text/html"]
-            calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
-            root = f"/library/metadata/{MOVIE}"
-            assert any(call["query"].get("img") == f"{root}/banner/5000" and call["has_api_key"] for call in calls)
-            canonical = next(index for index, call in enumerate(calls)
-                             if call["path"] == f"{root}/art" and call["has_plex_token"])
-            fallback = next(index for index, call in enumerate(calls)
-                            if call["query"].get("cmd") == "pms_image_proxy" and call["query"].get("rating_key") == MOVIE and
-                            call["query"].get("fallback") == "art" and not call["query"].get("img") and call["has_api_key"])
-            assert canonical < fallback, "The art proxy retry preceded verification of its same-item source"
-        finally:
-            missing.unlink()
+        # Plex's verified native Banner wins over both an advertised Tautulli
+        # Background and the same-item default art offered after a generic proxy response.
+        for name, revision in (("odyssey-native-banner", "3000"), ("odyssey-generic-proxy", "5000")):
+            missing.write_text(name, encoding="ascii")
+            try:
+                cids, parts = render(name, movie, mode="SendTest")
+                assert "HOT NEW RELEASE: Selected Movie" in parts["text/plain"]
+                features = assert_pick_display(parts["text/html"], mail=True, has_logo=True)
+                banners = [attr.get("src") for tag, attr in features.tables[1]["elements"]
+                           if tag == "img" and has_class(attr, "design-mobile-banner")]
+                assert banners == ["cid:pick_banner"], name
+                assert cids["pick_banner"].get_content_type() == "image/jpeg", name
+                assert cids["pick_banner"].get_payload(decode=True) == (ART_FIXTURES / "lioness.jpg").read_bytes(), name
+                calls = json.loads((work / engine / name / "requests.json").read_text(encoding="utf-8"))
+                root = f"/library/metadata/{MOVIE}"
+                banner_path = f"{root}/banner/{revision}"
+                assert any(call["path"] == banner_path and call["has_plex_token"] for call in calls), name
+                art_proxy = [call for call in calls if call["query"].get("cmd") == "pms_image_proxy" and
+                             call["query"].get("rating_key") == MOVIE and call["query"].get("fallback") == "art"]
+                if name == "odyssey-generic-proxy":
+                    assert any(call["query"].get("img") == banner_path and call["has_api_key"] for call in art_proxy)
+                assert all(call["query"].get("img", "").startswith(f"{root}/banner/") for call in art_proxy), name
+                assert not any(call["path"] == f"{root}/art" or call["path"].startswith(f"{root}/art/")
+                               for call in calls), name
+            finally:
+                missing.unlink()
 
         name = "odyssey-missing-art"
         missing.write_text(name, encoding="ascii")

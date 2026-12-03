@@ -6,6 +6,12 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.31.4] - 2026-12-03
+
+### Fixed
+
+- Check verified Plex Banners for Pick of the Week’s mobile artwork before falling back to Background.
+
 ## [0.31.3] - 2026-12-02
 
 ### Changed
