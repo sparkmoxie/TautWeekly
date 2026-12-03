@@ -5326,12 +5326,12 @@ function Get-DesignPlexAsset {
 
     try {
         if ($Url -match '^https?://') {
-            Invoke-WebRequest -Uri $Url -OutFile $local -TimeoutSec 60 | Out-Null
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $local -TimeoutSec 60 | Out-Null
         }
         elseif ($ctx.Available) {
             $assetUrl = $ctx.ServerUrl + $Url
             $headers = @{ "X-Plex-Token" = [string]$ctx.Token }
-            Invoke-WebRequest -Uri $assetUrl -Headers $headers -OutFile $local -TimeoutSec 60 | Out-Null
+            Invoke-WebRequest -UseBasicParsing -Uri $assetUrl -Headers $headers -OutFile $local -TimeoutSec 60 | Out-Null
         }
         else {
             return ""
@@ -5594,6 +5594,7 @@ function Get-DesignLogoExportSimple {
         }
 
         Invoke-WebRequest `
+            -UseBasicParsing `
             -Uri $downloadUri `
             -Headers @{ 'X-Api-Key' = [string]$Config.ApiKey } -MaximumRedirection 0 `
             -OutFile $zipPath `

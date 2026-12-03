@@ -448,25 +448,52 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
                 missing.unlink()
 
     def assert_current_hero_artwork(movie, *, automatic_only=False):
-        def check_artwork(cids, parts, prefix, poster_cid, expected, *, ranked_logo):
+        def logo_lookup_summary(case_name, key):
+            case = work / engine / case_name
+            calls = json.loads((case / "requests.json").read_text(encoding="utf-8"))
+            prefix = f"/library/metadata/{key}/"
+            paths = [call["path"].removeprefix(prefix).split("/", 1)[0]
+                     for call in calls if call["path"].startswith(prefix)]
+            counts = [f"Plex {path}={paths.count(path)}" for path in ("clearLogos", "clearLogo", "images", "file")]
+            requests = [call["query"] for call in calls]
+            exports = sum(query.get("cmd") == "export_metadata" and query.get("rating_key") == key and
+                          query.get("logo_level") == "9" for query in requests)
+            counts.append(f"Tautulli logo exports={exports}")
+            if exports:
+                for command in ("get_exports_table", "download_export"):
+                    counts.append(f"{command}={sum(query.get('cmd') == command for query in requests)}")
+                try:
+                    diagnostic_path = output / "media" / f"logo_probe_{key}.json"
+                    diagnostic = json.loads(diagnostic_path.read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError):
+                    counts.append("logo export diagnostic unavailable")
+                else:
+                    for phase in ("Complete", "Downloaded", "IsZip", "LogoFound"):
+                        counts.append(f"{phase}={bool(diagnostic.get(phase))}")
+            return ", ".join(counts)
+
+        def check_artwork(case_name, key, cids, parts, prefix, poster_cid, expected, *, ranked_logo):
             names = (poster_cid, f"{prefix}_banner", f"{prefix}_logo")
             mismatches = []
+            context = f"{engine}/{case_name}/{prefix}"
             for cid, asset in zip(names, expected):
                 if cid not in cids:
                     mismatches.append(f"missing {cid} ({asset})")
                     continue
-                assert f'src="cid:{cid}"' in parts["text/html"]
+                assert f'src="cid:{cid}"' in parts["text/html"], f"{context}: MIME part {cid} is absent from HTML"
                 delivered = cids[cid].get_payload(decode=True)
                 fixture = (FIXTURES / "pick-newsletter-artwork" / asset) if asset.endswith("-poster.jpg") else (ART_FIXTURES / asset)
                 reference = fixture.read_bytes()
-                assert cids[cid].get_content_type() == ("image/png" if asset.endswith(".png") else "image/jpeg")
+                assert cids[cid].get_content_type() == ("image/png" if asset.endswith(".png") else "image/jpeg"), f"{context}: invalid MIME type for {cid}"
                 if ranked_logo and cid.endswith("_logo"):
                     # The original ranked clearLogo pipeline can re-encode
                     # the PNG. Both roles must still deliver the same logo.
-                    assert delivered[:8] == b"\x89PNG\r\n\x1a\n" and delivered[16:24] == reference[16:24]
+                    assert delivered[:8] == b"\x89PNG\r\n\x1a\n" and delivered[16:24] == reference[16:24], f"{context}: invalid ranked logo"
                 elif delivered != reference:
                     mismatches.append(f"{cid} differs from {asset}")
-            assert not mismatches, f"{prefix}: " + "; ".join(mismatches)
+            if mismatches:
+                evidence = logo_lookup_summary(case_name, key)
+                raise AssertionError(f"{context}: {'; '.join(mismatches)}. Artwork requests: {evidence}")
             return tuple(cids[cid].get_payload(decode=True) for cid in names)
 
         for name, scenario, key, title, backdrop, height, expected in (
@@ -484,18 +511,19 @@ def run_engine(engine, work, taur_url, smtp_port, state, missing, email_path, ma
             missing.write_text(name, encoding="ascii")
             try:
                 case_name = f"{name}-{scenario}"
+                print(f"[CASE] Pick artwork SMTP: {engine}/{case_name}", flush=True)
                 cids, parts = render(case_name, choice(key, "movie", "10", Enabled=not automatic_only),
                                      scenario=scenario, mode="SendTest")
                 heading = "TRENDING THIS WEEK" if scenario == "quiet" else "HOT NEW RELEASE"
                 assert f"{heading}: {title}" in parts["text/plain"], f"{case_name}: wrong automatic hero"
                 hero_poster = f"poster_{key}"
                 ranked_logo = name == "street-fighter-hero"
-                automatic = check_artwork(cids, parts, "hero", hero_poster, expected, ranked_logo=ranked_logo)
+                automatic = check_artwork(case_name, key, cids, parts, "hero", hero_poster, expected, ranked_logo=ranked_logo)
                 if automatic_only:
                     assert not Features(parts["text/html"]).tables
                     continue
                 assert f"Beverly’s Pick of the Week: {title}" in parts["text/plain"], f"{case_name}: configured Pick missing from SMTP"
-                picked = check_artwork(cids, parts, "pick", "pick_poster", expected, ranked_logo=ranked_logo)
+                picked = check_artwork(case_name, key, cids, parts, "pick", "pick_poster", expected, ranked_logo=ranked_logo)
                 assert automatic[:2] == picked[:2]
                 assert (automatic[2] == picked[2] or
                         decoded_logo_pixels(automatic[2]) == decoded_logo_pixels(picked[2])), case_name
