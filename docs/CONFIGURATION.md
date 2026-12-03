@@ -11,7 +11,9 @@ expert/recovery fallbacks on those packages.
 Manager **Config > Configuration backups** lists private backup metadata.
 Restoring a backup validates it and first saves the current configuration.
 To remove one backup, use its **Delete** action. To remove several, check the
-rows or select all, then choose **Delete selected**. Both require **Confirm
+rows or select all, then choose **Delete selected**. The checkbox beside
+**Private local backups** selects all from an empty selection and clears the
+selection when any rows are checked. Both delete actions require **Confirm
 delete**. Deletion leaves the live `config.json` unchanged and cannot be undone.
 Manager and expert/recovery writers retain the newest 10 recognized backups.
 Each new overflow backup removes the oldest. Startup safely normalizes existing

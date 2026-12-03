@@ -5364,8 +5364,9 @@ byId("update-install-button").addEventListener("click", installUpdate);
 byId("update-copy-command").addEventListener("click", copyUpdateCommand);
 byId("logout-button").addEventListener("click", logout);
 byId("refresh-button").addEventListener("click", refreshApplicationStatus);
-byId("backup-select-all").addEventListener("change", (event) => {
-  state.selectedBackupIDs = new Set(event.target.checked ? state.backups.map((backup) => backup.id) : []);
+byId("backup-select-all").addEventListener("change", () => {
+  if (state.selectedBackupIDs.size) state.selectedBackupIDs.clear();
+  else state.selectedBackupIDs = new Set(state.backups.map((backup) => backup.id));
   state.backupDeleteConfirming = false;
   renderBackupSelection();
 });
