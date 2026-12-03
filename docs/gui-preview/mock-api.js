@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.31.1";
-  const PREVIOUS_VERSION = "0.31.0";
+  const DEMO_VERSION = "0.31.2";
+  const PREVIOUS_VERSION = "0.31.1";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
