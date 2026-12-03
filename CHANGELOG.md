@@ -6,12 +6,19 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.31.2] - 2026-12-02
+## [0.31.3] - 2026-12-02
 
 ### Changed
 
 - Remove the dark boxes behind Custom Text Card title animations in Manager and the public GUI preview.
 - Use smaller lossless WebP animations for Action, Birthday, and Seerr in the picker. Newsletter email and previews continue to use GIFs.
+
+## [0.31.2] - 2026-12-02
+
+### Fixed
+
+- Let Pick of the Week use the automatic feature’s Tautulli poster and wide-image proxy and Plex logo fallbacks for a verified title. Keep the title in text when a usable logo is unavailable.
+- Default the stacked Pick of the Week border to gold when its color is unset or invalid, while preserving saved colors and opacity.
 
 ## [0.31.1] - 2026-12-02
 

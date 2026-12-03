@@ -635,6 +635,46 @@ func TestCustomTextCardTitleGifOptionsSaveAndReopen(t *testing.T) {
 	}
 }
 
+func TestPickStackedBorderColorDefaultsAndReopens(t *testing.T) {
+	const fieldName = "PickOfTheWeekStackedBorderColor"
+	for _, test := range []struct {
+		name, stored, expected string
+	}{
+		{"unset", "", "#E5A00D"},
+		{"blank", `" "`, "#E5A00D"},
+		{"invalid", `"#xyz"`, "#E5A00D"},
+		{"blue", `"#72aef7"`, "#72aef7"},
+		{"custom", `"#B36DF1"`, "#B36DF1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			fields := `"StackedBorderOpacity": 61`
+			if test.stored != "" {
+				fields += `, "StackedBorderColor": ` + test.stored
+			}
+			raw := []byte(`{"PickOfTheWeek": {` + fields + `}}`)
+			if err := os.WriteFile(filepath.Join(root, "config.json"), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			view := ReadConfigEditor(root)
+			if got := editorField(t, view, fieldName); got.Value != test.expected || got.Type != "color" {
+				t.Fatalf("opened color field = %+v, want color %q", got, test.expected)
+			}
+			request := validConfigSaveRequest(t, view)
+			request.Secrets["ApiKey"] = SecretChange{Action: "replace", Value: "fictional-api-key"}
+			request.Secrets["SmtpPassword"] = SecretChange{Action: "replace", Value: "fictional-smtp-password"}
+			_, fieldErrors, err := SaveConfig(root, request, time.Now)
+			if err != nil || len(fieldErrors) != 0 {
+				t.Fatalf("save Pick border: fields=%v err=%v", fieldErrors, err)
+			}
+			reopened := ReadConfigEditor(root)
+			if color, opacity := editorField(t, reopened, fieldName).Value, editorField(t, reopened, "PickOfTheWeekStackedBorderOpacity").Value; color != test.expected || opacity != int64(61) {
+				t.Fatalf("reopened border color=%q opacity=%v, want %q at 61", color, opacity, test.expected)
+			}
+		})
+	}
+}
+
 func validConfigSaveRequest(t *testing.T, view ConfigEditorView) ConfigSaveRequest {
 	t.Helper()
 	request := ConfigSaveRequest{ExpectedRevision: view.Revision, Values: map[string]json.RawMessage{}, Secrets: map[string]SecretChange{}}

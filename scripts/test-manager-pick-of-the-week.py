@@ -256,6 +256,7 @@ def verify(root: Path, manager_exe: Path, *, reproduce_old_failure: bool = False
             saved = json.loads(config_path.read_text(encoding="utf-8-sig"))["PickOfTheWeek"]
             assert saved["Selection"]["RatingKey"] == MOVIE
             assert saved["ShowAutomatic"] is True and saved["StackedBorderOpacity"] == 34
+            assert saved["StackedBorderColor"] == "#E5A00D"
             assert manager.request("/api/v1/pick/selection")["item"]["ratingKey"] == MOVIE
             print("[PASS] JSON exact lookup, scoped identity proof, poster types and refusals, and saved selection")
 
@@ -266,7 +267,7 @@ def verify(root: Path, manager_exe: Path, *, reproduce_old_failure: bool = False
             assert normal.index("pick-of-the-week") < normal.index("HOT NEW RELEASE")
             assert "Watch &lt;this&gt; &amp; compare." in normal and "<this>" not in normal
             assert "The second line is plain text." in normal
-            assert 'rgba(114,174,247,0.34)' in normal.replace(" ", "")
+            assert 'rgba(229,160,13,0.34)' in normal.replace(" ", "")
             assert "pick-clapper.gif" in normal and "pick-star.gif" in normal
             assert (app / "output/preview-all-01-manual-welcome.html").is_file()
             [matching] = [preview for preview in manager.request("/api/v1/previews")["previews"]

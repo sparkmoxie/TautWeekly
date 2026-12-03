@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.31.2";
-  const PREVIOUS_VERSION = "0.31.1";
+  const DEMO_VERSION = "0.31.3";
+  const PREVIOUS_VERSION = "0.31.2";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -73,6 +73,7 @@
   ];
   const field = (name, label, group, type, value, extras = {}) => ({ name, label, group, type, value, required: false, ...extras });
   const pickGroup = "Pick of the Week";
+  const defaultPickBorderColor = "#E5A00D";
   let pickAvailable = true;
   const pickIdentity = ({ ratingKey, serverId, sectionId, type, guid }) => ({ ratingKey, serverId, sectionId, type, guid });
   const editorFields = [
@@ -125,7 +126,7 @@
     field("PickOfTheWeekHeading", "Section heading", pickGroup, "text", "Pick of the Week", { max: 120 }),
     field("PickOfTheWeekReview", "Personal review", pickGroup, "textarea", "", { max: 2000 }),
     field("PickOfTheWeekStars", "Personal rating", pickGroup, "pick-stars", 0),
-    field("PickOfTheWeekStackedBorderColor", "Stacked pick border color", pickGroup, "color", "#72aef7"),
+    field("PickOfTheWeekStackedBorderColor", "Stacked pick border color", pickGroup, "color", defaultPickBorderColor),
     field("PickOfTheWeekStackedBorderOpacity", "Stacked pick border opacity", pickGroup, "range", 34, { min: 0, max: 100 }),
     field("IncludedLibraryIds", "Included library IDs", "Advanced", "string-list", ["11", "12", "13"]),
     field("ExcludedUserIds", "Excluded user IDs", "Advanced", "string-list", ["41005", "41012"]),
@@ -741,7 +742,7 @@
     }
     if (path === "/api/v1/config") {
       if (method === "PUT") {
-        const values = body.values || {};
+        const values = { ...body.values };
         const currentValue = (name) => Object.hasOwn(values, name) ? values[name] : editorFields.find((item) => item.name === name)?.value;
         const fields = {};
         if (currentValue("CustomTextCardEnabled") && !String(currentValue("CustomTextCardBody") || "").trim()) {
@@ -756,6 +757,15 @@
         }
         if (!TITLE_GIF_IDS.has(String(currentValue("CustomTextCardTitleGif") || "none"))) {
           fields.CustomTextCardTitleGif = "Choose one of the bundled synthetic title GIFs.";
+        }
+        if (Object.hasOwn(values, "PickOfTheWeekStackedBorderColor")) {
+          const submitted = values.PickOfTheWeekStackedBorderColor;
+          const color = typeof submitted === "string" ? submitted.trim() : null;
+          if (color === null || (color && !/^#[0-9a-f]{6}$/i.test(color))) {
+            fields.PickOfTheWeekStackedBorderColor = "Choose a six-digit hexadecimal color.";
+          } else {
+            values.PickOfTheWeekStackedBorderColor = color || defaultPickBorderColor;
+          }
         }
         const selection = values.PickOfTheWeekSelection;
         const savedSelection = editorFields.find(({ name }) => name === "PickOfTheWeekSelection")?.value;
@@ -777,7 +787,7 @@
           recordBackup(revision);
           recordDiagnostic("configuration", "passed", "config-saved", "Synthetic configuration validation completed.");
         }
-        for (const [name, value] of Object.entries(body.values || {})) {
+        for (const [name, value] of Object.entries(values)) {
           const target = editorFields.find((item) => item.name === name);
           if (target) target.value = value;
         }
