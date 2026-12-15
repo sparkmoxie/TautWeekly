@@ -196,7 +196,7 @@ selected provider in either pair. Provider-free numbers, unknown provider
 identifiers, out-of-range scores, and unavailable logo resources remain
 omitted rather than guessed.
 
-The [Tautulli `get_history` API](https://github.com/Tautulli/Tautulli/wiki/Tautulli-API-Reference#get_history)
+The [Tautulli `get_history` API](https://docs.tautulli.com/api-reference#get_history)
 retains descriptive fields such as GUID/rating keys, titles, years, episode
 indexes, and play fields. Artwork fields are references, not durable image
 bytes. Tautulli's [Exporter Guide](https://docs.tautulli.com/using-tautulli/exporter-guide)

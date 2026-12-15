@@ -466,7 +466,7 @@ Ratings Source, or when ratings or artwork remain stale:
 [Plex documents](https://support.plex.tv/articles/200289306-scanning-vs-refreshing-a-library/)
 that a full refresh can take significant time and can update existing metadata
 and artwork. Do not refresh unrelated music or photo libraries for TautWeekly.
-Tautulli's [per-library media-info refresh](https://github.com/Tautulli/Tautulli/wiki/Tautulli-API-Reference#get_library_media_info)
+Tautulli's [per-library media-info refresh](https://docs.tautulli.com/api-reference#get_library_media_info)
 updates its table after Plex; it does not replace Plex's refresh or choose a
 ratings provider. Routine TautWeekly updates do not require this full sequence
 when current output already renders correctly.
