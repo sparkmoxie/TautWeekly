@@ -22,25 +22,30 @@ const (
 // Only the fields used by Reports may cross the API or storage boundary.
 // A session is transient. Its duration is media length, not watched time.
 type reportRow struct {
-	ID         string `json:"id"`
-	Day        string `json:"day"`
-	Hour       int    `json:"hour"`
-	Minute     int    `json:"minute"`
-	Started    int64  `json:"started,omitempty"` // Unix seconds, absent for live sessions and pre-0.32.1 snapshots.
-	Duration   int    `json:"duration"`
-	UserID     string `json:"userId"`
-	User       string `json:"user"`
-	Library    string `json:"library"`
-	Type       string `json:"type"`
-	Title      string `json:"title"`
-	MediaID    string `json:"mediaId"`
-	MediaTitle string `json:"mediaTitle"`
-	Player     string `json:"player"`
-	Platform   string `json:"platform"`
-	Stream     string `json:"stream"`
-	Progress   int    `json:"progress,omitempty"`
-	State      string `json:"state,omitempty"`
-	movieProof string // In-memory digest only. Never persisted or sent to a browser.
+	ID              string   `json:"id"`
+	Day             string   `json:"day"`
+	Hour            int      `json:"hour"`
+	Minute          int      `json:"minute"`
+	Started         int64    `json:"started,omitempty"` // Unix seconds, absent for live sessions and pre-0.32.1 snapshots.
+	Duration        int      `json:"duration"`
+	UserID          string   `json:"userId"`
+	User            string   `json:"user"`
+	Library         string   `json:"library"`
+	Type            string   `json:"type"`
+	Title           string   `json:"title"`
+	MediaID         string   `json:"mediaId"`
+	MediaTitle      string   `json:"mediaTitle"`
+	EpisodeID       string   `json:"episodeId,omitempty"`
+	EpisodeTitle    string   `json:"episodeTitle,omitempty"`
+	Season          *int64   `json:"season,omitempty"`
+	Episode         *int64   `json:"episode,omitempty"`
+	PercentComplete *float64 `json:"percentComplete,omitempty"` // Recorded progress, including an explicit zero.
+	Player          string   `json:"player"`
+	Platform        string   `json:"platform"`
+	Stream          string   `json:"stream"`
+	Progress        int      `json:"progress,omitempty"`
+	State           string   `json:"state,omitempty"`
+	movieProof      string   // In-memory digest only. Never persisted or sent to a browser.
 }
 
 type reportSnapshot struct {

@@ -58,7 +58,7 @@ type reportMedia struct {
 	Reviews  []reportReview `json:"reviews,omitempty"`
 }
 
-type reportMediaRef struct{ id, kind, title, movieProof string }
+type reportMediaRef struct{ id, kind, title, movieProof, showKey string }
 
 // A library rebuild can change the numeric key while preserving the movie's
 // Plex GUID. Never search on the strength of a title alone or a local ID.
@@ -173,8 +173,24 @@ func reportArtRef(snap *reportSnapshot, id string) (reportMediaRef, bool) {
 		return reportMediaRef{}, false
 	}
 	var result reportMediaRef
+	library := snap.Libraries[section]
 	for _, rows := range [][]reportRow{snap.Rows, snap.Sessions} {
 		for _, row := range rows {
+			if row.EpisodeID == id {
+				// Keep an episode's lookup distinct from its series and reject
+				// historical keys reused for a different title or parent.
+				parentSection, show, _ := strings.Cut(row.MediaID, ":")
+				if row.Type != "episode" || library.MediaType != "show" || library.Availability != "active" ||
+					parentSection != section || !validPickID(show) || show == key || row.EpisodeTitle == "" || row.EpisodeTitle == "Untitled" {
+					return reportMediaRef{}, false
+				}
+				ref := reportMediaRef{id: id, kind: "episode", title: row.EpisodeTitle, showKey: show}
+				if result.id != "" && result != ref {
+					return reportMediaRef{}, false
+				}
+				result = ref
+				continue
+			}
 			if row.MediaID != id {
 				continue
 			}
@@ -184,16 +200,15 @@ func reportArtRef(snap *reportSnapshot, id string) (reportMediaRef, bool) {
 			} else if kind == "movie" && title == "" {
 				title = row.Title
 			}
-			library := snap.Libraries[section]
 			if (kind != "movie" && kind != "show") || title == "" || library.MediaType != kind || library.Availability != "active" {
 				continue
 			}
 			if result.id == "" {
 				result = reportMediaRef{id: id, kind: kind, title: title, movieProof: row.movieProof}
-				if result.movieProof == "" {
+				if kind == "movie" && result.movieProof == "" {
 					return result, true
 				}
-			} else if row.movieProof != "" && row.movieProof != result.movieProof {
+			} else if result.kind != kind || row.movieProof != "" && row.movieProof != result.movieProof {
 				// A reused historical key cannot be proven to represent a single movie.
 				return reportMediaRef{}, false
 			}
@@ -305,7 +320,7 @@ func (c *reportArtWindow) lookup(ctx context.Context, values map[string]any, ref
 			if item.media.ID != "" {
 				// Deduplicate immediate card requests without pinning a missing
 				// poster for ten minutes. An automatic refresh runs every 30s.
-				if item.thumb == nil {
+				if item.thumb == nil && missing[i].kind != "episode" {
 					item.retryAt = time.Now().Add(15 * time.Second)
 				}
 				c.media[missing[i]] = item
@@ -367,12 +382,19 @@ func recoverReportMovie(catalog *pickCatalog, ref reportMediaRef) (*pickCandidat
 // conflict. Only the former may be filled from the other service.
 func reportPlexCandidate(ctx context.Context, catalog *pickCatalog, ref reportMediaRef) (*pickCandidate, bool) {
 	section, key, _ := strings.Cut(ref.id, ":")
-	if catalog.libraries[section].MediaType != ref.kind {
+	libraryKind := ref.kind
+	params := url.Values{"includeOptionalElements": {"Rating"}}
+	if ref.kind == "episode" {
+		libraryKind = "show"
+	} else {
+		params.Set("includeReviews", "1")
+	}
+	if catalog.libraries[section].MediaType != libraryKind {
 		return nil, false
 	}
 	local := *catalog
 	local.ctx = ctx
-	container, err := local.readContainer("library/metadata/"+key, url.Values{"includeOptionalElements": {"Rating"}, "includeReviews": {"1"}})
+	container, err := local.readContainer("library/metadata/"+key, params)
 	if errors.Is(err, errPlexNotFound) {
 		return recoverReportMovie(&local, ref)
 	}
@@ -397,6 +419,19 @@ func reportPlexCandidate(ctx context.Context, catalog *pickCatalog, ref reportMe
 	}
 	if ref.movieProof != "" && m.Guid != "" && reportMovieProof(m.Guid) != ref.movieProof {
 		return nil, false
+	}
+	if ref.kind == "episode" {
+		if m.GrandparentRatingKey != "" && string(m.GrandparentRatingKey) != ref.showKey {
+			return nil, false
+		}
+		if library == "" || m.GrandparentRatingKey == "" {
+			return nil, true // Require independent proof in the Tautulli response.
+		}
+		// A report episode is never a selectable newsletter pick. Return
+		// only its provider score, without reviews or an image reference.
+		candidate := &pickCandidate{pickSelection: pickSelection{SectionID: section, RatingKey: key, Guid: m.Guid, Type: "episode"}}
+		candidate.addProviderRatings(m)
+		return candidate, true
 	}
 	if library == "" || m.Guid == "" {
 		match, err := local.matchScopedPick(m, section)
@@ -446,6 +481,9 @@ func loadReportMedia(ctx context.Context, client *http.Client, values map[string
 		}
 	}
 	movie := ref.kind == "movie"
+	if ref.kind == "episode" && item.media.IMDb != nil {
+		return item
+	}
 	if item.thumb != nil && (movie && item.media.Critic != nil && item.media.Audience != nil || !movie && item.media.IMDb != nil) {
 		return item
 	}
@@ -504,6 +542,7 @@ func tautulliReportMedia(ctx context.Context, client *http.Client, values map[st
 	}
 	var m struct {
 		RatingKey     plexPickID `json:"rating_key"`
+		ShowKey       plexPickID `json:"grandparent_rating_key"`
 		SectionID     plexPickID `json:"section_id"`
 		ServerID      string     `json:"server_id"`
 		Machine       string     `json:"machine_identifier"`
@@ -522,6 +561,7 @@ func tautulliReportMedia(ctx context.Context, client *http.Client, values map[st
 	apiKey := configMapString(values, "ApiKey")
 	if tautulliCommandWithParams(lookup, client, taut, apiKey, "get_metadata", url.Values{"rating_key": {key}}, &m) != nil ||
 		string(m.SectionID) != section || string(m.RatingKey) != key || m.MediaType != ref.kind ||
+		ref.kind == "episode" && string(m.ShowKey) != ref.showKey ||
 		!strings.EqualFold(strings.TrimSpace(m.Title), ref.title) || guid != "" && m.Guid != "" && guid != m.Guid ||
 		ref.movieProof != "" && m.Guid != "" && reportMovieProof(m.Guid) != ref.movieProof {
 		return reportArtItem{}
@@ -558,6 +598,9 @@ func tautulliReportMedia(ctx context.Context, client *http.Client, values map[st
 	addRating(m.RatingImage, score)
 	addRating(m.AudienceImage, reportScore(m.Audience))
 	item := reportArtItem{media: reportMedia{ID: ref.id, Critic: candidate.Critic, Audience: candidate.Audience, IMDb: candidate.IMDb}}
+	if ref.kind == "episode" {
+		return item // Do not expose an episode thumbnail or an unattributed score.
+	}
 	if m.RatingImage == "" && candidate.Critic == nil && candidate.Audience == nil && candidate.IMDb == nil {
 		if n, err := score.Float64(); err == nil && !math.IsNaN(n) && n >= 0 && n <= 10 {
 			item.media.Rating = &n
@@ -636,7 +679,7 @@ func (s *Server) serveReportArt(w http.ResponseWriter, r *http.Request, avatar b
 		if reportAvatarAllowed(snap, id) {
 			thumb = cache.avatar(ctx, client, values, id)
 		}
-	} else if ref, ok = reportArtRef(snap, id); ok {
+	} else if ref, ok = reportArtRef(snap, id); ok && ref.kind != "episode" {
 		cache.mediaMu.Lock()
 		item, cached := cache.media[ref]
 		cache.mediaMu.Unlock()

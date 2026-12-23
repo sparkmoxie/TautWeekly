@@ -6,6 +6,18 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.2] - 2026-12-23
+
+### Added
+
+- Expand a series in **Most watched TV shows** to see season totals, episode titles, play counts and available episode IMDb ratings.
+- Inspect the viewer badges beside a movie or show to see each viewer's play count and watch time.
+- See the percentage watched beside **Duration** in **Play history** when Tautulli reports playback progress.
+
+### Changed
+
+- Server Reports uses Manager's dropdown styling and animated tooltips for chart and ranking details.
+
 ## [0.32.1] - 2026-12-22
 
 ### Added

@@ -110,6 +110,215 @@ window.TautWeeklyReports = (() => {
     const reveal = el => el.scrollIntoView({ behavior: motion.matches ? "instant" : "smooth", block: "start" });
 
     // CSSOM keeps chart geometry and palette colors compatible with style-src 'self'.
+
+    // Keep the existing select values, option groups and change handlers. The
+    // popup lives outside the overflow-clipped chart and history containers.
+    const reportOptions = document.createElement("div");
+    reportOptions.id = "reportOptions";
+    reportOptions.setAttribute("role", "listbox");
+    const reportTip = document.createElement("div");
+    reportTip.id = "reportTip";
+    reportTip.setAttribute("role", "tooltip");
+    reportOptions.hidden = reportTip.hidden = true;
+    root.append(reportOptions, reportTip);
+    let activeSelect, optionIndex, firstOption, searchPrefix = "", lastKeyTime = 0, tipTarget, openedAt;
+
+    function dismissOptions() {
+      if (!activeSelect) return;
+      const trigger = activeSelect.parentElement;
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
+      reportOptions.hidden = true;
+      reportOptions.replaceChildren();
+      activeSelect = firstOption = null;
+      searchPrefix = "";
+    }
+    function hideHint() {
+      if (!tipTarget) return;
+      if (tipTarget.getAttribute("aria-describedby") === reportTip.id) tipTarget.removeAttribute("aria-describedby");
+      tipTarget = null;
+      reportTip.hidden = true;
+      reportTip.replaceChildren();
+    }
+    function clearReportControls() {
+      dismissOptions();
+      hideHint();
+    }
+    function markOption(i) {
+      const entries = reportOptions.querySelectorAll('[role="option"]');
+      if (!entries[i]) return;
+      entries[optionIndex]?.classList.remove("active");
+      optionIndex = i;
+      const entry = entries[i];
+      entry.classList.add("active");
+      activeSelect.parentElement.setAttribute("aria-activedescendant", entry.id);
+      const top = entry.offsetTop - 6, bottom = top + entry.offsetHeight + 12;
+      if (top < reportOptions.scrollTop) reportOptions.scrollTop = top;
+      if (bottom > reportOptions.scrollTop + reportOptions.clientHeight) reportOptions.scrollTop = bottom - reportOptions.clientHeight;
+    }
+    function pickOption(i) {
+      const select = activeSelect;
+      dismissOptions();
+      if (!select || !select.options[i] || i === select.selectedIndex) return;
+      select.selectedIndex = i;
+      select.dispatchEvent(new Event("change", {bubbles:true}));
+    }
+    function expandOptions(select) {
+      clearReportControls();
+      if (!select.length) return;
+      activeSelect = select;
+      firstOption = select.options[0];
+      openedAt = window.scrollY;
+      const trigger = select.parentElement;
+      trigger.setAttribute("aria-expanded", "true");
+      reportOptions.setAttribute("aria-label", select.getAttribute("aria-label"));
+      let group;
+      for (const option of select.options) {
+        if (group !== option.parentElement && option.parentElement.tagName === "OPTGROUP") {
+          group = option.parentElement;
+          const heading = document.createElement("small");
+          heading.textContent = group.label;
+          heading.setAttribute("role", "presentation");
+          reportOptions.append(heading);
+        }
+        const entry = document.createElement("div");
+        entry.id = "reportOption" + option.index;
+        entry.dataset.option = String(option.index);
+        entry.setAttribute("role", "option");
+        entry.setAttribute("aria-selected", String(option.selected));
+        entry.textContent = option.label;
+        reportOptions.append(entry);
+      }
+      const r = trigger.getBoundingClientRect();
+      const above = r.top - 16, below = innerHeight - r.bottom - 16;
+      const up = below < Math.min(293,select.length*43 + 16) && above > below;
+      reportOptions.style.maxHeight = Math.min(293,up ? above : below) + "px";
+      reportOptions.style.minWidth = Math.min(innerWidth-16,Math.max(178,r.width)) + "px";
+      reportOptions.hidden = false;
+      reportOptions.style.left = Math.max(8, Math.min(innerWidth - reportOptions.offsetWidth - 8, r.right - reportOptions.offsetWidth)) + "px";
+      reportOptions.style.top = (up ? r.top - reportOptions.offsetHeight - 7 : r.bottom + 7) + "px";
+      markOption(Math.max(0,select.selectedIndex));
+    }
+    reportOptions.onpointerdown = e => { if (e.pointerType !== "touch") e.preventDefault(); };
+    reportOptions.onclick = e => {
+      const entry = e.target.closest("[data-option]");
+      if (entry) pickOption(+entry.dataset.option);
+    };
+    const reportSelects = ["lib","group","sort","stream"].map($);
+    for (const select of reportSelects) {
+      const wrapper = select.parentElement, trigger = document.createElement("div");
+      trigger.className = wrapper.className + " reportSelect";
+      trigger.tabIndex = 0;
+      trigger.setAttribute("role", "combobox");
+      trigger.setAttribute("aria-controls", reportOptions.id);
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.setAttribute("aria-haspopup", "listbox");
+      select.tabIndex = -1;
+      select.setAttribute("aria-hidden", "true");
+      trigger.append(...wrapper.childNodes);
+      wrapper.replaceWith(trigger);
+      trigger.onclick = () => {
+        trigger.focus({preventScroll:true});
+        if (activeSelect === select) dismissOptions();
+        else expandOptions(select);
+      };
+      trigger.onkeydown = e => {
+        if (e.ctrlKey || e.metaKey) return;
+        const k = e.key;
+        if (k === "Escape" || k === "Tab") { dismissOptions(); return; }
+        if (k === "Enter" || k === " ") {
+          e.preventDefault();
+          if (activeSelect === select) pickOption(optionIndex);
+          else expandOptions(select);
+          return;
+        }
+        if (!["ArrowUp","ArrowDown","Home","End"].includes(k) && k.length !== 1) return;
+        e.preventDefault();
+        if (activeSelect !== select) expandOptions(select);
+        if (!activeSelect) return;
+        if (k === "Home") markOption(0);
+        else if (k === "End") markOption(select.length-1);
+        else if (k === "ArrowDown" || k === "ArrowUp") markOption(optionIndex + (k === "ArrowDown" ? 1 : -1));
+        else {
+          searchPrefix = (e.timeStamp-lastKeyTime > 600 ? "" : searchPrefix) + k.toLowerCase();
+          lastKeyTime = e.timeStamp;
+          markOption(Array.from(select.options).findIndex(o => o.label.toLowerCase().startsWith(searchPrefix)));
+        }
+      };
+    }
+    function syncReportControls() {
+      if (tipTarget && !tipTarget.isConnected) hideHint();
+      if (activeSelect && activeSelect.options[0] !== firstOption) dismissOptions();
+      for (const select of reportSelects) {
+        const name = [select.getAttribute("aria-label"), select.selectedOptions[0]?.label].filter(Boolean).join(", ");
+        if (select.parentElement.getAttribute("aria-label") !== name) select.parentElement.setAttribute("aria-label", name);
+      }
+      // This also covers dynamically inserted ratings and status timestamps.
+      for (const el of $$("[title]")) {
+        el.dataset.rTip = el.getAttribute("title");
+        el.removeAttribute("title");
+      }
+    }
+    function hintFor(el) {
+      if (el?.closest?.("[data-viewers]")) return null;
+      return el?.closest?.("[data-r-tip],.ring,.split:not(:disabled)");
+    }
+    function showHint(el,e) {
+      if (tipTarget === el) return;
+      hideHint();
+      if (!el || activeSelect) return;
+      const text = el.dataset.rTip || el.getAttribute("aria-label")?.replace(". Show play history","\nShow play history");
+      if (!text) return;
+      tipTarget = el;
+      openedAt = window.scrollY;
+      const [label,...lines] = text.split("\n");
+      reportTip.textContent = label;
+      if (lines.length) {
+        const detail = document.createElement("small");
+        detail.textContent = lines.join(" ");
+        reportTip.append(detail);
+      }
+      if (!el.hasAttribute("aria-describedby") && !el.hasAttribute("aria-label")) el.setAttribute("aria-describedby",reportTip.id);
+      (el.closest("dialog") || root).append(reportTip);
+      reportTip.hidden = false;
+      const r = el.getBoundingClientRect(), w = reportTip.offsetWidth, h = reportTip.offsetHeight;
+      const onArc = e.type === "pointerover" && el.matches(".ring");
+      const x = onArc ? e.clientX : r.left + r.width/2;
+      const above = (onArc ? e.clientY : r.top) - h - 11;
+      const left = Math.max(8,Math.min(innerWidth - w - 8,x - w/2));
+      reportTip.classList.toggle("below",above < 8);
+      reportTip.style.left = left + "px";
+      reportTip.style.top = (above < 8 ? (onArc ? e.clientY : r.bottom) + 11 : above) + "px";
+      reportTip.style.setProperty("--pointer", Math.max(13,Math.min(w-13,x-left)) + "px");
+    }
+    const controlEvents = {signal:signal.signal};
+    root.addEventListener("pointerover", e => {
+      if (e.pointerType !== "touch") showHint(hintFor(e.target), e);
+    }, controlEvents);
+    root.addEventListener("pointerout", e => {
+      if (e.pointerType !== "touch" && tipTarget && !tipTarget.contains(e.relatedTarget)) hideHint();
+    }, controlEvents);
+    root.addEventListener("focusin", e => {
+      if (!e.target.matches(":focus-visible")) return;
+      showHint(hintFor(e.target),e);
+    }, controlEvents);
+    root.addEventListener("focusout", hideHint, controlEvents);
+    root.addEventListener("click", e => {
+      const el = e.target.closest("[data-r-tap]");
+      if (el) showHint(el,e); else hideHint();
+    }, controlEvents);
+    root.addEventListener("keydown", e => { if (e.key === "Escape") clearReportControls(); }, controlEvents);
+    document.addEventListener("pointerdown", e => {
+      const path = e.composedPath();
+      if (activeSelect && !path.includes(activeSelect.parentElement) && !path.includes(reportOptions)) dismissOptions();
+      if (!path.includes(tipTarget)) hideHint();
+    }, {capture:true,signal:signal.signal});
+    window.addEventListener("scroll", () => { if (openedAt !== window.scrollY) clearReportControls(); }, controlEvents);
+    window.addEventListener("resize", clearReportControls, controlEvents);
+    root.addEventListener("scroll", e => { if (e.target.contains(tipTarget) || e.target.contains(activeSelect)) clearReportControls(); }, {capture:true,signal:signal.signal});
+    syncReportControls();
+
+
     function paintStyles() {
       for (const el of $$("[data-visual]")) {
         for (const part of el.dataset.visual.split(";")) {
@@ -122,6 +331,7 @@ window.TautWeeklyReports = (() => {
         }
         el.removeAttribute("data-visual");
       }
+      syncReportControls();
     }
     function avatar(i) {
       const [, initials, color, id] = users[i];
@@ -168,12 +378,18 @@ window.TautWeeklyReports = (() => {
         if (mediaId && m !== 2 && !artwork.has(mediaId)) {
           artwork.set(mediaId, {id: mediaId, title:item.mediaTitle || item.title, kind:m, scores:[]});
         }
+        const episodeId = m === 1 && item.episodeId !== mediaId ? String(item.episodeId || "") : "";
+        if (episodeId && !artwork.has(episodeId)) {
+          artwork.set(episodeId, {id: episodeId, parent:mediaId, title:item.episodeTitle, kind:3, scores:[]});
+        }
         const hr=safeInt(item.hour,23),min=safeInt(item.minute,59);
         const type = streams.indexOf(item.stream);
         output.push({
           d, hr, min, started:Number(item.started)||0, at:d*1440+hr*60+min, u:ids.get(uid), m, mediaId, eventId:String(item.id),
           title:item.title || "Untitled", lib:item.library || "Unknown", s:type < 0 ? 3 : type,
           player:item.player || "Unknown", platform:item.platform || "Unknown", sec:safeInt(item.duration, 31536000),
+          episodeId, season:item.season, episode:item.episode, episodeTitle:item.episodeTitle,
+          percent:Number.isFinite(item.percentComplete)?Math.max(0,Math.min(100,item.percentComplete)):null,
           progress:safeInt(item.progress,31536000), paused:item.state==="paused"
         });
       }
@@ -197,7 +413,7 @@ window.TautWeeklyReports = (() => {
     const total=arr=>arr.reduce((sum,r)=>sum+r.sec,0),duration=sec=>{const n=Math.round(sec/60);return n>=60?`${Math.floor(n/60)}h${n%60?' '+n%60+'m':''}`:`${n}m`};
     const by=(a,f)=>Array.from(new Set(a.map(f))),arr=(n,f)=>Array.from({length:n},(_,i)=>f(i)),person=i=>`${avatar(i)}<span class="name">${esc(users[i][0])}</span>`;
     const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-    const state={period:30,users:[],group:'media',metric:'plays',lib:'',mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',selectedTitle:null,sort:'at',dir:-1,page:0};
+    const state={period:30,users:[],group:'media',metric:'plays',lib:'',mediaId:'',episodeKey:'',knownOnly:false,day:null,slot:null,stream:'',query:'',selectedTitle:null,sort:'at',dir:-1,page:0};
     let current=[],daily=[],series=[],shown=[],bounds,hover=null,active=0,heatCursor=19,chartResize,resizeFrame;
     const unit=()=>state.metric==='plays'?'Plays':'Watch time',value=rows=>state.metric==='plays'?rows.length:total(rows)/3600,pretty=rows=>state.metric==='plays'?num(rows.length):duration(total(rows)),filtered=r=>(!state.users.length||state.users.includes(r.u))&&(!state.lib||state.lib===r.lib);
     function groupActivity(rows){
@@ -206,8 +422,8 @@ window.TautWeeklyReports = (() => {
       if(r.m!==0&&r.m!==1)continue;
       const item=artwork.get(r.mediaId);
       if(!item)continue;
-      if(!all.has(item.id))all.set(item.id,{item,m:r.m,n:0,people:new Set(),sec:0,recent:0});
-      const a=all.get(item.id);a.n++;a.sec+=r.sec;a.recent=Math.max(a.recent,r.at);
+      if(!all.has(item.id))all.set(item.id,{item,m:r.m,n:0,people:new Set(),rows:[],sec:0,recent:0});
+      const a=all.get(item.id);a.rows.push(r);a.n++;a.sec+=r.sec;a.recent=Math.max(a.recent,r.at);
       if(users[r.u][3]!=='0')a.people.add(r.u);
      }
      const group=Array.from(all.values()),movies=group.filter(a=>a.m===0);
@@ -237,18 +453,170 @@ window.TautWeeklyReports = (() => {
     }
     let chosenPanel=0;
     const labelsByPanel=['Most watched movies','Most popular movies','Most watched TV shows'],tabNames=['Movies','Popular','TV shows'];
-    function topRow(row,k,index){
-     const {item,people,n,sec}=row,pop=k===1;
-     const amount=pop?people.size:state.metric==='time'?duration(sec):n;
-     const viewers=Array.from(people).sort((a,b)=>a-b);
-     const names=viewers.map(i=>users[i][0]).join(', ');
-     const explanation=pop?`${amount} distinct users · ${names}`:state.metric==='time'?`${amount} watched`:`${n} plays`;
-     const audience=pop?`<span class="fanstack" aria-hidden="true">${viewers.slice(0,5).map(avatar).join('')}</span>`:'';
-     return `<button class="leader" data-media="${esc(item.id)}" data-list="${k}" data-visual="--delay:${30*index}ms" title="${esc(item.title)} · ${esc(explanation)}&#10;View play history">
-     <span class="ranknum">${index+1}</span>${poster(item)}
-     <span class="filmText"><span class="filmName">${esc(item.title)}</span>${scoreBadges(item)}</span>
-     <span class="leaderCount">${audience}<b>${amount}</b></span></button>`;
+
+    // Expansion is local to the filter selection. Retain it across background refreshes.
+    const expansion = new Map();
+    const viewerRows = new Map();
+    const episodeKey = r => JSON.stringify([r.mediaId,r.season,r.episode,r.episodeId||r.episodeTitle||r.title]);
+
+
+    function progressIndicator(percent) {
+      if (percent == null) return "";
+      const label = `${percent}% watched`;
+      return `<button type="button" class="playProgress" aria-label="${label}" data-r-tip="${label}" data-r-tap>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
+        <circle cx="10" cy="10" r="4" fill="none" stroke="currentColor" stroke-width="8" pathLength="100" stroke-dasharray="${percent} 100" transform="rotate(-90 10 10)"/></svg></button>`;
     }
+
+    function episodeScore(id) {
+      const score = artwork.get(id)?.scores[0];
+      return Number.isFinite(score) ? `<span class="rating episodeRating" aria-label="IMDb episode rating ${score} out of 10"><img src="${badges.imdb}" alt="">${score.toFixed(1)}</span>` : "";
+    }
+
+    function seriesDetails(group, index) {
+      const seasons = new Map();
+      for (const row of group.rows) {
+        const season = row.season ?? -1;
+        if (!seasons.has(season)) seasons.set(season, new Map());
+        const episodes = seasons.get(season), key = episodeKey(row);
+        if (!episodes.has(key)) episodes.set(key, []);
+        episodes.get(key).push(row);
+      }
+      const id = group.item.id;
+      const parts = [...seasons].sort(([a],[b])=>b-a);
+      const details = parts.map(([number, episodes], j) => {
+        const key = `${id}/${number}`;
+        const rows = [...episodes.values()].sort(([a],[b])=>(b.episode??-1)-(a.episode??-1)||b.at-a.at);
+        const label = number < 0 ? "Other episodes" : number ? `Season ${number}` : "Specials";
+        const open = expansion.get(key) ?? j===0;
+        const body = `episodes-${index}-${j}`;
+        const limit = expansion.get(key+"/limit") || 12;
+        return `<div class="seasonBlock">
+          <button class="seasonHead" data-fold="${esc(key)}" aria-controls="${body}" aria-expanded="${open}">
+            ${icon('right')}<span>${label}</span><b>${pretty(rows.flat())}</b>
+          </button>
+          <div class="seasonBody" id="${body}" ${open?'':'hidden'}>
+          ${rows.slice(0,limit).map(plays=>{
+            const r=plays[0],code=r.episode == null ? "" : `E${String(r.episode).padStart(2,'0')}`;
+            const title=r.episodeTitle||r.title;
+            const art=plays.find(p=>p.episodeId)?.episodeId || "";
+            const caption=`${label} ${code} · ${title}`;
+            return `<button class="episodeRow" data-episode="${esc(episodeKey(r))}" data-episode-art="${esc(art)}" data-r-tip="${esc(caption)}&#10;View play history">
+              <span class="epCode">${code}</span><span class="epName">${esc(title)}</span>
+              <span class="epScore">${episodeScore(art)}</span><b>${pretty(plays)}</b></button>`;
+          }).join('')}
+          ${rows.length>limit?`<button class="link moreEpisodes" data-more-episodes="${esc(key)}">Show more episodes</button>`:""}
+          </div></div>`;
+      }).join("");
+      const open = expansion.get(id) ?? index===0;
+      return `<div id="seasons-${index}" class="seasonTree" ${open?'':'hidden'}>${details}</div>`;
+    }
+
+    function topRow(row,k,index) {
+      const {item,people,n,sec}=row, pop=k===1, tv=k===2;
+      const amount=pop?people.size:state.metric==='time'?duration(sec):n;
+      const explanation=pop?`${amount} distinct users`:state.metric==='time'?`${amount} watched`:`${n} ${n===1?'play':'plays'}`;
+      const tip=`${esc(item.title)} · ${esc(explanation)}&#10;View play history`;
+      const id=esc(item.id);
+      const viewers=[...people].sort((a,b)=>a-b);
+      const count=people.size;
+      const showTree=tv&&row.rows.some(r=>r.episodeTitle || r.episode!=null);
+      if (pop||tv) viewerRows.set(item.id,row.rows);
+      const audience=(pop||tv)&&count?`<button class="fanstack" data-viewers="${id}" aria-expanded="false" aria-label="${esc(item.title)}, ${count} ${count===1?'viewer':'viewers'}. View plays and watch time">
+        ${viewers.slice(0,4).map(avatar).join('')}${count>4?`<span class="fanMore">+${count-4}</span>`:""}</button>`:"";
+      return `<div class="leader" data-media="${id}" data-list="${k}" data-visual="--delay:${30*index}ms">
+        <button class="mediaLink" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history">
+          <span class="ranknum">${index+1}</span>${poster(item)}
+          <span class="filmText"><span class="filmName">${esc(item.title)}</span>${scoreBadges(item)}</span>
+        </button>
+        <span class="leaderCount">${audience}<button class="titleAmount" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history"><b>${amount}</b></button></span>
+        ${showTree?`<button class="showFold" aria-controls="seasons-${index}" aria-expanded="${expansion.get(item.id)??index===0}" data-fold="${id}" aria-label="${esc(item.title)} seasons">${icon('down')}</button>`:""}
+      </div>${showTree?seriesDetails(row,index):""}`;
+    }
+
+
+    // Summary cards are computed on demand from the same filtered rows as the ranking.
+    const summary = document.createElement("div");
+    summary.className="audienceCard";
+    summary.id="viewerSummary";
+    summary.hidden=true;
+    summary.setAttribute("role","tooltip");
+    root.append(summary);
+    let viewerTarget, viewerTimer, viewerScrollY, pinned=false;
+    function closeViewers() {
+      clearTimeout(viewerTimer);
+      if(viewerTarget) {
+        viewerTarget.removeAttribute('aria-describedby');
+        if(viewerTarget.matches('.fanstack'))viewerTarget.setAttribute("aria-expanded","false");
+      }
+      viewerTarget=null;
+      pinned=false;
+      summary.hidden=true;
+      summary.replaceChildren();
+    }
+    function showViewers(target,pin=false) {
+      clearTimeout(viewerTimer);
+      if(target===viewerTarget){pinned ||= pin;return;}
+      closeViewers();
+      const id=target.dataset.viewers;
+      const rows=id?viewerRows.get(id):current.filter(r=>r.u===Number(target.dataset.user));
+      if(!rows?.length)return;
+      const totals=new Map();
+      for(const row of rows) {
+        const item=totals.get(row.u)||{i:row.u,n:0,sec:0};
+        item.n++;item.sec+=row.sec;totals.set(row.u,item);
+      }
+      const list=[...totals.values()].sort((a,b)=>b.n-a.n||b.sec-a.sec);
+      const metric=(n,sec)=>`${num(n)} ${n===1?'play':'plays'} · ${duration(sec)}`;
+      const popular=target.closest('[data-list="1"]');
+      summary.innerHTML=(id?`<strong>${esc(artwork.get(id)?.title)}</strong>`:"")+
+        list.filter(({i})=>!popular||isKnown(i)).map(({i,n,sec})=>`<div class="row">${avatar(i)}<span>${esc(users[i][0])}</span><b>${metric(n,sec)}</b></div>`).join('');
+      paintStyles();
+      viewerTarget=target;pinned=pin;viewerScrollY=window.scrollY;
+      target.setAttribute("aria-describedby",summary.id);
+      if(id)target.setAttribute("aria-expanded","true");
+      summary.hidden=false;
+      const r=target.getBoundingClientRect(),w=summary.offsetWidth,h=summary.offsetHeight;
+      const left=Math.max(8,Math.min(innerWidth-w-8,r.left+(r.width-w)/2));
+      const top=r.top>=h+12?r.top-h-8:Math.min(innerHeight-h-8,r.bottom+8);
+      summary.style.left=left+"px";
+      summary.style.top=Math.max(8,top)+"px";
+      summary.scrollTop=0;
+    }
+    const listen=(node,name,fn,options={})=>node.addEventListener(name,fn,{signal:signal.signal,...options});
+    listen(root,'pointerover',e=>{
+      if(e.pointerType==='touch')return;
+      if(summary.contains(e.target)){clearTimeout(viewerTimer);return;}
+      const target=e.target.closest('[data-viewers]');
+      if(target)showViewers(target);
+    });
+    listen(root,'pointerout',e=>{
+      if(pinned||!viewerTarget||e.pointerType==='touch')return;
+      if(viewerTarget.contains(e.relatedTarget)||summary.contains(e.relatedTarget))return;
+      if(viewerTarget.contains(e.target)||summary.contains(e.target))viewerTimer=setTimeout(closeViewers,180);
+    });
+    listen(root,'focusin',e=>{
+      if(e.target.matches('[data-viewers]:focus-visible'))showViewers(e.target);
+      else if(viewerTarget&&!viewerTarget.contains(e.target))closeViewers();
+    });
+    listen(root,'click',e=>{
+      const target=e.target.closest('.fanstack');
+      if(target)target===viewerTarget&&pinned?closeViewers():showViewers(target,true);
+    });
+    listen(root,'keydown',e=>{
+      if(e.key==='Escape')closeViewers();
+      if(viewerTarget && e.target===viewerTarget && summary.scrollHeight>summary.clientHeight){
+        const dy={ArrowUp:-40,ArrowDown:40,PageUp:-summary.clientHeight,PageDown:summary.clientHeight}[e.key];
+        if(dy){e.preventDefault();summary.scrollTop+=dy;}
+      }
+    });
+    listen(document,'pointerdown',e=>{
+      if(viewerTarget&&!e.composedPath().includes(viewerTarget)&&!e.composedPath().includes(summary))closeViewers();
+    },{capture:true});
+    listen(window,'resize',closeViewers);
+    listen(window,'scroll',()=>{if(viewerTarget&&window.scrollY!==viewerScrollY)closeViewers()});
+    listen(root,'scroll',e=>{if(viewerTarget&&e.target.contains(viewerTarget))closeViewers()},{capture:true});
+
     function selectPanel(k){
      chosenPanel=k;
      $$('#titlesMenu button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pane)===k)));
@@ -337,6 +705,9 @@ window.TautWeeklyReports = (() => {
 
 
     function topLists(){
+     closeViewers();
+     viewerRows.clear();
+     const scroll=$('leader2')?.querySelector('.leaderRows')?.scrollTop || 0;
      const individual = state.users.length === 1 && isKnown(state.users[0]);
      $('viewerPanel').hidden = !individual;
      if (individual) {
@@ -366,13 +737,46 @@ window.TautWeeklyReports = (() => {
      }
      $('leaders').replaceChildren(template.content);
      selectPanel(chosenPanel);
+     const list=$('leader2')?.querySelector('.leaderRows');
+     if(list){
+       list.scrollTop=scroll;
+       list.onscroll=requestArt;
+     }
     }
     function openMedia(id,kind){
      clearHistory();state.mediaId=id;state.knownOnly=kind===1;
      historyTable();$('history').focus({preventScroll:true});reveal($('history'));
     }
     $('titlesMenu').onclick=e=>{const b=e.target.closest('button[data-pane]');if(b){selectPanel(Number(b.dataset.pane));requestArt()}};
-    $('leaders').onclick=e=>{const b=e.target.closest('button[data-media]');if(b)openMedia(b.dataset.media,Number(b.dataset.list))};
+
+    $('leaders').onclick=e=>{
+      const button=e.target.closest('button');
+      if(!button||button.matches('.fanstack'))return;
+      const {fold,episode,moreEpisodes}=button.dataset;
+      if(fold){
+        const expanded=button.getAttribute('aria-expanded')!=='true';
+        button.setAttribute('aria-expanded',String(expanded));
+        $(button.getAttribute('aria-controls')).hidden=!expanded;
+        expansion.set(fold,expanded);
+        requestArt();
+      }else if(moreEpisodes){
+        const key=moreEpisodes+'/limit',limit=expansion.get(key)||12;
+        expansion.set(key,limit+12);
+        const season=button.closest('.seasonBody').id;
+        topLists();paintStyles();requestArt();
+        $(season).querySelectorAll('.episodeRow')[limit]?.focus();
+      }else if(episode){
+        const row=current.find(r=>r.m===1&&episodeKey(r)===episode);
+        if(!row)return;
+        clearHistory();
+        state.mediaId=row.mediaId;
+        state.episodeKey=episode;
+        historyTable();$('history').focus({preventScroll:true});reveal($('history'));
+      }else{
+        const leader=button.closest('.leader');
+        if(leader)openMedia(leader.dataset.media,Number(leader.dataset.list));
+      }
+    };
 
 
     function line(v,x,y){
@@ -492,7 +896,7 @@ window.TautWeeklyReports = (() => {
      const sorted = Array.from(buckets, ([i,rows]) => ({u:users[i],i,rows,amount:value(rows)}))
        .sort((a,b)=>b.amount-a.amount);
      $('rankTitle').textContent=state.users.length?'Selected users':'Top users';$('rankUnit').textContent=unit();
-     list.innerHTML=sorted.map(({u,i,rows,amount},j)=>`<button class="rank" data-user="${i}" aria-label="Filter by ${esc(u[0])}, ${pretty(rows)} ${unit()}" data-visual="--u:${u[2]}">${avatar(i)}<span class="rail"><span class="row spread"><span class="name">${esc(u[0])}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${amount*100/(sorted[0].amount||1)}%;animation-delay:${.055*Math.min(j,4)}s"></span></span></span></button>`).join('')||'<div class="empty">No named users in this selection.</div>';
+     list.innerHTML=sorted.map(({u,i,rows,amount},j)=>`<button class="rank" data-viewers="" data-user="${i}" aria-label="Filter by ${esc(u[0])}, ${pretty(rows)} ${unit()}" data-visual="--u:${u[2]}">${avatar(i)}<span class="rail"><span class="row spread"><span class="name">${esc(u[0])}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${amount*100/(sorted[0].amount||1)}%;animation-delay:${.055*Math.min(j,4)}s"></span></span></span></button>`).join('')||'<div class="empty">No named users in this selection.</div>';
      list.scrollTop=scroll;
      const unknown=current.filter(r=>!isKnown(r.u));$('unknown').textContent=unknown.length?`${pretty(unknown)} ${state.metric==='plays'?(unknown.length===1?'unidentified play':'unidentified plays'):'unidentified'}`:`${buckets.size} named ${buckets.size===1?"user":"users"}`;
     }
@@ -616,6 +1020,7 @@ window.TautWeeklyReports = (() => {
     }
     function tag(name,action,userIndex){return `<button class="chip" data-clear="${action}" aria-label="Remove ${esc(name)} filter">${userIndex===undefined?'':avatar(userIndex)}${esc(name)}${icon('close')}</button>`}
     function historyTable(){
+     if(viewerTarget && $("rows").contains(viewerTarget))closeViewers();
      const {day,slot,query,stream,sort,dir}=state;
      const perTitle=Object.hasOwn(titleSorts,sort);
      const table=$('rows').closest('table');
@@ -628,7 +1033,7 @@ window.TautWeeklyReports = (() => {
      $('recentOrder').textContent=perTitle?'Individual plays':'Back to titles';
      $('orderName').textContent=perTitle?'Ranked by title':state.selectedTitle?.title||'';
      const filter=query.trim().toLowerCase();
-     shown=current.filter(r=>(!state.selectedTitle||titleKey(r)===state.selectedTitle.id)&&(!state.mediaId||r.mediaId===state.mediaId)&&(!state.knownOnly||users[r.u][3]!=='0')&&(day===null||r.d===day)&&(slot===null||weekday(r.d)*24+r.hr===slot)&&(!stream||streams[r.s]===stream)&&(!filter||[r.title,users[r.u][0],r.lib,r.player,r.platform,streams[r.s],fmt(r.d)].join(' ').toLowerCase().includes(filter)));
+     shown=current.filter(r=>(!state.selectedTitle||titleKey(r)===state.selectedTitle.id)&&(!state.mediaId||r.mediaId===state.mediaId)&&(!state.episodeKey||episodeKey(r)===state.episodeKey)&&(!state.knownOnly||users[r.u][3]!=='0')&&(day===null||r.d===day)&&(slot===null||weekday(r.d)*24+r.hr===slot)&&(!stream||streams[r.s]===stream)&&(!filter||[r.title,users[r.u][0],r.lib,r.player,r.platform,streams[r.s],fmt(r.d)].join(' ').toLowerCase().includes(filter)));
      rankedTitles=perTitle?orderTitles(shown,sort,dir):[];
      if(!perTitle)shown.sort((a,b)=>{
        const x=sortBy(a,sort),y=sortBy(b,sort);return dir*(typeof x==='string'?x.localeCompare(y,'en',{numeric:true}):x-y)||b.at-a.at;
@@ -638,12 +1043,12 @@ window.TautWeeklyReports = (() => {
      const start=state.page*pageSize;
      $('count').textContent=num(shown.length);
      $('drill').hidden=!state.mediaId&&day===null&&slot===null&&!stream&&!filter;
-     $('drill').innerHTML=(state.mediaId?tag((artwork.get(state.mediaId)?.title || 'Selected title')+(state.knownOnly?' · Identified viewers':''),'media'):'')+(day!==null?tag(fmt(day,true),'day'):'')+(slot!==null?tag(labels[Math.floor(slot/24)]+' · '+hour(slot%24),'slot'):'')+(stream?tag(stream,'stream'):'')+'<button class="link" data-clear="history">Clear history filters</button>';
+     $('drill').innerHTML=(state.mediaId?tag((state.episodeKey ? shown[0]?.title || 'Selected episode' : artwork.get(state.mediaId)?.title || 'Selected title')+(state.knownOnly?' · Identified viewers':''),'media'):'')+(day!==null?tag(fmt(day,true),'day'):'')+(slot!==null?tag(labels[Math.floor(slot/24)]+' · '+hour(slot%24),'slot'):'')+(stream?tag(stream,'stream'):'')+'<button class="link" data-clear="history">Clear history filters</button>';
      const body=perTitle?rankedTitles.slice(start,start+pageSize).map((group,k)=>titleRow(group,start+k)).join(''):shown.slice(start,start+pageSize).map((r,k)=>`<tr data-play="${esc(r.eventId)}">
-     <td><button class="person" data-user="${r.u}" aria-label="Filter by ${esc(users[r.u][0])}">${person(r.u)}</button></td>
+     <td><button class="person" data-viewers="" data-user="${r.u}" aria-label="Filter by ${esc(users[r.u][0])}">${person(r.u)}</button></td>
      <td><button class="titlebtn" data-index="${start+k}">${esc(r.title)}</button><small class="stacked">${esc(r.lib)}</small></td><td class="extra">${esc(r.lib)}</td>
      <td>${esc(r.player)}<small class="stacked">${esc(r.platform)}</small></td><td class="extra">${esc(r.platform)}</td><td class="streamText"><i data-visual="color:${streamColors[r.s]}"></i>${streams[r.s]}</td>
-     <td>${duration(r.sec)}</td><td>${fmt(r.d)}<small>${stamp(r)}</small></td></tr>`).join('');
+     <td><span class="playDuration">${duration(r.sec)}${progressIndicator(r.percent)}</span></td><td>${fmt(r.d)}<small>${stamp(r)}</small></td></tr>`).join('');
      $('rows').innerHTML=body||'<tr><td colspan="'+(perTitle?5:8)+'" class="empty">No matching plays. <button data-clear="reset" class="link">Reset filters</button></td></tr>';
      paintStyles();$('prev').disabled=state.page===0;$('next').disabled=state.page+1===pages;
      $('pageText').textContent=n?`${start+1}–${Math.min(n,start+pageSize)} of ${num(n)} ${perTitle?'titles':'plays'}`:perTitle?'0 titles':'0 plays';
@@ -651,20 +1056,21 @@ window.TautWeeklyReports = (() => {
     }
     function clearHistory(){
      if(Object.hasOwn(titleSorts,state.sort))Object.assign(state,{sort:'at',dir:-1});
-     Object.assign(state,{selectedTitle:null,mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',page:0});$('q').value='';$('stream').value='';
+     Object.assign(state,{selectedTitle:null,mediaId:'',episodeKey:'',knownOnly:false,day:null,slot:null,stream:'',query:'',page:0});$('q').value='';$('stream').value='';
     }
     function drill(day,slot,stream=''){
      clearHistory();Object.assign(state,{day,slot,stream});$('stream').value=stream;historyTable();$('history').focus({preventScroll:true});reveal($('history'));
     }
     function showPlay(r){
      const art=artwork.get(r.mediaId);
-     $('playInfo').innerHTML=(art?`<div class="mediaDetail">${poster(art)}<div><h3>${esc(r.title)}</h3>${scoreBadges(art)}</div></div>`:`<h3>${esc(r.title)}</h3>`)+Object.entries({'User':users[r.u][0],'Library':r.lib,'Started':`${fmt(r.d)} · ${stamp(r)} server time`,'Watch time':duration(r.sec),'Player':r.player,'Platform':r.platform,'Stream type':streams[r.s]}).map(([k,v])=>`<div class="row spread"><span>${k}</span><b class="row">${k==='User'?avatar(r.u):''}${esc(v)}</b></div>`).join('')+`<div id="criticReviews"></div><button class="primary" data-user="${r.u}">Show ${esc(users[r.u][0])} activity</button>`;
+     $('playInfo').innerHTML=(art?`<div class="mediaDetail">${poster(art)}<div><h3>${esc(r.title)}</h3>${r.m===1?episodeScore(r.episodeId):scoreBadges(art)}</div></div>`:`<h3>${esc(r.title)}</h3>`)+Object.entries({'User':users[r.u][0],'Library':r.lib,'Started':`${fmt(r.d)} · ${stamp(r)} server time`,'Watch time':duration(r.sec),'Player':r.player,'Platform':r.platform,'Stream type':streams[r.s]}).map(([k,v])=>`<div class="row spread"><span>${k}</span><b class="row">${k==='User'?avatar(r.u):''}${esc(v)}</b></div>`).join('')+`<div id="criticReviews"></div><button class="primary" data-user="${r.u}">Show ${esc(users[r.u][0])} activity</button>`;
      playingDetail=r;
      $('detail').showModal();
      updateDetail();
      requestArt();
     }
     function update(fresh=true,sync=false){
+     if(fresh)expansion.clear();
      $('reports').classList.toggle('synced',sync);
      if(fresh)clearHistory();
      current=data.filter(r=>r.d>=60-state.period&&filtered(r));
@@ -717,6 +1123,10 @@ window.TautWeeklyReports = (() => {
     root.addEventListener('click',e=>{
      const b=e.target.closest('button');if(!b)return;
      const {clear,user,index,sort,stream}=b.dataset;
+     if(user!==undefined && e.pointerType==='touch' && b.hasAttribute('data-viewers') && e.target.closest('.avatar')){
+       if(viewerTarget===b&&pinned)closeViewers();else showViewers(b,true);
+       return;
+     }
      if(user!==undefined){if($('detail').open)$('detail').close();applyUsers([+user]);reveal($('reports'))}
      if(b.dataset.title){clearHistory();$('q').value=state.query=b.dataset.title;historyTable();$('history').focus({preventScroll:true});reveal($('history'))}
      if(index!==undefined)showPlay(shown[+index]);
@@ -730,7 +1140,7 @@ window.TautWeeklyReports = (() => {
      if(stream!==undefined)drill(null,null,streams[+stream]);
      if(clear){
       if(clear==='history'){clearHistory();historyTable()}
-      else if(clear==='media'){state.mediaId='';state.knownOnly=false;state.page=0;historyTable()}
+      else if(clear==='media'){state.mediaId='';state.episodeKey='';state.knownOnly=false;state.page=0;historyTable()}
       else if(['day','slot','stream'].includes(clear)){state[clear]=clear==='stream'?'':null;$('stream').value=state.stream;state.page=0;historyTable()}
       else if(clear==='reset'){state.lib='';applyUsers([])}
       else if(clear==='library'){state.lib='';update()}
@@ -773,10 +1183,12 @@ window.TautWeeklyReports = (() => {
        const f=root.activeElement;
        if(!report.contains(f))return ()=>{};
        const row=f.closest('.leader,.rank,tr[data-play]'),key=row&&rowKey(row);
-       const attr=['sort','order','ranked','slot','pane','stream','segment','clear'].find(a=>f.hasAttribute('data-'+a));
+       const attr=['episode','fold','sort','order','ranked','slot','pane','stream','segment','clear'].find(a=>f.hasAttribute('data-'+a));
        return ()=>{
          if(f.isConnected)return;
          let match=key?rowSet().find(e=>rowKey(e)===key):attr?$$('[data-'+attr+']').find(el=>el.dataset[attr]===f.dataset[attr]):null;
+         if(match?.classList.contains('leader'))match=match.querySelector('.'+f.classList[0]);
+         if(match?.tagName==='TR'&&f.classList.contains('playProgress'))match=match.querySelector('.playProgress');
          if(match?.tagName==='TR')match=match.querySelector(f.classList.contains('titlebtn')?'.titlebtn':'.person');
          (match||$('history')).focus({preventScroll:true});
        };
@@ -868,12 +1280,24 @@ window.TautWeeklyReports = (() => {
     }
     function visibleMedia() {
       const ids = new Set();
-      if (playingDetail) ids.add(playingDetail.mediaId);
+      if (playingDetail) {
+        ids.add(playingDetail.mediaId);
+        if (playingDetail.episodeId) ids.add(playingDetail.episodeId);
+      }
       for (const el of $$(".leader, .recentPlay")) {
         if (el.getClientRects().length) ids.add(el.dataset.media);
       }
       if (!$("sessions").hidden) {
         sessions.filter(filtered).slice(0,20).forEach(r => ids.add(r.mediaId));
+      }
+      const list = $('leader2')?.querySelector('.leaderRows');
+      if (list && list.getClientRects().length) {
+        const bounds = list.getBoundingClientRect();
+        for (const button of list.querySelectorAll('.episodeRow[data-episode-art]')) {
+          if (!button.dataset.episodeArt || !button.getClientRects().length) continue;
+          const rect = button.getBoundingClientRect();
+          if (rect.top < bounds.bottom+40 && rect.bottom > bounds.top-40) ids.add(button.dataset.episodeArt);
+        }
       }
       const now=Date.now();
       return Array.from(ids).filter(id=>{
@@ -907,7 +1331,7 @@ window.TautWeeklyReports = (() => {
           item.reviews = row.reviews || [];
           // Fully matched cards follow the server's ten-minute cache window.
           // A title without a thumbnail can recover on the next refresh.
-          item.expires = item.image ? Date.now()+600000 : 0;
+          item.expires = item.image || item.kind===3 ? Date.now()+600000 : 0;
         }
         for (const el of $$(".leader, .recentPlay")) {
           const item = artwork.get(el.dataset.media);
@@ -917,6 +1341,11 @@ window.TautWeeklyReports = (() => {
           el.querySelector(".scores")?.remove();
           el.querySelector(".filmText").insertAdjacentHTML("beforeend", scoreBadges(item));
         }
+        for (const button of $$(".episodeRow")) {
+          const id = button.dataset.episodeArt;
+          if (ids.includes(id)) button.querySelector(".epScore").innerHTML=episodeScore(id);
+        }
+        syncReportControls();
         updateDetail();
         for (const el of $$(".listening")) {
           const item=artwork.get(el.dataset.media);
@@ -934,7 +1363,7 @@ window.TautWeeklyReports = (() => {
       const item = artwork.get(playingDetail.mediaId);
       if (!item) return;
       const heading=$("playInfo").querySelector(".mediaDetail");
-      if (heading) heading.innerHTML=poster(item)+`<div><h3>${esc(playingDetail.title)}</h3>${scoreBadges(item)}</div>`;
+      if (heading) heading.innerHTML=poster(item)+`<div><h3>${esc(playingDetail.title)}</h3>${playingDetail.m===1?episodeScore(playingDetail.episodeId):scoreBadges(item)}</div>`;
       $("criticReviews").innerHTML=(item.reviews||[]).filter(r=>r.text&&(r.author||r.source)).map(r=>
         `<blockquote><p>${esc(r.text)}</p><cite>${esc([r.author,r.source].filter(Boolean).join(" · "))}</cite></blockquote>`
       ).join("");
@@ -1021,6 +1450,8 @@ window.TautWeeklyReports = (() => {
       schedule();
     }
     function resetData() {
+      expansion.clear();viewerRows.clear();closeViewers();
+      clearReportControls();
       $("orderName").textContent="";$("titleOrder").hidden=true;
       rankedTitles=[];version="";scope="";updated=0;data=[];sessions=[];users=[];liveAvailable=false;
       clearTimeout(timer);
@@ -1073,7 +1504,7 @@ window.TautWeeklyReports = (() => {
         sessions=buildRows(payload.sessions,true);
         for (const [id,item] of artwork) {
           const old=previousArt.get(id);
-          if (!old || old.title!==item.title || old.kind!==item.kind) continue;
+          if (!old || old.title!==item.title || old.kind!==item.kind || old.parent!==item.parent) continue;
           // Reuse only the exact same title within the active library scope.
           if (old.image?.startsWith(endpoint+"/poster?")) {
             old.image=endpoint+"/poster?"+new URLSearchParams({id,version});
@@ -1093,9 +1524,10 @@ window.TautWeeklyReports = (() => {
         if (!libraries.includes(state.lib)) state.lib="";
         state.users=ids.map(id=>users.findIndex(u=>u[3]===id)).filter(i=>i>=0);
         if (newDay && oldVersion) state.day=null;
-        if (!artwork.has(state.mediaId)) {state.mediaId="";state.knownOnly=false;}
+        if (!artwork.has(state.mediaId)) {state.mediaId="";state.episodeKey="";state.knownOnly=false;}
         if (!$("picker").hidden) picker(false);
         $("reportData").hidden=false;
+        if (state.episodeKey && !data.some(r=>r.mediaId===state.mediaId&&episodeKey(r)===state.episodeKey)) clearHistory();
         if (oldVersion && previous && !newDay) refreshCharts();
         else update(false);
         if ($("detail").open && playingDetail) {
@@ -1225,6 +1657,7 @@ window.TautWeeklyReports = (() => {
         return {scope,chosenPanel,ids:state.users.map(i=>users[i][3]),filters:{...state,users:[]}};
       },
       dispose() {
+        closeViewers();
         signal.abort();
         clearTimeout(timer);cancelAnimationFrame(frame);cancelAnimationFrame(resizeFrame);
         chartResize.disconnect();

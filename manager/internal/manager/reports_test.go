@@ -60,7 +60,10 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 			local := row(2, 2, boundary, 60, "Boundary")
 			local["user_id"] = 0
 			local["friendly_name"] = "hidden@example.test"
-			rows := []any{wrong, archived, row(4, 3, playStart.Add(59*time.Minute), 20, "A movie"), row(3, 3, playStart, 40, "A movie"),
+			newer := row(4, 3, playStart.Add(59*time.Minute), 20, "A movie")
+			older := row(3, 3, playStart, 40, "A movie")
+			newer["percent_complete"], older["percent_complete"] = 18, 8
+			rows := []any{wrong, archived, newer, older,
 				local, row(1, 1, boundary.Add(-time.Second), 90, "Expired title")}
 			if mode.Load() == 1 {
 				http.Error(w, "hidden-machine", http.StatusBadGateway)
@@ -157,6 +160,9 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 		t.Fatalf("bad report: %s", raw)
 	}
 	movie, local, live := first.Plays[0], first.Plays[1], first.Sessions[0]
+	if movie.PercentComplete == nil || *movie.PercentComplete != 18 || local.PercentComplete != nil || live.PercentComplete != nil {
+		t.Fatal("grouped history must use the final fragment's percent_complete and preserve missing progress")
+	}
 	if movie.Started != playStart.Unix() || local.Started != boundary.Unix() || live.Started != 0 || strings.Count(raw, `"started":`) != 2 {
 		t.Fatal("expected exact first-fragment Unix timestamps only for recorded plays")
 	}
@@ -276,5 +282,61 @@ func TestReportRowsAndLimits(t *testing.T) {
 	store := reportStore{}
 	if !errors.Is(store.save(&reportSnapshot{Rows: make([]reportRow, maxReportRows+1)}), errReportLimit) {
 		t.Fatal("oversize snapshot permitted")
+	}
+}
+
+func TestReportEpisodeDetailsAndProgress(t *testing.T) {
+	source := reportSource{now: time.Now()}
+	show := DiscoveredLibrary{ID: "2", MediaType: "show", Name: "TV", Availability: "active"}
+	item := map[string]any{
+		"media_type": "episode", "grandparent_rating_key": 41, "rating_key": "9007199254740993",
+		"grandparent_title": "Series", "title": "Special", "parent_media_index": "0", "media_index": 3,
+		"percent_complete": "0", "started": source.now.Unix(), "play_duration": 180,
+	}
+	row, ok := source.row(item, show, false)
+	if !ok || row.MediaID != "2:41" || row.MediaTitle != "Series" || row.EpisodeID != "2:9007199254740993" ||
+		row.Season == nil || *row.Season != 0 || row.Episode == nil || *row.Episode != 3 ||
+		row.EpisodeTitle != "Special" || !strings.Contains(row.Title, "S00E03") {
+		t.Fatalf("lost episode identity: %+v", row)
+	}
+	data, err := json.Marshal(row)
+	if err != nil || !strings.Contains(string(data), `"percentComplete":0`) || !strings.Contains(string(data), `"season":0`) {
+		t.Fatal("explicit zero omitted from API")
+	}
+	snap := &reportSnapshot{Rows: []reportRow{row}, Libraries: map[string]DiscoveredLibrary{"2": show}}
+	series, ok := reportArtRef(snap, row.MediaID)
+	episode, found := reportArtRef(snap, row.EpisodeID)
+	if !ok || !found || series.kind != "show" || series.title != "Series" || episode.kind != "episode" ||
+		episode.showKey != "41" || episode.title != "Special" {
+		t.Fatal("episode metadata no longer scoped separately from series")
+	}
+	for _, id := range []string{"1:41", "2:42", "1:9007199254740993"} {
+		if _, ok := reportArtRef(snap, id); ok {
+			t.Fatalf("unrelated id %s authorized", id)
+		}
+	}
+	other := row
+	other.MediaID = "2:42"
+	snap.Rows = append(snap.Rows, other)
+	if _, ok := reportArtRef(snap, row.EpisodeID); ok {
+		t.Fatal("conflicting episode parents permitted")
+	}
+	live, _ := source.row(item, show, true)
+	if live.PercentComplete != nil || live.EpisodeID != "" || live.Season != nil {
+		t.Fatal("current activity treated as history")
+	}
+	delete(item, "parent_media_index")
+	delete(item, "media_index")
+	item["rating_key"], item["title"], item["percent_complete"] = 41, "hidden@example.test", "42.5"
+	missing, _ := source.row(item, show, false)
+	if missing.Season != nil || missing.Episode != nil || missing.EpisodeID != "" || missing.EpisodeTitle != "Untitled" ||
+		missing.PercentComplete == nil || *missing.PercentComplete != 42.5 {
+		t.Fatal("invalid episode identity, unsafe title or lost progress")
+	}
+	for _, value := range []any{-1, "101", "NaN", "+Inf", "unknown", nil, false} {
+		item["percent_complete"] = value
+		if bad, _ := source.row(item, show, false); bad.PercentComplete != nil {
+			t.Errorf("accepted invalid progress %v", value)
+		}
 	}
 }

@@ -273,9 +273,23 @@ func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active b
 	key := discoveryID(item["rating_key"])
 	row.MediaTitle = row.Title
 	if kind == "episode" {
+		episodeKey := key
 		key = discoveryID(item["grandparent_rating_key"])
 		row.MediaTitle = reportText(item["grandparent_title"], 240, row.Title)
 		season, episode := reportNumber(item["parent_media_index"]), reportNumber(item["media_index"])
+		if !active {
+			row.EpisodeTitle = row.Title
+			if validPickID(key) && validPickID(episodeKey) && key != episodeKey {
+				row.EpisodeID = lib.ID + ":" + episodeKey
+			}
+			// Season zero (specials) is distinct from missing metadata.
+			if season >= 0 {
+				row.Season = &season
+			}
+			if episode >= 0 {
+				row.Episode = &episode
+			}
+		}
 		if season >= 0 && episode >= 0 {
 			row.Title = fmt.Sprintf("%s · S%02dE%02d · %s", row.MediaTitle, season, episode, row.Title)
 		} else {
@@ -319,6 +333,13 @@ func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active b
 			row.State = "unknown"
 		}
 	} else {
+		// Only Tautulli's reported progress describes the playback position.
+		// Watch time may include repeats and is not the media runtime.
+		if raw, ok := item["percent_complete"]; ok {
+			if pct, err := strconv.ParseFloat(strings.TrimSpace(fmt.Sprint(raw)), 64); err == nil && pct >= 0 && pct <= 100 {
+				row.PercentComplete = &pct
+			}
+		}
 		duration := reportNumber(item["play_duration"])
 		if duration > (reportDays+1)*86400 {
 			duration = -1

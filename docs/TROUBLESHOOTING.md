@@ -483,6 +483,10 @@ Manager can use matching Tautulli metadata when Plex leaves gaps. If
 Tautulli supplies a score without identifying a provider, Reports can show
 it separately. The play still counts even if its artwork or score is missing.
 
+In **Most watched TV shows**, a series can have an IMDb score even when
+some of its episodes have none. Manager shows an episode badge only when
+it can verify an IMDb score for that specific episode.
+
 ## Posters render but ratings, backgrounds, or logos do not
 
 These resources do not all use the same path. Posters and hero art can load

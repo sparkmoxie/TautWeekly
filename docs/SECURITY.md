@@ -200,7 +200,8 @@ Disabling the feature stops access but does not erase the existing cache.
 ## Server Reports
 
 Anyone with Manager access can see viewing activity across the included
-libraries, including viewer names, titles, play times, players and platforms.
+libraries, including viewer names, titles, play times, playback progress,
+players and platforms.
 The viewer filter is a display preference. All Manager users can change it.
 
 On a shared Windows computer, enable the Manager password in **Settings**

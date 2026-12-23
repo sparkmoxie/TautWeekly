@@ -223,6 +223,10 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - Select a day on the graph or a weekday and hour in **Viewing patterns** to
   see the matching plays. Search and sort **Play history** to find a title
   or compare players and platforms.
+- In **Play history**, hover over, focus or tap the progress circle beside
+  **Duration** to see the percentage watched when Tautulli provides it.
+  Duration measures time spent watching that play. A viewer who resumes
+  near the end can finish a title in a short session.
 - Select a totals card to rank titles in **Play history** by total plays,
   combined watch time, distinct viewers or Direct Play percentage. This uses
   the matching plays across all pages. Episodes count toward their series.
@@ -236,6 +240,12 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - Scroll through **Top users** to see everyone in the filtered rankings.
 - **Most watched** includes repeat plays. **Most popular** counts each
   identified viewer once per movie. Episodes roll up to their series.
+- In **Most watched TV shows**, expand a series for season totals, then
+  expand a season for episode numbers, titles and plays. This works in
+  **All libraries** and when you select a TV library. An episode shows
+  its own IMDb score when available. The series score stays on the show.
+- Hover over, focus or tap the viewer badges beside a movie or show to
+  see each identified viewer's play count and watch time for that title.
 - Open a title for available artwork, Rotten Tomatoes scores and reviews
   for movies, or IMDb scores for shows. Manager can fill gaps from Tautulli
   when it verifies the title. A score with an unknown provider appears
