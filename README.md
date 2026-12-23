@@ -56,14 +56,14 @@ their normal Manager access paths differ as described below.
 the graph to see who watched what, compare viewers by plays or watch time,
 and open a title for available posters, ratings and critic reviews.
 
-**New in v0.32.1** — Select a viewer to see their most-used players and recent
-titles. Select a totals card to rank titles by plays, watch time, distinct
-viewers or Direct Play percentage.
+**New in v0.32.2** — Expand a TV show to see season totals, individual
+episodes and available IMDb scores. Inspect viewer badges to see each
+person's plays and watch time. Check playback progress in **Play history**.
 
 [Try Server Reports](https://sparkmoxie.github.io/TautWeekly/gui-preview/#reports) ·
 [Setup guide](docs/CONFIGURATION.md#server-reports) ·
 [v0.32.0 release notes](https://github.com/sparkmoxie/TautWeekly/releases/tag/v0.32.0) ·
-[v0.32.1 updates](https://github.com/sparkmoxie/TautWeekly/releases/tag/v0.32.1)
+[v0.32.2 updates](https://github.com/sparkmoxie/TautWeekly/releases/tag/v0.32.2)
 
 ### More Manager features
 

@@ -288,6 +288,11 @@ func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *
 	if catalog.includeReviews {
 		candidate.reviews = reportReviews(item.Reviews)
 	}
+	candidate.addProviderRatings(item)
+	return candidate
+}
+
+func (candidate *pickCandidate) addProviderRatings(item plexPickMetadata) {
 	candidate.addRating(item.RatingImage, "critic", item.Rating)
 	candidate.addRating(item.AudienceRatingImage, "audience", item.AudienceRating)
 	for _, rating := range item.Ratings {
@@ -300,7 +305,6 @@ func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *
 		}
 		candidate.addRating(rating.Image, role, rating.Value)
 	}
-	return candidate
 }
 
 func (item plexPickMetadata) deleted() bool {
@@ -327,6 +331,8 @@ func (candidate *pickCandidate) addRating(image, role string, rating json.Number
 		return
 	}
 	switch {
+	case candidate.Type == "episode" && candidate.IMDb == nil && image == "imdb://image.rating":
+		candidate.IMDb = &value
 	case candidate.Type == "show" && candidate.IMDb == nil && strings.HasPrefix(image, "imdb://image.rating"):
 		candidate.IMDb = &value
 	case candidate.Type == "movie" && strings.HasPrefix(image, "rottentomatoes://image.rating."):

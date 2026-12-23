@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.32.1";
-  const PREVIOUS_VERSION = "0.32.0";
+  const DEMO_VERSION = "0.32.2";
+  const PREVIOUS_VERSION = "0.32.1";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -634,11 +634,15 @@
       const library = libraries.find(entry => entry.id === item.id.split(":")[0]);
       const episode = library.mediaType === "show";
       const [player, platform] = user ? reportDevices[random(reportDevices.length)] : ["Unknown", "Unknown"];
+      const season = episode ? 1 + random(2) : 0, number = episode ? 1 + random(8) : 0;
+      const episodeTitle = ["Pilot", "The Visitor", "Crossroads", "The Storm", "Old Friends", "Overtime", "Homecoming", "Finale"][number-1];
       return {
         id, day: date.toISOString().slice(0, 10), hour: date.getUTCHours(), minute: date.getUTCMinutes(), duration,
         userId: user?.id || "0", user: user?.name || "Unknown", library: library.name,
         type: episode ? "episode" : "movie", mediaId: item.id, mediaTitle: item.title,
-        title: episode ? item.title + " · S" + (1 + random(2)) + " E" + (1 + random(8)) : item.title,
+        ...(episode ? { season, episode:number, episodeTitle, episodeId:item.id + season + number } : {}),
+        title: episode ? item.title + " · S" + season + " E" + number + " · " + episodeTitle : item.title,
+        percentComplete: Math.min(100,Math.round(duration/(episode ? 2880 : 6480)*100)),
         player, platform, stream: ["Direct Play", "Direct Play", "Direct Play", "Direct Play", "Direct Stream", "Transcode"][random(6)],
       };
     }
@@ -681,6 +685,10 @@
       const items = reportMedia.filter(item => ids.has(item.id) && available.has(item.id)).map(({ title, review, ...item }) => ({
         ...item, reviews: review ? [{ author: "Sample critic", source: "Fictional review", text: review }] : [],
       }));
+      for (const row of reportSnapshot?.plays || []) {
+        if (!row.episodeId || !ids.delete(row.episodeId)) continue;
+        items.push({id:row.episodeId, imdb:row.episode===5 ? undefined : 7 + row.episode/10});
+      }
       return json({ items });
     }
     const refresh = path === "/api/v1/reports/refresh" && method === "POST";

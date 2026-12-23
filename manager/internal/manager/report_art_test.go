@@ -20,7 +20,7 @@ func seedArtReport(t *testing.T, s *Server) *reportSnapshot {
 		"2": {ID: "2", Availability: "active", MediaType: "show"},
 	}, Rows: []reportRow{
 		{MediaID: "1:" + pickTestMovieID, MediaTitle: "Synthetic Movie", Type: "movie", UserID: "42"},
-		{MediaID: "2:220", MediaTitle: "Synthetic Show", Title: "Season 1, Episode 2", Type: "episode", UserID: "12"},
+		{MediaID: "2:220", MediaTitle: "Synthetic Show", Title: "Season 1, Episode 2", Type: "episode", UserID: "12", EpisodeID: "2:222", EpisodeTitle: "Pilot"},
 		{MediaID: "1:140", MediaTitle: "Reused key", Type: "movie", UserID: "87"},
 		{MediaID: "1:330", MediaTitle: "Wrong section", Type: "movie", UserID: "0"},
 	}}
@@ -566,6 +566,106 @@ func TestReportArtPartialRetry(t *testing.T) {
 	next := lookup()
 	if next.Poster == "" || next.Audience == nil || *next.Audience != 94 || next.Critic != nil || calls.Load() != 2 {
 		t.Fatal("partial title did not recover")
+	}
+}
+
+func TestReportEpisodeRatings(t *testing.T) {
+	var lookups atomic.Int32
+	var mode atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/identity":
+			http.NotFound(w, r) // Exercise Tautulli-only operation via the batch endpoint.
+		case "/api/v2":
+			if r.URL.Query().Get("cmd") != "get_metadata" || r.URL.Query().Get("rating_key") != "222" || r.Header.Get("X-Api-Key") != "test-key" {
+				t.Error("unexpected Tautulli episode request")
+			}
+			lookups.Add(1)
+			m := map[string]any{
+				"media_type": "episode", "title": "Pilot", "section_id": 2, "rating_key": "222", "grandparent_rating_key": 220,
+				"thumb": "/library/metadata/222/thumb/7", "audience_rating_image": "imdb://image.rating", "audience_rating": "7.4",
+			}
+			switch mode.Load() {
+			case 1:
+				m["grandparent_rating_key"] = 999
+			case 2:
+				m["media_type"] = "show"
+			case 3:
+				m["rating"], m["audience_rating_image"] = 8.9, "themoviedb://image.rating"
+			}
+			writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": m}})
+		case "/library/metadata/222":
+			if r.Header.Get("X-Plex-Token") != "test-token" || r.URL.Query().Has("includeReviews") {
+				t.Error("unexpected Plex episode request")
+			}
+			m := map[string]any{
+				"type": "episode", "title": "Pilot", "librarySectionID": "2", "ratingKey": 222, "grandparentRatingKey": "220",
+				"thumb": "/library/metadata/222/thumb/2", "rating": 9.7, "ratingImage": "themoviedb://image.rating",
+				"Rating": []any{map[string]any{"image": "imdb://image.rating", "value": 8.2}},
+			}
+			switch mode.Load() {
+			case 4:
+				m["grandparentRatingKey"] = "221"
+			case 5:
+				delete(m, "Rating")
+			}
+			writeJSON(w, 200, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{m}}})
+		default:
+			t.Error("unscoped episode metadata or artwork request")
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	s, root, cookie, csrf, _ := setupPickAPI(t)
+	setIntegrationConfigValues(t, root, map[string]any{"TautulliUrl": upstream.URL, "PlexServerUrl": upstream.URL, "ApiKey": "test-key"})
+	snap := seedArtReport(t, s)
+	payload, _ := json.Marshal(map[string]any{"ids": []string{"2:222", "2:222", "2:333", "3:222"}, "version": snap.Version})
+	for range 2 {
+		rec := mutationRequestForTest(s, "POST", "/api/v1/reports/media", payload, cookie, csrf)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":[{"id":"2:222","imdb":7.4,"poster":""}]}` {
+			t.Fatalf("unexpected episode batch %d: %s", rec.Code, rec.Body)
+		}
+	}
+	if lookups.Load() != 1 {
+		t.Fatal("episode metadata not cached and deduplicated")
+	}
+	if got := requestForTest(s, "GET", "/api/v1/reports/poster?version="+snap.Version+"&id=2:222", nil, cookie); got.Code != 404 {
+		t.Fatal("a rating lookup authorized an episode thumbnail")
+	}
+	values, _ := s.reportConfig()
+	client := newLANOnlyHTTPClient()
+	defer client.CloseIdleConnections()
+	ref, _ := reportArtRef(snap, "2:222")
+	for _, scenario := range []int32{1, 2, 3} {
+		mode.Store(scenario)
+		item := loadReportMedia(t.Context(), client, values, nil, ref)
+		if item.media.IMDb != nil || item.media.Rating != nil || item.thumb != nil {
+			t.Fatalf("unverified episode metadata in mode %d", scenario)
+		}
+	}
+	base, err := parseLANBaseURL(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := &pickCatalog{ctx: t.Context(), client: client, base: base, token: "test-token", libraries: snap.Libraries}
+	before := lookups.Load()
+	for _, scenario := range []int32{0, 4, 5} {
+		mode.Store(scenario)
+		item := loadReportMedia(t.Context(), client, values, catalog, ref)
+		switch scenario {
+		case 0:
+			if item.media.IMDb == nil || *item.media.IMDb != 8.2 || item.thumb != nil || lookups.Load() != before {
+				t.Fatal("Plex episode IMDb not preferred")
+			}
+		case 4:
+			if item.media.ID != "" || lookups.Load() != before {
+				t.Fatal("conflicting parent fell through to Tautulli")
+			}
+		case 5:
+			if item.media.IMDb == nil || *item.media.IMDb != 7.4 || lookups.Load() != before+1 {
+				t.Fatal("missing Plex score did not fall back to verified episode IMDb")
+			}
+		}
 	}
 }
 

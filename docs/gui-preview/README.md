@@ -32,6 +32,10 @@ activity. Choose a day in the graph to inspect the individual plays, or
 select a weekday and hour in Viewing patterns. Change **Plays** to
 **Watch time** to see how the rankings change.
 
+Expand a show in **Most watched TV shows**, then open a season to see
+episodes. Inspect viewer badges for play counts and watch time, and try
+the progress circles beside **Duration** in **Play history**.
+
 Select one viewer for viewing totals, player stats and recent titles. Select a
 stream type on the chart to open matching plays. Reports checks for new activity
 every 30 seconds while visible. **Refresh** advances simulated sessions now. The demo reuses local artwork and sample scores. Reviews are
