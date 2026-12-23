@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.31.6";
-  const PREVIOUS_VERSION = "0.31.5";
+  const DEMO_VERSION = "0.32.0";
+  const PREVIOUS_VERSION = "0.31.6";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -599,6 +599,115 @@
     try { return JSON.parse(init.body); } catch (_) { return {}; }
   }
 
+  // Reuse the preview's fictional server, viewers and bundled artwork. Generate
+  // the history only when Reports opens. No activity comes from the browser.
+  const reportMedia = [
+    { id: "11:1042", title: "The Odyssey", poster: "media/the-odyssey.jpg", critic: 94, audience: 97,
+      review: "The long voyage feels most personal in the quiet moments between storms." },
+    { id: "13:1020", title: "Spider-Man: Brand New Day", poster: "media/spider-man-brand-new-day.jpg", critic: 89, audience: 98,
+      review: "The neighborhood scenes give the action a welcome sense of scale." },
+    { id: "11:2071", title: "Hadestown: The Musical", poster: "media/hadestown.jpg", critic: 97, audience: 99,
+      review: "The camera finds small exchanges between the singers that a theater audience might miss." },
+    { id: "11:2082", title: "Motor City", poster: "media/motor-city.jpg", critic: 62, audience: 66,
+      review: "A restless soundtrack carries the chase through the city." },
+    { id: "13:9007199254740993", title: "Signal Nine", poster: "" },
+    { id: "12:3108", title: "House of the Dragon", poster: "media/house-of-the-dragon.jpg", imdb: 8.3 },
+    { id: "12:3210", title: "Ted Lasso", poster: "media/ted-lasso.jpg", imdb: 8.8 },
+    { id: "12:3220", title: "Lioness", poster: "media/lioness.jpg", imdb: 8.2 },
+    { id: "12:3230", title: "Star Trek: Strange New Worlds", poster: "media/star-trek-strange-new-worlds.jpg", imdb: 8.3 },
+  ];
+  const reportDevices = [
+    ["Family room", "Roku"], ["Living room", "Apple TV"], ["Office", "Chrome"],
+    ["Phone", "iOS"], ["Bedroom", "Android TV"], ["Tablet", "iPadOS"],
+  ];
+  let reportSnapshot;
+  function buildReportSnapshot() {
+    const included = editorFields.find(field => field.name === "IncludedLibraryIds").value;
+    const titles = reportMedia.filter(item => !included.length || included.includes(item.id.split(":")[0]));
+    const base = Date.now();
+    const today = new Date(base).toISOString().slice(0, 10);
+    const midnight = Date.parse(today + "T00:00:00Z");
+    let seed = 1348;
+    const random = n => Math.floor((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) * n / 4294967296);
+    function makePlay(id, start, item, user, duration) {
+      const date = new Date(start);
+      const library = libraries.find(entry => entry.id === item.id.split(":")[0]);
+      const episode = library.mediaType === "show";
+      const [player, platform] = user ? reportDevices[random(reportDevices.length)] : ["Unknown", "Unknown"];
+      return {
+        id, day: date.toISOString().slice(0, 10), hour: date.getUTCHours(), minute: date.getUTCMinutes(), duration,
+        userId: user?.id || "0", user: user?.name || "Unknown", library: library.name,
+        type: episode ? "episode" : "movie", mediaId: item.id, mediaTitle: item.title,
+        title: episode ? item.title + " · S" + (1 + random(2)) + " E" + (1 + random(8)) : item.title,
+        player, platform, stream: ["Direct Play", "Direct Play", "Direct Play", "Direct Play", "Direct Stream", "Transcode"][random(6)],
+      };
+    }
+    const plays = [], sessions = [];
+    for (let offset = 59; titles.length && offset >= 0; offset--) {
+      const start = midnight - offset * 86400000;
+      const weekend = [0, 6].includes(new Date(start).getUTCDay());
+      const count = (weekend ? 13 : 5) + random(10);
+      for (let i = 0; i < count; i++) {
+        const item = titles[random(titles.length)];
+        const seconds = 480 + random(item.id.startsWith("12:") ? 2400 : 6000);
+        const hour = random(3) ? 16 + random(7) : random(24);
+        const at = start + (hour * 60 + random(60)) * 60000;
+        if (at + seconds * 1000 > base) continue;
+        const viewers = item.id === "13:1020" ? 3 : item.id === "11:2071" ? 5 : 8;
+        const viewer = random(22) ? users[Math.floor((random(viewers) + random(viewers)) / 2)] : null;
+        plays.push(makePlay(String(plays.length + 1), at, item, viewer, seconds));
+      }
+    }
+    for (const [index, duration, progress] of [[0, 7200, 7140], [1, 2700, 630]]) {
+      if (!titles.length) break;
+      const item = index ? titles.find(title => title.id.startsWith("12:")) || titles.at(-1) : titles[0];
+      sessions.push({ ...makePlay("live-" + index, base - progress * 1000, item, users[index], duration), progress, state: "playing" });
+    }
+    plays.sort((a, b) => b.day.localeCompare(a.day) || b.hour - a.hour || b.minute - a.minute);
+    return { plays, sessions, today, updatedAt: new Date(base - 60000).toISOString() };
+  }
+
+  function reportResponse(path, method, body) {
+    const empty = { scope: revision, version: "", today: now().slice(0, 10), updatedAt: "", plays: [], unchanged: false };
+    const conflict = () => json({ error: { code: "reports-changed", message: "Reload the sample reports." } }, 409);
+    if (body.scope && body.scope !== revision) return conflict();
+    if (path === "/api/v1/reports/clear" && method === "POST") {
+      reportSnapshot = null;
+      return json(empty);
+    }
+    if (path === "/api/v1/reports/media" && method === "POST") {
+      const ids = new Set(Array.isArray(body.ids) ? body.ids : []);
+      const available = new Set(reportSnapshot?.plays.map(row => row.mediaId));
+      const items = reportMedia.filter(item => ids.has(item.id) && available.has(item.id)).map(({ title, review, ...item }) => ({
+        ...item, reviews: review ? [{ author: "Sample critic", source: "Fictional review", text: review }] : [],
+      }));
+      return json({ items });
+    }
+    const refresh = path === "/api/v1/reports/refresh" && method === "POST";
+    if (!refresh && !(path === "/api/v1/reports" && method === "GET")) {
+      return json({ error: { code: "unsupported", message: "Unknown report request." } }, 404);
+    }
+    const versionOf = snapshot => "demo-" + snapshot.today + "-" + snapshot.plays.length;
+    if (refresh && body.auto && (!reportSnapshot || body.version !== versionOf(reportSnapshot))) return conflict();
+    if (reportSnapshot === undefined || (refresh && !reportSnapshot)) reportSnapshot = buildReportSnapshot();
+    if (!reportSnapshot) return json(empty);
+    const snapshot = reportSnapshot;
+    if (refresh) {
+      snapshot.updatedAt = now();
+      snapshot.sessions = snapshot.sessions.filter(session => {
+        session.progress += 30;
+        if (session.progress < session.duration) return true;
+        const { progress, state, ...play } = session;
+        snapshot.plays.unshift(play);
+        return false;
+      });
+    }
+    const version = versionOf(snapshot);
+    const unchanged = refresh && body.version === version;
+    return json({ scope: revision, version, today: snapshot.today, updatedAt: snapshot.updatedAt, unchanged,
+      ...(!unchanged && { plays: snapshot.plays }), ...(refresh && { liveAvailable: true, sessions: snapshot.sessions }) });
+  }
+
   function previewRecipient(id) {
     const user = users.find((entry) => entry.id === id);
     if (!user || user.archived || user.deleted || user.eligibility === "skipped" || user.legacyRuleExcluded) return null;
@@ -728,6 +837,7 @@
     if (/^\/api\/v1\/config\/secrets\/[^/]+\/reveal$/.test(path) && method === "POST")
       return json({ value: "synthetic-not-a-credential" });
     if (path === "/api/v1/status") return json(status());
+    if (path === "/api/v1/reports" || path.startsWith("/api/v1/reports/")) return reportResponse(path, method, body);
     if (path === "/api/v1/pick/search" && method === "POST") {
       const query = String(body.q || "").trim();
       if (!query) return json({ items: [] });
@@ -785,6 +895,7 @@
         const changed = [...new Set([...changedValues, ...changedSecrets])];
         const plan = postSavePlan(changed, values);
         if (plan.materialChange) {
+          reportSnapshot = null;
           delete discovery.primaryRecipientCount;
           recordBackup(revision);
           recordDiagnostic("configuration", "passed", "config-saved", "Synthetic configuration validation completed.");

@@ -197,6 +197,24 @@ Disabling the feature stops access but does not erase the existing cache.
   requests.
 - Use SMTP STARTTLS and provider-specific application credentials.
 
+## Server Reports
+
+Anyone with Manager access can see viewing activity across the included
+libraries, including viewer names, titles, play times, players and platforms.
+On a shared Windows computer, enable the Manager password in **Settings**
+before opening Reports. Limit access to the private Manager data directory
+and treat any backups of that directory as sensitive.
+
+Manager keeps a rolling 60-day snapshot in `server-reports.json` under its
+private data directory. Current sessions stay in memory. Manager uses the
+saved Tautulli connection and can request metadata from the configured Plex
+server. The browser talks to Manager. Report rows stay out of delivery
+messages and diagnostics.
+
+Use **Clear snapshot** in Reports to remove the local copy. The next refresh
+can repopulate it from Tautulli. Clearing it leaves upstream history and
+independent backups intact.
+
 ## Delivery safeguards
 
 - Keep `TestEmail` under operator control.

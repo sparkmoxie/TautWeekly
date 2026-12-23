@@ -46,6 +46,9 @@ Current capabilities:
   and certificate-validated STARTTLS when enabled, without authentication or
   envelope/message data;
 - authenticated, sandboxed preview listing and viewing;
+- shared [Server Reports](../docs/CONFIGURATION.md#server-reports) with
+  a private rolling 60-day Tautulli snapshot, on-demand refresh, optional
+  30-second updates while visible and separate current sessions;
 - typed, preview-only Windows generation using the packaged renderer, a
   per-run numeric Tautulli user ID, and a private temporary configuration
   snapshot;
@@ -114,11 +117,18 @@ Desktop/Mac package operations. It suppresses Windows tray, sign-in startup,
 Task Scheduler, and installer language. Its host wrapper is the normal source
 of pairing-token retrieval and narrow access recovery.
 
-Page load and passive Dashboard rendering never contact Tautulli, Plex, or
-SMTP. The explicit main-header **Refresh** first reloads local state, then
+The Reports view reads a private snapshot through the Manager API. Selecting
+Reports or using its own **Refresh** control checks Tautulli independently of
+the scheduler. Report filters and sorting run in the browser. **Clear snapshot**
+removes only the local report data. The [privacy guide](../docs/SECURITY.md#server-reports)
+explains who can see it.
+
+Passive Dashboard rendering never contacts Tautulli, Plex, or SMTP.
+The explicit main-header **Refresh** first reloads local state, then
 repeats the same saved-revision, confirmed, LAN-only Tautulli library/user
-discovery when configuration is ready; it never contacts Plex or SMTP and never
-starts newsletter preview work. The dedicated Config discovery control
+discovery when configuration is ready. If Reports is visible, it also refreshes
+the report and can load Plex metadata. It never contacts SMTP or starts
+newsletter preview work. The dedicated Config discovery control
 continues to require its own confirmation and retains setup-preview recovery.
 Discovery accepts the primary Tautulli library and user rosters and falls back
 to the corresponding table-backed rosters when the live PMS-backed commands

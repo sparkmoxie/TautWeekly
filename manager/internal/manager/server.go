@@ -76,6 +76,8 @@ type Server struct {
 	cacheVerificationMu *sync.Mutex
 	diagnostics         *diagnosticStore
 	discovery           *tautulliDiscoveryStore
+	reports             reportStore
+	reportArt           reportArtCache
 	configuration       *configurationStatusStore
 	operations          *operationCoordinator
 	schedule            *scheduleCoordinator
@@ -273,6 +275,7 @@ func New(options Options) (*Server, error) {
 		capabilities:        capabilitiesFor(options),
 		bootstrapToken:      store.bootstrapToken,
 	}
+	server.reports.init(options)
 	server.handler = server.routes()
 	return server, nil
 }
@@ -332,6 +335,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/operations/{id}", s.protected(s.handleGetOperation, false))
 	mux.HandleFunc("POST /api/v1/operations/{id}/cancel", s.protected(s.handleCancelOperation, true))
 	mux.HandleFunc("GET /api/v1/history", s.protected(s.handleOperationHistory, false))
+	mux.HandleFunc("GET /api/v1/reports", s.protected(s.handleReports, false))
+	mux.HandleFunc("POST /api/v1/reports/refresh", s.protected(s.handleReportRefresh, true))
+	mux.HandleFunc("POST /api/v1/reports/clear", s.protected(s.handleReportClear, true))
+	mux.HandleFunc("POST /api/v1/reports/media", s.protected(s.handleReportMedia, true))
+	mux.HandleFunc("GET /api/v1/reports/avatar", s.protected(s.handleReportAvatar, false))
+	mux.HandleFunc("GET /api/v1/reports/poster", s.protected(s.handleReportPoster, false))
 	mux.HandleFunc("GET /api/v1/schedule/operation", s.protected(s.handleScheduleOperation, false))
 	mux.HandleFunc("POST /api/v1/schedule/{action}", s.protected(s.handleScheduleMutation, true))
 	mux.HandleFunc("GET /api/v1/previews", s.protected(s.handlePreviews, false))
@@ -1060,6 +1069,7 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	s.applyPackageConnectionGuidance(&result.Editor)
 	if result.Saved {
 		s.options.taskProbeCache.Invalidate()
+		_ = s.invalidateReports()
 		if !result.PostSave.RunDiscovery {
 			retained, rebaseErr := s.discovery.Rebase(result.PreviousRevision, result.Editor.Revision)
 			result.PostSave.RetainedDiscovery = retained
@@ -1122,6 +1132,7 @@ func (s *Server) handleRestoreConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.options.taskProbeCache.Invalidate()
+	_ = s.invalidateReports()
 	if err := s.configuration.ResetNotRun(result.Editor.Revision); err != nil {
 		s.recordDiagnostic("configuration", "warning", "config-status-write-failed")
 	}

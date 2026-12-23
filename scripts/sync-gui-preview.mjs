@@ -58,6 +58,8 @@ export function generatedPreviewFiles(base = root) {
     [demo + "index.html", html], [demo + "app.js", app],
     [demo + "app.css", read(web + "app.css")],
     [demo + "update-ui.js", read(web + "update-ui.js")],
+    [demo + "reports.js", read(web + "reports.js").replaceAll("/media/", "media/")],
+    [demo + "reports.css", read(web + "reports.css").replaceAll("/media/", "media/")],
     [demo + "mock-api.js", mock],
   ]);
   for (const name of ["watched.png", "watched-desktop.png", "action.gif", "lockinfo.gif", "pending.gif", "trending.gif", "watched.gif", "platform-chrome.png"]) {

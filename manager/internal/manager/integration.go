@@ -322,6 +322,12 @@ func discoverTautulliLibraries(ctx context.Context, client *http.Client, base *u
 }
 
 func discoverTautulliLibrariesForServer(ctx context.Context, client *http.Client, base *url.URL, apiKey, expectedMachine string) ([]DiscoveredLibrary, error) {
+	return discoverScopedLibraries(ctx, client, base, apiKey, expectedMachine, false)
+}
+
+// Music is report-only. Keep newsletter discovery and the pick catalog limited
+// to their supported movie and show sections.
+func discoverScopedLibraries(ctx context.Context, client *http.Client, base *url.URL, apiKey, expectedMachine string, includeMusic bool) ([]DiscoveredLibrary, error) {
 	var live, names []map[string]any
 	liveErr := tautulliCommand(ctx, client, base, apiKey, "get_libraries", &live)
 	namesErr := tautulliCommandWithParams(ctx, client, base, apiKey, "get_library_names", url.Values{"include_archived": {"1"}}, &names)
@@ -415,7 +421,7 @@ func discoverTautulliLibrariesForServer(ctx context.Context, client *http.Client
 			joined = append(joined, row)
 		}
 	}
-	choices := normalizeDiscoveredLibraries(joined)
+	choices := normalizeScopedLibraries(joined, includeMusic)
 	if fallback && len(choices) == 0 {
 		return nil, errIntegrationResponse
 	}
@@ -516,13 +522,13 @@ func libraryFlag(value any) (bool, bool) {
 	return integrationFlag(fmt.Sprint(value))
 }
 
-func normalizeDiscoveredLibraries(values []map[string]any) []DiscoveredLibrary {
+func normalizeScopedLibraries(values []map[string]any, includeMusic bool) []DiscoveredLibrary {
 	result := make([]DiscoveredLibrary, 0, min(len(values), maximumDiscoveryChoices))
 	seen := make(map[string]struct{})
 	for _, value := range values {
 		id := discoveryID(value["section_id"])
 		mediaType := strings.ToLower(sanitizeEvidence(fmt.Sprint(value["section_type"]), 16))
-		if id == "" || mediaType != "movie" && mediaType != "show" {
+		if id == "" || mediaType != "movie" && mediaType != "show" && !(includeMusic && mediaType == "artist") {
 			continue
 		}
 		if _, exists := seen[id]; exists {
