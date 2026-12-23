@@ -23,12 +23,13 @@ const (
 )
 
 type pickCatalog struct {
-	ctx       context.Context
-	client    *http.Client
-	base      *url.URL
-	token     string
-	serverID  string
-	libraries map[string]DiscoveredLibrary
+	ctx            context.Context
+	client         *http.Client
+	base           *url.URL
+	token          string
+	serverID       string
+	libraries      map[string]DiscoveredLibrary
+	includeReviews bool
 }
 
 type pickCandidate struct {
@@ -41,6 +42,7 @@ type pickCandidate struct {
 	Audience   *int     `json:"audience,omitempty"`
 	IMDb       *float64 `json:"imdb,omitempty"`
 	posterPath string
+	reviews    []reportReview
 }
 
 type plexPickID string
@@ -84,14 +86,15 @@ type plexPickMetadata struct {
 	// Plex also emits the exact-case "Guid" list alongside the scalar "guid".
 	// Claim its key to prevent Go's case-insensitive lookup from reading the
 	// list as the item's stable local identity.
-	ProviderGuids       json.RawMessage  `json:"Guid" xml:"-"`
-	Thumb               string           `json:"thumb" xml:"thumb,attr"`
-	Rating              json.Number      `json:"rating" xml:"rating,attr"`
-	AudienceRating      json.Number      `json:"audienceRating" xml:"audienceRating,attr"`
-	RatingImage         string           `json:"ratingImage" xml:"ratingImage,attr"`
-	AudienceRatingImage string           `json:"audienceRatingImage" xml:"audienceRatingImage,attr"`
-	Ratings             []plexPickRating `json:"Rating" xml:"Rating"`
-	Images              []plexPickImage  `json:"Image" xml:"Image"`
+	ProviderGuids       json.RawMessage    `json:"Guid" xml:"-"`
+	Thumb               string             `json:"thumb" xml:"thumb,attr"`
+	Rating              json.Number        `json:"rating" xml:"rating,attr"`
+	AudienceRating      json.Number        `json:"audienceRating" xml:"audienceRating,attr"`
+	RatingImage         string             `json:"ratingImage" xml:"ratingImage,attr"`
+	AudienceRatingImage string             `json:"audienceRatingImage" xml:"audienceRatingImage,attr"`
+	Ratings             []plexPickRating   `json:"Rating" xml:"Rating"`
+	Images              []plexPickImage    `json:"Image" xml:"Image"`
+	Reviews             []plexReportReview `json:"Review" xml:"Review"`
 }
 
 type plexPickContainer struct {
@@ -282,6 +285,9 @@ func (catalog *pickCatalog) candidate(item plexPickMetadata, sectionID string) *
 		pickSelection: selection, Title: title, Year: int(year), Library: library.Name,
 		posterPath: item.posterPath(selection.RatingKey),
 	}
+	if catalog.includeReviews {
+		candidate.reviews = reportReviews(item.Reviews)
+	}
 	candidate.addRating(item.RatingImage, "critic", item.Rating)
 	candidate.addRating(item.AudienceRatingImage, "audience", item.AudienceRating)
 	for _, rating := range item.Ratings {
@@ -343,7 +349,11 @@ func pickPosterPath(ratingKey, thumb string) string {
 }
 
 func (catalog *pickCatalog) metadata(ratingKey string) (plexPickMetadata, string, bool, error) {
-	container, err := catalog.readContainer("library/metadata/"+ratingKey, url.Values{"includeOptionalElements": {"Rating"}})
+	params := url.Values{"includeOptionalElements": {"Rating"}}
+	if catalog.includeReviews {
+		params.Set("includeReviews", "1")
+	}
+	container, err := catalog.readContainer("library/metadata/"+ratingKey, params)
 	if errors.Is(err, errPlexNotFound) {
 		return plexPickMetadata{}, "", false, nil
 	}

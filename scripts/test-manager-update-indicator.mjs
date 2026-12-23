@@ -75,6 +75,13 @@ assert.deepEqual(updateUI.routeFromHash("#settings/updates"), { view: "about", s
 assert.deepEqual(updateUI.routeFromHash("#settings/tailscale-funnel"), { view: "about", section: "tailscale" });
 assert.deepEqual(updateUI.routeFromHash("#settings"), { view: "about", section: "" });
 assert.deepEqual(updateUI.routeFromHash("#configuration"), { view: "configuration", section: "" });
+for (const section of ["", "history", "patterns", "activity"]) {
+  const hash = section ? "#reports/" + section : "#reports";
+  assert.deepEqual(updateUI.routeFromHash(hash), { view: "reports", section });
+  assert.equal(updateUI.hashForRoute("reports", section), hash);
+}
+assert.deepEqual(updateUI.routeFromHash("#reports/unsupported"), { view: "dashboard", section: "" });
+assert.equal(updateUI.hashForRoute("reports", "unsupported"), "#reports");
 assert.deepEqual(updateUI.routeFromHash("#pair=synthetic-token"), { view: "dashboard", section: "" });
 assert.equal(updateUI.hashForRoute("about", "updates"), "#settings/updates");
 assert.equal(updateUI.hashForRoute("about", "tailscale"), "#settings/tailscale-funnel");

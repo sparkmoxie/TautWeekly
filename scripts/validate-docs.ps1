@@ -317,8 +317,10 @@ $guiPreviewApp = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/app.js'))
 $guiPreviewAPI = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/mock-api.js'))
 $guiPreviewRich = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/rich-preview.js'))
 $guiPreviewCSS = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/app.css'))
+$guiPreviewReports = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/reports.js')) +
+    [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/reports.css'))
 $guiPreviewManifest = [IO.File]::ReadAllText((Join-Path $docs 'gui-preview/manifest.webmanifest'))
-$guiPreviewCombined = $guiPreview + $guiPreviewApp + $guiPreviewAPI + $guiPreviewRich + $guiPreviewCSS + $guiPreviewManifest
+$guiPreviewCombined = $guiPreview + $guiPreviewApp + $guiPreviewAPI + $guiPreviewRich + $guiPreviewCSS + $guiPreviewReports + $guiPreviewManifest
 
 foreach ($pattern in @(
     'connect-src ''none''',
@@ -343,6 +345,8 @@ foreach ($pattern in @(
 }
 
 foreach ($pattern in @('id="demo-profile"', 'id="demo-update-scenario"', 'id="demo-release-scenario"',
+    'data-view="reports"', 'src="reports.js"', 'href="reports.css"',
+    '/api/v1/reports/refresh', '/api/v1/reports/media', '/api/v1/reports/clear',
     'supportsStartup', 'remote-access/tailscale', 'const DEMO_VERSION', 'TautWeeklyDemoControls',
     'No services, email, files, credentials, or schedulers are contacted')) {
     if ($guiPreviewCombined -notmatch [regex]::Escape($pattern)) { throw "Current GUI preview capability is missing: $pattern" }

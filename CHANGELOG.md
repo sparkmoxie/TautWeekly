@@ -6,6 +6,13 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-22
+
+### Added
+
+- Explore up to 60 days of Plex activity in Manager's **Server Reports**. Compare users, switch between plays and watch time, and select a day or hour to see the matching history.
+- Check current streams separately from recorded plays. Refresh on demand or turn on 30-second updates while Reports is visible.
+
 ## [0.31.6] - 2026-12-03
 
 ### Fixed

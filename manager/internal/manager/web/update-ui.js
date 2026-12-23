@@ -6,7 +6,7 @@
   root.TautWeeklyUpdateUI = api;
 })(typeof globalThis === "object" ? globalThis : window, () => {
   const hiddenIndicator = Object.freeze({ visible: false, label: "", version: "" });
-  const routedViews = new Set(["dashboard", "configuration", "schedule", "verification", "previews", "about"]);
+  const routedViews = new Set(["dashboard", "reports", "configuration", "schedule", "verification", "previews", "about"]);
 
   function parseVersion(value, stableOnly = false) {
     const normalized = String(value || "").trim().replace(/^v/, "");
@@ -97,6 +97,7 @@
     if (value === "settings/updates" || value === "settings/application-and-package-status") return { view: "about", section: "updates" };
     if (value === "settings/tailscale-funnel") return { view: "about", section: "tailscale" };
     if (value === "settings") return { view: "about", section: "" };
+    if (/^reports\/(activity|patterns|history)$/.test(value)) return { view: "reports", section: value.split("/")[1] };
     if (routedViews.has(value)) return { view: value, section: "" };
     return { view: "dashboard", section: "" };
   }
@@ -105,6 +106,7 @@
     if (view === "about" && section === "updates") return "#settings/updates";
     if (view === "about" && section === "tailscale") return "#settings/tailscale-funnel";
     if (view === "about") return "#settings";
+    if (view === "reports" && ["activity", "patterns", "history"].includes(section)) return "#reports/" + section;
     return routedViews.has(view) ? `#${view}` : "#dashboard";
   }
 

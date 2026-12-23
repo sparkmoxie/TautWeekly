@@ -362,6 +362,7 @@ async function refreshApplicationStatus() {
     await loadAll();
     if (refreshAuthenticationEpoch !== authenticationEpoch || byId("app-shell").hidden) return;
     const refreshes = [];
+    if (window.TautWeeklyReports?.visible()) refreshes.push(window.TautWeeklyReports.refresh());
     if (state.editor?.state === "ready") {
       refreshes.push(runTautulliDiscovery({
         requireConfirmation: false,
@@ -5040,6 +5041,7 @@ function initializePreviewIndexNavigation() {
 
 function selectView(name, options = {}) {
   const section = options.section || "";
+  byId("manager-more")?.close?.();
   if (options.updateHistory !== false) {
     const hash = window.TautWeeklyUpdateUI.hashForRoute(name, section);
     if (window.location.hash !== hash) {
@@ -5058,7 +5060,8 @@ function selectView(name, options = {}) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  window.scrollTo({ top: 0, behavior: "auto" });
+  window.TautWeeklyReports?.navigate(name, section, options.updateHistory !== false);
+  if (name !== "reports" || !section) window.scrollTo({ top: 0, behavior: "auto" });
   if (section === "updates" && name === "about") {
     requestAnimationFrame(() => {
       byId("update-settings-panel").scrollIntoView({ block: "start", behavior: "smooth" });
@@ -5131,6 +5134,7 @@ async function logout() {
 
 function showAuthentication() {
   authenticationEpoch += 1;
+  window.TautWeeklyReports?.reset();
   state.selectedBackupIDs = new Set();
   state.backupDeleteConfirming = false;
   state.backupMutationRunning = false;
@@ -5406,6 +5410,7 @@ byId("access-status-button").addEventListener("click", openAccessSettings);
 byId("update-status-button").addEventListener("click", openUpdateSettings);
 byId("manager-version-badge").addEventListener("click", openUpdateSettings);
 document.querySelectorAll("[data-view]").forEach((button) => button.addEventListener("click", () => selectView(button.dataset.view)));
+window.TautWeeklyReports.setup(request, selectView);
 document.querySelectorAll("[data-open-view]").forEach((button) => button.addEventListener("click", () => selectView(button.dataset.openView)));
 window.addEventListener("popstate", applyLocationRoute);
 window.addEventListener("hashchange", applyLocationRoute);

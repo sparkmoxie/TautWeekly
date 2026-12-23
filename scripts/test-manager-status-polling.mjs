@@ -50,7 +50,7 @@ function deferred() {
 }
 
 function harness({ running = false, statusRequest = () => snapshot(running), operationRequest, scheduleRequest } = {}) {
-  let now = 0, nextTimer = 0;
+  let now = 0, nextTimer = 0, reportResets = 0;
   const timers = new Map(), elements = new Map(), listeners = new Map();
   const requests = [];
   const state = { status: snapshot(running), editor: null, previews: [], operation: running ? { id: "fixture-operation", type: "send-all", state: "running" } : null };
@@ -60,6 +60,7 @@ function harness({ running = false, statusRequest = () => snapshot(running), ope
   };
   const context = {
     state, byId, console,
+    window: { TautWeeklyReports: { reset() { reportResets += 1; } } },
     document: { hidden: false, addEventListener(name, callback) { listeners.set(name, callback); } },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -116,6 +117,7 @@ function harness({ running = false, statusRequest = () => snapshot(running), ope
     visibility(hidden) { context.document.hidden = hidden; listeners.get("visibilitychange")(); },
     resumeSession(status) { byId("app-shell").hidden = false; state.status = status; },
     get authenticated() { return !byId("app-shell").hidden; },
+    get reportResets() { return reportResets; },
     statusRequests() { return requests.filter(({ target }) => target === "/api/v1/status"); },
   };
 }
@@ -253,7 +255,9 @@ assert.match(functionSource("loadAll"), /manageDeliveryStatusPolling\(\);/, "app
   const request = test.fixture.poll();
   await test.fixture.poll();
   assert.equal(test.statusRequests().length, 1);
+  assert.equal(test.reportResets, 0, "ordinary status polling reset Reports");
   test.fixture.expire();
+  assert.equal(test.reportResets, 1, "session expiry must reset private report state");
   const current = snapshot(false);
   current.observedAtUtc = "2031-04-18T16:32:00Z";
   test.resumeSession(current);
@@ -290,6 +294,7 @@ assert.match(functionSource("loadAll"), /manageDeliveryStatusPolling\(\);/, "app
   const test = harness({ statusRequest: () => { throw Object.assign(new Error("expired"), { status: 401 }); } });
   await test.fixture.poll();
   assert.equal(test.authenticated, false);
+  assert.equal(test.reportResets, 1, "a 401 must clear private report state");
   assert.equal(test.timers.size, 0);
 }
 {

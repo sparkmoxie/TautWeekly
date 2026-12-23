@@ -128,6 +128,10 @@ The responsive Manager is the primary workflow on every maintained package:
   rolling backups, and the optional custom newsletter text card—including its
   nine-choice local title GIF selector—without hand-editing JSON. Stored secrets
   remain write-only.
+- **Explore [Server Reports](docs/CONFIGURATION.md#server-reports).** Compare
+  users, spot peak viewing hours and select a day to inspect the matching plays.
+  Manager keeps up to 60 days of activity locally. [Try the interactive
+  example](https://sparkmoxie.github.io/TautWeekly/gui-preview/#reports) with fictional data.
 - **Verify before sending.** Check connections, library and user discovery,
   SMTP, and local previews. Review six newsletter states and send six test
   messages only to TestEmail.

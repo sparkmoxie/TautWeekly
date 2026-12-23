@@ -25,6 +25,18 @@ requests in memory, the content security policy blocks network connections,
 and reload discards all changes. Private-address links do not navigate to a
 service. No host process, file, scheduler, container, email, or account changes.
 
+## Server Reports
+
+[Open Reports](./#reports) to compare viewers over 60 days of fictional
+activity. Choose a day in the graph to inspect the individual plays, or
+select a weekday and hour in Viewing patterns. Change **Plays** to
+**Watch time** to see how the rankings change.
+
+**Refresh** advances simulated sessions. Try it twice to see a finished play
+move into history. **Auto** repeats the check every 30 seconds while the view
+is visible. The demo reuses local artwork and sample scores. Reviews are
+fictional. **Clear snapshot** affects this page only.
+
 ## Newsletter examples
 
 The six lifecycle states retain separate fictional activity scenarios.

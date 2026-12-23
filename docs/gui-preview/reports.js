@@ -1,0 +1,993 @@
+"use strict";
+
+// The module is inert until the authenticated Manager selects Reports.
+window.TautWeeklyReports = (() => {
+  let request, selectView, panel, instance, menu, more, remembered;
+  const visible = () => !!panel && !panel.hidden && !document.getElementById("app-shell").hidden;
+
+  function setup(api, navigateTo) {
+    request = api;
+    selectView = navigateTo;
+    panel = document.getElementById("view-reports");
+    menu = document.getElementById("manager-more");
+    more = document.getElementById("more-nav");
+    const phone = matchMedia("(max-width:550px)");
+    const nav = more.parentElement;
+    const buttons = Array.from(nav.querySelectorAll("[data-view]"));
+    const extra = document.getElementById("extra-nav");
+    const secondary = new Set(["schedule", "verification", "about"]);
+    const arrange = () => {
+      const focused = document.activeElement;
+      const inNav = menu.contains(focused) || nav.contains(focused);
+      if (menu.open) menu.close();
+      for (const button of buttons) {
+        (phone.matches && secondary.has(button.dataset.view) ? extra : nav).append(button);
+      }
+      more.hidden = !phone.matches;
+      nav.append(more);
+      markMore();
+      if (inNav) {
+        const target = nav.contains(focused) && !focused.hidden ? focused :
+          phone.matches ? more : nav.querySelector(".active");
+        target?.focus({ preventScroll: true });
+      }
+    };
+    more.onclick = () => {
+      more.focus({ preventScroll: true });
+      menu.showModal();
+      markMore();
+      (extra.querySelector(".active") || extra.firstElementChild).focus({ preventScroll: true });
+    };
+    menu.addEventListener("close", markMore);
+    menu.addEventListener("click", e => {
+      if (e.target !== menu) return;
+      const box = menu.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) menu.close();
+    });
+    document.getElementById("dismiss-more").onclick = () => menu.close();
+    phone.addEventListener("change", arrange);
+    arrange();
+    document.addEventListener("visibilitychange", () => instance?.visibility());
+    window.addEventListener("pagehide", reset);
+    window.addEventListener("pageshow", e => {
+      if (e.persisted && visible()) navigate("reports", "", false);
+    });
+  }
+
+  function markMore() {
+    if (!more) return;
+    const selected = menu.querySelector('[aria-current="page"] strong');
+    more.classList.toggle("active", !!selected || menu.open);
+    more.setAttribute("aria-expanded", String(menu.open));
+    more.setAttribute("aria-label", selected ? "More, current page " + selected.textContent : "More");
+  }
+
+  function reset() {
+    if (menu?.open) menu.close();
+    instance?.dispose();
+    instance = null;
+    remembered = null;
+  }
+
+  function navigate(view, section, explicit) {
+    markMore();
+    if (view !== "reports") {
+      if (instance) remembered = instance.remember();
+      instance?.dispose();
+      instance = null;
+      return;
+    }
+    if (!instance) {
+      const root = panel.shadowRoot || panel.attachShadow({ mode: "open" });
+      root.replaceChildren(document.getElementById("report-template").content.cloneNode(true));
+      instance = mount(root, request, remembered);
+      instance.open(section, explicit);
+      remembered = null;
+    } else {
+      instance.jump(section);
+      if (explicit && !section) instance.check();
+    }
+  }
+
+  function mount(root, request, saved) {
+    const $ = id => root.getElementById(id);
+    const $$ = selector => Array.from(root.querySelectorAll(selector));
+    const num = value => value.toLocaleString("en-US");
+    const signal = new AbortController();
+    const alive = () => !signal.signal.aborted && visible();
+    const endpoint = "/api/v1/reports";
+    const post = (name, body) => request(endpoint + "/" + name, {
+      method: "POST", signal: signal.signal, body: JSON.stringify(body)
+    });
+    let version = "", scope = "", today = 0, updated = 0, canEnrich = false;
+    let users = [], data = [], sessions = [], liveAvailable = false, playingDetail;
+    const artwork = new Map();
+    const badges = Object.fromEntries(["imdb", "rt_ripe", "rt_rotten", "rt_upright", "rt_spilled"]
+      .map(name => [name, "media/" + name + ".png"]));
+    const report = $("reports");
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const reveal = el => el.scrollIntoView({ behavior: motion.matches ? "instant" : "smooth", block: "start" });
+
+    // CSSOM keeps chart geometry and palette colors compatible with style-src 'self'.
+    function paintStyles() {
+      for (const el of $$("[data-visual]")) {
+        for (const part of el.dataset.visual.split(";")) {
+          const i = part.indexOf(":");
+          if (i < 0) continue;
+          const key = part.slice(0, i);
+          if (["--c","--t","--u","--delay","width","color","animation","animation-delay","grid-column","stroke-dasharray"].includes(key)) {
+            el.style.setProperty(key, part.slice(i + 1));
+          }
+        }
+        el.removeAttribute("data-visual");
+      }
+    }
+    function avatar(i) {
+      const [, initials, color, id] = users[i];
+      const fallback = id === "0" ? fallbackIcon : esc(initials);
+      const path = `${endpoint}/avatar?id=${encodeURIComponent(id)}&version=${encodeURIComponent(version)}`;
+      const img = id !== "0" && canEnrich && !window.TautWeeklyPreviewDemo && !failedPhotos.has(id)
+        ? `<img loading="lazy" decoding="async" alt="" class="portrait" referrerpolicy="no-referrer" src="${esc(path)}">` : "";
+      return `<span class="avatar" data-profile="${esc(id)}" aria-hidden="true" data-visual="--u:${color}"><span class="placeholder">${fallback}</span>${img}</span>`;
+    }
+    const failedPhotos = new Set();
+    root.addEventListener("error", e => {
+      const img = e.target;
+      if (img.matches?.("img.portrait")) failedPhotos.add(img.parentElement.dataset.profile);
+      if (img.matches?.("img.portrait,img.art")) img.remove();
+    }, { capture:true, signal:signal.signal });
+
+    function isKnown(i) { return users[i]?.[3] !== "0"; }
+    const safeInt = (n, max) => Math.max(0, Math.min(Number.isSafeInteger(n) ? n : 0, max));
+    const dayMillis = 86400000;
+    const colors = ["#f8b83e","#73b4ff","#58d9ac","#ba9cfd","#ff917e","#9ed5ff","#e4a5db","#a2d47b"];
+    function buildRows(rows, active) {
+      const ids = new Map(users.map((u,i) => [u[3], i]));
+      const output = [];
+      for (const item of rows || []) {
+        const d = active ? 59 : 59 + (Date.parse(item.day) - today) / dayMillis;
+        if (!Number.isInteger(d) || d < 0 || d > 59) continue;
+        const uid = String(item.userId || "0");
+        const name = uid === "0" ? "Unknown" : item.user || "Unnamed user";
+        if (!ids.has(uid)) {
+          const initials = name.split(/\s+/).slice(0,2).map(w => Array.from(w)[0]).join("").toUpperCase();
+          ids.set(uid, users.length);
+          users.push([name, initials, uid === "0" ? grey : colors[users.length % colors.length], uid]);
+        }
+        const mediaId = String(item.mediaId || "");
+        const m = ["movie","episode","track"].indexOf(item.type);
+        if (m < 0) continue;
+        if (mediaId && m !== 2 && !artwork.has(mediaId)) {
+          artwork.set(mediaId, {id: mediaId, title:item.mediaTitle || item.title, kind:m, scores:[]});
+        }
+        const hr=safeInt(item.hour,23),min=safeInt(item.minute,59);
+        const type = streams.indexOf(item.stream);
+        output.push({
+          d, hr, min, at:d*1440+hr*60+min, u:ids.get(uid), m, mediaId, eventId:String(item.id),
+          title:item.title || "Untitled", lib:item.library || "Unknown", s:type < 0 ? 3 : type,
+          player:item.player || "Unknown", platform:item.platform || "Unknown", sec:safeInt(item.duration, 31536000),
+          progress:safeInt(item.progress,31536000), paused:item.state==="paused"
+        });
+      }
+      return output;
+    }
+    const paths={
+      users:'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M16 4a3.5 3.5 0 0 1 0 6.7M22 21v-2a4 4 0 0 0-3-3.8',
+      database:'M4 5c0-4.5 16-4.5 16 0s-16 4.5-16 0v14c0 4.5 16 4.5 16 0V5M4 12c0 4.5 16 4.5 16 0', library:'M4 4v16M9 4v16M14 5l5-1 3 15-5 1z',down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',left:'m15 6-6 6 6 6',right:'m9 6 6 6-6 6',arrow:'M4 12h16m-6-6 6 6-6 6',
+      play:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M10 8l6 4-6 4Z', clock:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M12 6v6l4 2', bolt:'M13.5 2 4 14h7l-.5 8L20 10h-7z',lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M7 10V7a5 5 0 0 1 10 0v3M12 14v3',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0m-2 6 5 5',close:'M6 6l12 12M6 18 18 6',chart:'M3 3v18h18M7 16v-5m5 5V5m5 11V8',grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',history:'M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2'
+    };
+    const icon=k=>`<svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
+    $$('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));
+    const gold='#f8b83e',blue='#73b4ff',mint='#58d9ac',purple='#ba9cfd',coral='#ff917e',grey='#acb3ba';
+    const fallbackIcon='<svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></svg>';
+    function decorateSeries(s){return state.group==='users'&&s.i>=0?avatar(s.i):`<i data-visual="color:${s.color}"></i>`}
+
+    const streams=['Direct Play','Direct Stream','Transcode','Unknown'],streamColors=[mint,blue,coral,grey],media=['Movies','TV','Music'],mediaColors=[gold,blue,mint];
+    const labels=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],times=['12 AM','4 AM','8 AM','12 PM','4 PM','8 PM'];
+    const date=d=>new Date(today+(d-59)*dayMillis),fmt=(d,full=false)=>date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',...(full?{year:'numeric'}:{}),timeZone:'UTC'}),weekday=d=>(date(d).getUTCDay()+6)%7;
+    const hour=h=>(h%12||12)+(h<12?' AM':' PM'),stamp=r=>`${r.hr%12||12}:${('0'+r.min).slice(-2)} ${r.hr<12?'AM':'PM'}`;
+    const total=arr=>arr.reduce((sum,r)=>sum+r.sec,0),duration=sec=>{const n=Math.round(sec/60);return n>=60?`${Math.floor(n/60)}h${n%60?' '+n%60+'m':''}`:`${n}m`};
+    const by=(a,f)=>Array.from(new Set(a.map(f))),arr=(n,f)=>Array.from({length:n},(_,i)=>f(i)),person=i=>`${avatar(i)}<span class="name">${esc(users[i][0])}</span>`;
+    const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+    const state={period:30,users:[],group:'media',metric:'plays',lib:'',mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',sort:'at',dir:-1,page:0};
+    let current=[],daily=[],series=[],shown=[],bounds,hover=null,active=0,heatCursor=19,chartResize,resizeFrame;
+    const unit=()=>state.metric==='plays'?'Plays':'Watch time',value=rows=>state.metric==='plays'?rows.length:total(rows)/3600,pretty=rows=>state.metric==='plays'?num(rows.length):duration(total(rows)),filtered=r=>(!state.users.length||state.users.includes(r.u))&&(!state.lib||state.lib===r.lib);
+    function groupActivity(rows){
+     const all=new Map();
+     for(const r of rows){
+      if(r.m!==0&&r.m!==1)continue;
+      const item=artwork.get(r.mediaId);
+      if(!item)continue;
+      if(!all.has(item.id))all.set(item.id,{item,m:r.m,n:0,people:new Set(),sec:0,recent:0});
+      const a=all.get(item.id);a.n++;a.sec+=r.sec;a.recent=Math.max(a.recent,r.at);
+      if(users[r.u][3]!=='0')a.people.add(r.u);
+     }
+     const group=Array.from(all.values()),movies=group.filter(a=>a.m===0);
+     const metric=state.metric==='time'?'sec':'n';
+     const watched=(a,b)=>b[metric]-a[metric]||b.recent-a.recent||a.item.title.localeCompare(b.item.title);
+     const popular=(a,b)=>b.people.size-a.people.size||watched(a,b);
+     return [movies.slice().sort(watched),movies.filter(a=>a.people.size).sort(popular),group.filter(a=>a.m===1).sort(watched)];
+    }
+
+
+    function scoreBadges(item){
+     const [critic,popcorn]=item.scores;
+     const mark=(key,text,name)=>`<span class="rating" title="${name} · ${text}" aria-label="${name} ${text}"><img alt="" src="${badges[key]}">${text}</span>`;
+     if(item.kind===1)return Number.isFinite(critic)?`<span class="scores tvScore">${mark('imdb',critic.toFixed(1),'IMDb series rating out of 10')}</span>`:'';
+     if(!Number.isFinite(critic)&&!Number.isFinite(popcorn))return "";
+     return `<span class="scores">${Number.isFinite(critic)?mark(critic>=60?'rt_ripe':'rt_rotten',critic+'%','Rotten Tomatoes critics'):''}${Number.isFinite(popcorn)?mark(popcorn>=60?'rt_upright':'rt_spilled',popcorn+'%','Rotten Tomatoes audience'):''}</span>`;
+    }
+
+    function poster(item) {
+      if (!item) return "";
+      const image = item.image ? `<img loading="lazy" alt="" class="art" decoding="async" src="${esc(item.image)}">` : "";
+      return `<span class="cover">${icon(item.kind?'grid':'play')}${image}</span>`;
+    }
+    let chosenPanel=0;
+    const labelsByPanel=['Most watched movies','Most popular movies','Most watched TV shows'],tabNames=['Movies','Popular','TV shows'];
+    function topRow(row,k,index){
+     const {item,people,n,sec}=row,pop=k===1;
+     const amount=pop?people.size:state.metric==='time'?duration(sec):n;
+     const viewers=Array.from(people).sort((a,b)=>a-b);
+     const names=viewers.map(i=>users[i][0]).join(', ');
+     const explanation=pop?`${amount} distinct users · ${names}`:state.metric==='time'?`${amount} watched`:`${n} plays`;
+     const audience=pop?`<span class="fanstack" aria-hidden="true">${viewers.slice(0,5).map(avatar).join('')}</span>`:'';
+     return `<button class="leader" data-media="${esc(item.id)}" data-list="${k}" data-visual="--delay:${30*index}ms" title="${esc(item.title)} · ${esc(explanation)}&#10;View play history">
+     <span class="ranknum">${index+1}</span>${poster(item)}
+     <span class="filmText"><span class="filmName">${esc(item.title)}</span>${scoreBadges(item)}</span>
+     <span class="leaderCount">${audience}<b>${amount}</b></span></button>`;
+    }
+    function selectPanel(k){
+     chosenPanel=k;
+     $$('#titlesMenu button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pane)===k)));
+     $$('#leaders .leaderPanel').forEach(p=>p.classList.toggle('chosen',Number(p.dataset.pane)===k));
+    }
+    function topLists(){
+     const groups=groupActivity(current);
+     const visible=[0,1,2].filter(k=>groups[k].length || k===1&&groups[0].length);
+     const node=$('leaderSection');node.hidden=!visible.length;node.dataset.count=visible.length;
+     if(!visible.length){$('leaders').replaceChildren();$('titlesMenu').replaceChildren();return}
+     if(!visible.includes(chosenPanel))chosenPanel=visible[0];
+     $('titlesMenu').innerHTML=visible.map(k=>`<button data-pane="${k}" aria-controls="leader${k}">${tabNames[k]}</button>`).join('');
+     $('leaders').innerHTML=visible.map(k=>{
+       const title=labelsByPanel[k],rows=groups[k].slice(0,5),caption=k===1?'Users':state.metric==='time'?'Time':'Plays';
+       const none=k===1?'No identified viewers in this selection.':'No matching plays in this selection.';
+       return `<section id="leader${k}" data-pane="${k}" class="panel leaderPanel" aria-labelledby="leadHeading${k}">
+       <div class="row spread leadHead"><h2 id="leadHeading${k}">${title}</h2><span class="unit">${caption}</span></div>
+       <div class="leaderRows">${rows.map((row,i)=>topRow(row,k,i)).join('')||`<div class="empty">${none}</div>`}</div></section>`;
+     }).join('');
+     selectPanel(chosenPanel);
+    }
+    function openMedia(id,kind){
+     clearHistory();state.mediaId=id;state.knownOnly=kind===1;
+     historyTable();$('history').focus({preventScroll:true});reveal($('history'));
+    }
+    $('titlesMenu').onclick=e=>{const b=e.target.closest('button[data-pane]');if(b){selectPanel(Number(b.dataset.pane));requestArt()}};
+    $('leaders').onclick=e=>{const b=e.target.closest('button[data-media]');if(b)openMedia(b.dataset.media,Number(b.dataset.list))};
+
+
+    function line(v,x,y){
+     const p=v.map((a,i)=>[+x(i).toFixed(2),+y(a).toFixed(2)]);let path='M'+p[0];
+     const slope=i=>{const a=p[i][1]-(p[i-1]||p[i])[1],b=(p[i+1]||p[i])[1]-p[i][1];return a*b<=0?0:2*a*b/(a+b)};
+     for(let i=1;i<p.length;i++){
+      const [a,b]=p[i-1],[c,d]=p[i],k=(c-a)/3;
+      path+=` C${+(a+k).toFixed(2)},${+(b+slope(i-1)/3).toFixed(2)} ${+(c-k).toFixed(2)},${+(d-slope(i)/3).toFixed(2)} ${c},${d}`;
+     }
+     return path;
+    }
+    const gradient=(id,c,a)=>`<linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="${c}" stop-opacity="${a}"/><stop offset="1" stop-color="${c}" stop-opacity="0.01"/></linearGradient>`;
+    function metrics(){
+     const daysWithUsers=by(current.filter(r=>isKnown(r.u)),r=>r.d).length;
+     const direct=current.filter(r=>r.s===0).length;
+     const prev=data.filter(r=>r.d>=60-2*state.period&&r.d<60-state.period&&filtered(r));
+     const stats=[['Total plays','play',gold,r=>r.length,num],['Watch time','clock',blue,total,duration],['Active users','users',purple,r=>by(r.filter(x=>isKnown(x.u)),x=>x.u).length,num],['Direct Play','bolt',mint,r=>r.length?r.filter(x=>!x.s).length/r.length*100:0,n=>current.length?n.toFixed(1)+'%':'—']];
+     $('metrics').innerHTML=stats.map(([name,ic,c,calc,show],i)=>{
+       const v=calc(current),old=calc(prev),diff=i===3?v-old:old?(v/old-1)*100:0,change=Math.round(diff*10)/10,
+       secondary=[`${(v/state.period).toFixed(1)} plays per day`,`${duration(v/state.period)} per day`,`${daysWithUsers} ${daysWithUsers===1?"day":"days"} with users`,`${direct} direct ${direct===1?"play":"plays"}`][i],
+       sub=state.period>30||!old||!current.length?secondary:i===2?`${v===old?'Same as':Math.abs(v-old)+(v>old?' more than':' fewer than')} prior ${state.period} days`:`<span class="delta ${change<0?'neg':''}">${change>0?'↑ ':change<0?'↓ ':''}${Math.abs(change)}${i===3?' pp':'%'}</span>vs prior ${state.period} days`,
+       values=daily.map(calc),
+       lo=Math.min(...values),hi=Math.max(...values),path=line(values,x=>x*96/(values.length-1)+2,y=>hi===lo?20:32-(y-lo)*28/(hi-lo));
+       return `<article class="stat" data-visual="--c:${c}"><div class="row">${icon(ic)}${name}</div><strong data-amount="${v}">${show(v)}</strong><small>${sub}</small><svg aria-hidden="true" class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">${gradient('sp'+i,c,'.26')}<path fill="url(#sp${i})" d="${path} L98,40 H2Z"/><path d="${path}" pathLength="1" fill="none" stroke="${c}" stroke-width="1.8" stroke-dasharray="1" data-visual="animation:draw .6s ease-out both" vector-effect="non-scaling-stroke"/></svg></article>`;
+     }).join('');
+    }
+
+    function groupSeries() {
+      const g=state.group;
+      const collection=new Map();
+      for (const row of current) {
+        const i=g==='media'?row.m:g==='stream'?row.s:g==='users'?row.u:0;
+        if (!collection.has(i)) {
+          const name=g==='media'?media[i]:g==='stream'?streams[i]:g==='users'?users[i][0]:'All plays';
+          const color=g==='stream'?streamColors[i]:g==='users'?users[i][2]:mediaColors[i];
+          collection.set(i,{name,color,i,rows:[],buckets:arr(state.period,()=>[])});
+        }
+        const s=collection.get(i);
+        s.rows.push(row);
+        s.buckets[row.d-60+state.period].push(row);
+      }
+      series=Array.from(collection.values()).sort((a,b)=>a.i-b.i);
+      // Bound the number of SVGs on large servers without losing any activity.
+      if (g==='users' && series.length>8) {
+        series.sort((a,b)=>value(b.rows)-value(a.rows));
+        const others=series.splice(7);
+        const buckets=arr(state.period,i=>others.flatMap(s=>s.buckets[i]));
+        series.push({name:'Other users',i:-1,color:grey,buckets,rows:buckets.flat()});
+      }
+      $('legend').innerHTML=series.map(s=>`<span class="leg">${decorateSeries(s)}${esc(s.name)}</span>`).join('');
+    }
+
+
+    function chart(animate=true){
+     const plot=$('plot'),w=plot.clientWidth,h=plot.clientHeight;
+     if(!w||!h)return;
+     const max=Math.max(1,...series.flatMap(s=>s.buckets.map(value))),inc=[.25,.5,1,2,3,4,5,6,8,10,12,15,20,25,30,40,50,100,200,500,1000].find(v=>(state.metric==='time'||v>=1)&&v*4>=max)||Math.ceil(max/4);
+     const left=state.metric==='time'?41:23,right=18,top=15,bottom=h-29;
+     const x=i=>left+(w-left-right)*i/(state.period-1),y=n=>bottom-(bottom-top)*n/(inc*4);
+     bounds={left,right,w,h,x,y,top,bottom};hover=null;active=state.period-1;
+     const marks=Math.min(state.period,Math.max(3,Math.floor(w/72)));
+     const grid=arr(5,i=>`<line x1="${left}" y1="${y(i*inc)}" x2="${w-right}" y2="${y(i*inc)}" class="grid"/><text class="axis" x="${left-9}" y="${y(i*inc)+4}" text-anchor="end">${+(i*inc).toFixed(2)}${state.metric==='time'?'h':''}</text>`).join('')+arr(marks,k=>{const i=Math.round(k*(state.period-1)/(marks-1));return `<text class="axis" x="${x(i)}" y="${h-5}" text-anchor="${k===0?'start':k===marks-1?'end':'middle'}">${fmt(60-state.period+i)}</text>`}).join('');
+     let shapes='',strokes='';
+     series.forEach((s,k)=>{
+        const d=line(s.buckets.map(value),x,y),end=x(state.period-1),color=s.color;
+        shapes+=gradient('fill'+k,color,series.length>3?.105:.225)+`<path data-curve="area${s.i}" d="${d} L${end},${bottom} H${left}Z" fill="url(#fill${k})" data-visual="${animate?'animation:fade .58s ease both':''}"/>`;
+        strokes+=`<path data-curve="line${s.i}" class="trace" pathLength="1" stroke="${color}" d="${d}" data-visual="${animate?`stroke-dasharray:1;animation:draw .72s cubic-bezier(.22,.7,.16,1) ${k*.055}s both`:''}"/>`;
+        strokes+=`<circle data-curve="point${s.i}" cx="${end}" cy="${y(value(s.buckets.at(-1)))}" r="3.4" stroke="#151717" stroke-width="1.5" fill="${color}"/>`;
+     });
+     plot.innerHTML=`<svg class="plot" aria-hidden="true">${grid}${shapes}${strokes}<g class="hair" id="hair"></g></svg><div class="tip" id="tip" hidden></div>`+(series.length?'':'<div class="noPlot">No plays for these filters</div>');
+     plot.setAttribute('aria-valuemax',state.period);plot.setAttribute('aria-valuenow',active+1);plot.setAttribute('aria-valuetext',activityText(active));
+    }
+    function activityText(i){return fmt(60-state.period+i)+', '+daily[i].length+' plays, '+duration(total(daily[i]))}
+    function atPointer(e){
+     const {w,left,right}=bounds;
+     return Math.max(0,Math.min(state.period-1,Math.round((e.clientX-$('plot').getBoundingClientRect().left-left)/(w-left-right)*(state.period-1))));
+    }
+    function inspect(i){
+     if(i===hover||!bounds)return;
+     active=i;hover=i;
+     const {x,y,top,bottom,w}=bounds,X=x(i),tip=$('tip');
+     $('plot').setAttribute('aria-valuenow',i+1);$('plot').setAttribute('aria-valuetext',activityText(i));
+     $('hair').innerHTML=`<line x1="${X}" x2="${X}" y1="${top}" y2="${bottom}" stroke="#939897" stroke-dasharray="4 3"/>`+series.map(s=>`<circle cx="${X}" cy="${y(value(s.buckets[i]))}" r="4.25" fill="${s.color}" stroke="#101111" stroke-width="2"/>`).join('');
+     tip.innerHTML=`<b>${labels[weekday(60-state.period+i)]}, ${fmt(60-state.period+i)}</b>`+series.map(s=>`<div class="row spread"><span class="row">${decorateSeries(s)}${esc(s.name)}</span><b>${pretty(s.buckets[i])}</b></div>`).join('')+`<div class="row spread">Total <b>${pretty(daily[i])}</b></div>`;
+     paintStyles();tip.hidden=false;tip.style.top='5px';tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,X+tip.offsetWidth+16<w?X+13:X-tip.offsetWidth-13))+'px';
+    }
+    function clearTip(){hover=null;if($('hair')){$('hair').replaceChildren();$('tip').hidden=true}}
+    $('plot').onpointermove=e=>{if(e.pointerType!=='touch')inspect(atPointer(e))};
+    $('plot').onpointerleave=clearTip;$('plot').onblur=clearTip;
+    $('plot').onfocus=()=>{if($('plot').matches(':focus-visible'))inspect(active)};
+    $('plot').onkeydown=e=>{
+     const k=e.key;if(k==='Enter'||k===' '){e.preventDefault();drill(60-state.period+active,null);return}
+     if(k==='Escape'){clearTip();return}
+     if(!['Home','End','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(k))return;
+     e.preventDefault();inspect(k==='Home'?0:k==='End'?state.period-1:Math.min(state.period-1,Math.max(0,active+(['ArrowLeft','ArrowDown'].includes(k)?-1:1))));
+    };
+    $('plot').onclick=e=>drill(60-state.period+atPointer(e),null);
+    function titleRanking(){
+      const groups=new Map();
+      for(const r of current){if(!groups.has(r.title))groups.set(r.title,[]);groups.get(r.title).push(r)}
+      const titles=Array.from(groups,([title,rows])=>({title,rows})).sort((a,b)=>value(b.rows)-value(a.rows));
+      $('rankTitle').textContent='Top titles';$('rankUnit').textContent=unit();
+      $('ranking').innerHTML=titles.slice(0,5).map(({title,rows},j)=>`<button class="rank" data-title="${esc(title)}" data-visual="--u:${users[state.users[0]][2]}"><span class="titleRank">${j+1}</span><span class="rail"><span class="row spread"><span class="name">${esc(title)}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${value(rows)*100/(value(titles[0].rows)||1)}%;animation-delay:${.055*j}s"></span></span></span></button>`).join('')||'<div class="empty">No matching titles.</div>';
+      $('unknown').textContent=titles.length+' distinct title'+(titles.length===1?'':'s');
+    }
+    function ranking(){
+     if(state.users.length===1)return titleRanking();
+     const buckets = new Map();
+     for (const row of current) {
+       if (!isKnown(row.u)) continue;
+       if (!buckets.has(row.u)) buckets.set(row.u, []);
+       buckets.get(row.u).push(row);
+     }
+     const sorted = Array.from(buckets, ([i,rows]) => ({u:users[i],i,rows}))
+       .sort((a,b)=>value(b.rows)-value(a.rows)).slice(0,5);
+     $('rankTitle').textContent=state.users.length?'Selected users':'Top users';$('rankUnit').textContent=unit();
+     $('ranking').innerHTML=sorted.map(({u,i,rows},j)=>`<button class="rank" data-user="${i}" aria-label="Filter by ${esc(u[0])}, ${pretty(rows)} ${unit()}" data-visual="--u:${u[2]}">${avatar(i)}<span class="rail"><span class="row spread"><span class="name">${esc(u[0])}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${value(rows)*100/(value(sorted[0].rows)||1)}%;animation-delay:${.055*j}s"></span></span></span></button>`).join('')||'<div class="empty">No named users in this selection.</div>';
+     const unknown=current.filter(r=>!isKnown(r.u));$('unknown').textContent=unknown.length?`${pretty(unknown)} ${state.metric==='plays'?(unknown.length===1?'unidentified play':'unidentified plays'):'unidentified'}`:`${buckets.size} named ${buckets.size===1?"user":"users"}`;
+    }
+    const shades=['#252727','#4d3a17','#81591a','#af771a','#e69e24','#ffd26a'];
+    $('steps').innerHTML=shades.map(c=>`<span class="step" data-visual="--t:${c}"></span>`).join('');
+    function heat(){
+     const buckets=arr(168,()=>[]);
+     current.forEach(r=>buckets[weekday(r.d)*24+r.hr].push(r));
+     const v=buckets.map(value),max=Math.max(...v),peak=v.indexOf(max);
+     let cells='';
+     const cap=i=>`${labels[Math.floor(i/24)]} · ${hour(i%24)} · ${state.metric==='time'?pretty(buckets[i]):buckets[i].length+(buckets[i].length===1?' play':' plays')}`;
+     for(let i=0;i<168;i++){
+      if(i%24===0)cells+=`<span class="day">${labels[i/24]}</span>`;
+      const color=shades[v[i]===0?0:Math.ceil(Math.sqrt(v[i]/max)*5)];
+      cells+=`<button class="box" tabindex="${i===heatCursor?0:-1}" data-slot="${i}" data-visual="--t:${color};animation-delay:${(i%24)*.012}s" aria-label="${cap(i)}" title="${cap(i)}"></button>`;
+     }
+     $('heatmap').innerHTML=cells+'<span></span>'+times.map(t=>`<span class="hr" data-visual="grid-column:span 4">${t}</span>`).join('');
+     const label=max?'Peak hour · '+cap(peak):'No plays in this selection';
+     $('heatHint').textContent=label;
+     $('heatmap').onpointerover=e=>{if(e.target.dataset.slot)$('heatHint').textContent=cap(+e.target.dataset.slot)};
+     $('heatmap').onpointerleave=()=>{$('heatHint').textContent=label};
+     $('heatmap').onfocusin=e=>{if(e.target.dataset.slot){$('heatHint').textContent=cap(+e.target.dataset.slot);heatCursor=+e.target.dataset.slot}};
+    }
+    $('heatmap').onkeydown=e=>{
+     const delta={ArrowUp:-24,ArrowDown:24,ArrowLeft:-1,ArrowRight:1}[e.key];if(!delta)return;
+     e.preventDefault();const next=Math.max(0,Math.min(167,heatCursor+delta));
+     $('heatmap').querySelector('[tabindex="0"]').tabIndex=-1;
+     const b=$('heatmap').querySelector(`[data-slot="${next}"]`);b.tabIndex=0;b.focus();
+    };
+    $('heatmap').onclick=e=>{if(e.target.dataset.slot)drill(null,+e.target.dataset.slot)};
+    function donut(){
+     let arc='',offset=0,split='';const all=value(current);
+     streams.forEach((name,i)=>{
+       const rows=current.filter(r=>r.s===i),portion=all?value(rows)/all:0,col=streamColors[i];
+       if(portion)arc+=`<circle data-curve="ring${i}" class="ring" pathLength="100" cx="75" cy="75" r="61" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${Math.max(portion*100-(portion===1?0:.8),.2)} 100" stroke-dashoffset="${-offset}" transform="rotate(-90 75 75)" />`;
+       split+=`<button class="split" data-stream="${i}" title="Show ${name} history · ${pretty(rows)}"><span><i data-visual="color:${col}"></i>${name}</span><b>${all?(portion*100).toFixed(1)+'%':'—'}</b></button>`;offset+=portion*100;
+     });
+     $('streamUnit').textContent=unit();
+     $('wheel').innerHTML=`<svg viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="61" fill="none" stroke="#282a2a" stroke-width="14"/>${arc}<text x="75" y="76" fill="#f6f4ef" text-anchor="middle" font-size="${state.metric==='time'?18:26}" font-weight="700">${pretty(current)}</text><text x="75" y="95" fill="#b3b4b1" text-anchor="middle" font-size="12">${unit()}</text></svg>`;
+     if(!motion.matches&&!$('reports').classList.contains('synced')&&$('wheel').animate)$$('.ring').forEach((ring,i)=>{
+       const full=ring.getAttribute('stroke-dasharray');ring.animate([{strokeDasharray:'0 100'},{strokeDasharray:full}],{duration:540,delay:80*i,fill:'both',easing:'cubic-bezier(.2,.72,.3,1)'});
+     });
+     $('splits').innerHTML=split;$('streamHint').textContent='Select a stream type for play history';
+    }
+
+
+    const columns={u:'User',title:'Title',lib:'Library',player:'Player',platform:'Platform',s:'Stream',sec:'Duration',at:'Played'},pageSize=8;
+    const sortBy=(r,k)=>k==='u'?users[r.u][0]:k==='s'?streams[r.s]:k==='platform'?r.platform:k==='lib'?r.lib:r[k];
+    $('sort').innerHTML=Object.entries(columns).map(([id,label])=>`<option value="${id}">${label}</option>`).join('');
+    function tag(name,action,userIndex){return `<button class="chip" data-clear="${action}" aria-label="Remove ${esc(name)} filter">${userIndex===undefined?'':avatar(userIndex)}${esc(name)}${icon('close')}</button>`}
+    function historyTable(){
+     const {day,slot,query,stream,sort,dir}=state;
+     $('th').innerHTML='<tr>'+Object.entries(columns).map(([key,label])=>`<th scope="col" ${sort===key?`aria-sort="${dir>0?'ascending':'descending'}"`:''}><button data-sort="${key}">${label}<span aria-hidden="true">${sort===key?(dir===1?'↑':'↓'):'↕'}</span></button></th>`).join('')+'</tr>';
+     $('sort').value=sort;$('reverse').textContent=dir===1?'Ascending ↑':'Descending ↓';
+     const filter=query.trim().toLowerCase();
+     shown=current.filter(r=>(!state.mediaId||r.mediaId===state.mediaId)&&(!state.knownOnly||users[r.u][3]!=='0')&&(day===null||r.d===day)&&(slot===null||weekday(r.d)*24+r.hr===slot)&&(!stream||streams[r.s]===stream)&&(!filter||[r.title,users[r.u][0],r.lib,r.player,r.platform,streams[r.s],fmt(r.d)].join(' ').toLowerCase().includes(filter))).sort((a,b)=>{
+       const x=sortBy(a,sort),y=sortBy(b,sort);return dir*(typeof x==='string'?x.localeCompare(y,'en',{numeric:true}):x-y)||b.at-a.at;
+     });
+     const n=shown.length, pages=Math.max(1,Math.ceil(n/pageSize));
+     state.page=Math.min(pages-1,Math.max(0,state.page));
+     const start=state.page*pageSize;
+     $('count').textContent=num(n);
+     $('drill').hidden=!state.mediaId&&day===null&&slot===null&&!stream&&!filter;
+     $('drill').innerHTML=(state.mediaId?tag((artwork.get(state.mediaId)?.title || 'Selected title')+(state.knownOnly?' · Identified viewers':''),'media'):'')+(day!==null?tag(fmt(day,true),'day'):'')+(slot!==null?tag(labels[Math.floor(slot/24)]+' · '+hour(slot%24),'slot'):'')+(stream?tag(stream,'stream'):'')+'<button class="link" data-clear="history">Clear history filters</button>';
+     $('rows').innerHTML=shown.slice(start,start+pageSize).map((r,k)=>`<tr data-play="${esc(r.eventId)}">
+     <td><button class="person" data-user="${r.u}" aria-label="Filter by ${esc(users[r.u][0])}">${person(r.u)}</button></td>
+     <td><button class="titlebtn" data-index="${start+k}">${esc(r.title)}</button><small class="stacked">${esc(r.lib)}</small></td><td class="extra">${esc(r.lib)}</td>
+     <td>${esc(r.player)}<small class="stacked">${esc(r.platform)}</small></td><td class="extra">${esc(r.platform)}</td><td class="streamText"><i data-visual="color:${streamColors[r.s]}"></i>${streams[r.s]}</td>
+     <td>${duration(r.sec)}</td><td>${fmt(r.d)}<small>${stamp(r)}</small></td></tr>`).join('')||'<tr><td colspan="8" class="empty">No matching plays. <button data-clear="reset" class="link">Reset filters</button></td></tr>';
+     paintStyles();$('prev').disabled=state.page===0;$('next').disabled=state.page+1===pages;
+     $('pageText').textContent=n?`${start+1}–${Math.min(n,start+pageSize)} of ${num(n)} plays`:'0 plays';
+     $('pageNo').textContent=`${state.page+1} / ${pages}`;
+    }
+    function clearHistory(){
+     Object.assign(state,{mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',page:0});$('q').value='';$('stream').value='';
+    }
+    function drill(day,slot,stream=''){
+     clearHistory();Object.assign(state,{day,slot,stream});$('stream').value=stream;historyTable();$('history').focus({preventScroll:true});reveal($('history'));
+    }
+    function showPlay(r){
+     const art=artwork.get(r.mediaId);
+     $('playInfo').innerHTML=(art?`<div class="mediaDetail">${poster(art)}<div><h3>${esc(r.title)}</h3>${scoreBadges(art)}</div></div>`:`<h3>${esc(r.title)}</h3>`)+Object.entries({'User':users[r.u][0],'Library':r.lib,'Started':`${fmt(r.d)} · ${stamp(r)} server time`,'Watch time':duration(r.sec),'Player':r.player,'Platform':r.platform,'Stream type':streams[r.s]}).map(([k,v])=>`<div class="row spread"><span>${k}</span><b class="row">${k==='User'?avatar(r.u):''}${esc(v)}</b></div>`).join('')+`<div id="criticReviews"></div><button class="primary" data-user="${r.u}">Show ${esc(users[r.u][0])} activity</button>`;
+     playingDetail=r;
+     $('detail').showModal();
+     updateDetail();
+     requestArt();
+    }
+    function update(fresh=true,sync=false){
+     $('reports').classList.toggle('synced',sync);
+     if(fresh)clearHistory();
+     current=data.filter(r=>r.d>=60-state.period&&filtered(r));
+     daily=arr(state.period,()=>[]);current.forEach(r=>daily[r.d-60+state.period].push(r));
+     $('rangeLabel').textContent=`${fmt(60-state.period)} – ${fmt(59,true)}`;
+     $('lib').value=state.lib;$('group').value=state.group;
+     $('userLabel').textContent=state.users.length===0?'All users':state.users.length===1?users[state.users[0]][0]:state.users.length+' users';
+     $('applied').hidden=!state.users.length&&!state.lib;
+     $('applied').innerHTML=state.users.map(i=>tag(users[i][0],'u'+i,i)).join('')+(state.lib?tag(state.lib,'library'):'')+'<button class="link" data-clear="reset">Reset filters</button>';
+     for(const [id,v] of [['range',state.period],['metric',state.metric]])$$('#'+id+' button').forEach(b=>b.setAttribute('aria-pressed',String(v)===b.dataset.value));
+     metrics();topLists();groupSeries();ranking();heat();donut();historyTable();chart(!sync);
+     paintStyles();
+     if(!sync)paintSessions();
+     requestArt();
+    }
+    function picker(open=true){
+     $('picker').hidden=!open;$('userBtn').setAttribute('aria-expanded',open);
+     if(open){
+      $('choices').innerHTML=users.map(([name],i)=>`<label>${person(i)}<input type="checkbox" value="${i}" ${state.users.includes(i)?'checked':''}></label>`).join('');
+      paintStyles();$('choices').querySelector('input')?.focus({preventScroll:true});
+     }
+    }
+    function applyUsers(ids,compare=false){
+     state.users=ids.length===users.length?[]:ids;
+     if(compare||state.users.length>1)state.group='users';else if(state.group==='users')state.group='media';
+     picker(false);update();
+    }
+    function sortTable(k){
+     state.dir=k===state.sort?-state.dir:['at','sec'].includes(k)?-1:1;state.sort=k;state.page=0;historyTable();
+    }
+    $('userBtn').onclick=()=>picker($('picker').hidden);
+    $('compare').onclick=()=>{state.group='users';update(false);reveal($('reports'));picker(true)};
+    $('done').onclick=()=>{applyUsers($$('#choices input:checked').map(b=>+b.value));$('userBtn').focus({preventScroll:true})};
+    $('all').onclick=()=>{applyUsers([],state.group==='users');$('userBtn').focus({preventScroll:true})};
+    root.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('picker').hidden){picker(false);$('userBtn').focus()}}, {signal:signal.signal});
+    root.addEventListener('pointerdown',e=>{if(!e.target.closest('.popwrap')&&!$('picker').hidden)picker(false)}, {signal:signal.signal});
+    root.addEventListener('click',e=>{
+     const b=e.target.closest('button');if(!b)return;
+     const {clear,user,index,sort,stream}=b.dataset;
+     if(user!==undefined){if($('detail').open)$('detail').close();applyUsers([+user]);reveal($('reports'))}
+     if(b.dataset.title){clearHistory();$('q').value=state.query=b.dataset.title;historyTable();$('history').focus({preventScroll:true});reveal($('history'))}
+     if(index!==undefined)showPlay(shown[+index]);
+     if(sort){sortTable(sort);$('th').querySelector('[aria-sort] button').focus({preventScroll:true})}
+     if(stream!==undefined)drill(null,null,streams[+stream]);
+     if(clear){
+      if(clear==='history'){clearHistory();historyTable()}
+      else if(clear==='media'){state.mediaId='';state.knownOnly=false;state.page=0;historyTable()}
+      else if(['day','slot','stream'].includes(clear)){state[clear]=clear==='stream'?'':null;$('stream').value=state.stream;state.page=0;historyTable()}
+      else if(clear==='reset'){state.lib='';applyUsers([])}
+      else if(clear==='library'){state.lib='';update()}
+      else applyUsers(state.users.filter(i=>i!==+clear.slice(1)));
+     }
+    }, {signal:signal.signal});
+    $('lib').onchange=e=>{state.lib=e.target.value;update()};
+    $('group').onchange=e=>{state.group=e.target.value;groupSeries();chart();paintStyles()};
+    $('metric').onclick=e=>{if(e.target.dataset.value){state.metric=e.target.dataset.value;update(false)}};
+    $('range').onclick=e=>{if(e.target.dataset.value){state.period=+e.target.dataset.value;update()}};
+    $('stream').onchange=e=>{state.stream=e.target.value;state.page=0;historyTable()};
+    $('q').oninput=e=>{state.query=e.target.value;state.page=0;historyTable()};
+    $('prev').onclick=()=>{state.page--;historyTable()};
+    $('next').onclick=()=>{state.page++;historyTable()};
+    $('sort').onchange=e=>sortTable(e.target.value);$('reverse').onclick=()=>sortTable(state.sort);
+    const ease=t=>t*t*(3-2*t);
+     function flash(el,color){
+       if(!el||motion.matches||!el.animate)return;
+       el.animate([{color:getComputedStyle(el).color},{color,offset:.2},{color,offset:.68},{color:getComputedStyle(el).color}],{duration:1550,easing:'ease-in-out'});
+     }
+     const numeric=/-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi;
+     function curves(){
+       const map=new Map($$('[data-curve]').map(el=>[el.dataset.curve,el]));
+       $$('#metrics .spark path').forEach((e,i)=>map.set('spark'+i,e));
+       return map;
+     }
+     function morph(from,to,attr,queue){
+       const a=from.getAttribute(attr),b=to.getAttribute(attr);
+       if(!a||!b||a===b||a.replace(numeric,'#')!==b.replace(numeric,'#'))return;
+       const start=a.match(numeric).map(Number),end=b.match(numeric).map(Number);
+       if(start.length!==end.length)return;
+       queue.push(f=>{
+         let i=0;
+         to.setAttribute(attr,f===1?b:b.replace(numeric,()=>{const k=i++;return +(start[k]+(end[k]-start[k])*f).toFixed(3)}));
+       });
+     }
+     const rowKey=e=>e.dataset.media?'media-'+e.dataset.list+'-'+e.dataset.media:e.dataset.play?'play-'+e.dataset.play:'rank-'+(e.dataset.title??e.dataset.user);
+     const rowSet=()=>$$('.leader,.rank,#rows tr[data-play]');
+     function rememberFocus(){
+       const f=root.activeElement;
+       if(!report.contains(f))return ()=>{};
+       const row=f.closest('.leader,.rank,tr[data-play]'),key=row&&rowKey(row);
+       const attr=['sort','slot','pane','stream','clear'].find(a=>f.hasAttribute('data-'+a));
+       return ()=>{
+         if(f.isConnected)return;
+         let match=key?rowSet().find(e=>rowKey(e)===key):attr?$$('[data-'+attr+']').find(el=>el.dataset[attr]===f.dataset[attr]):null;
+         if(match?.tagName==='TR')match=match.querySelector(f.classList.contains('titlebtn')?'.titlebtn':'.person');
+         (match||$('history')).focus({preventScroll:true});
+       };
+     }
+     function refreshCharts(){
+       const focus=rememberFocus(),tip=hover,selected=active;
+       const before=$$('.stat strong'),prev=curves(),queue=[];
+       const rows=new Map(rowSet().map(e=>[rowKey(e),{top:e.getBoundingClientRect().top,bar:e.querySelector('.bar span')?.style.width,count:e.querySelector('b')?.textContent}]));
+       const oldHeat=$$('#heatmap .box').map(e=>e.style.getPropertyValue('--t'));
+       update(false,true);focus();
+       if(tip!==null)inspect(tip);
+       else if(selected!==active){active=selected;$('plot').setAttribute('aria-valuenow',active+1);$('plot').setAttribute('aria-valuetext',activityText(active))}
+       if(motion.matches)return;
+       const easing='cubic-bezier(.2,.65,.22,1)';
+       const minutes=n=>{const m=Math.round(n/60);return m>=60?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':m+'m'};
+       const fmt=[n=>num(Math.round(n)),minutes,n=>num(Math.round(n)),n=>n.toFixed(1)+'%'];
+       $$('.stat strong').forEach((node,i)=>{
+         const old=before[i],start=+old.dataset.amount,end=+node.dataset.amount,final=node.textContent;
+         if(old.textContent===final)return;
+         const card=node.closest('.stat'),color=getComputedStyle(card).getPropertyValue('--c').trim();
+         const light='inset 0 0 0 1px '+color+'b0, inset 0 0 32px '+color+'20';
+         card.animate([{boxShadow:'none'},{boxShadow:light,offset:.21},{boxShadow:light,offset:.48},{boxShadow:'none'}],{duration:1750,easing:'ease-in-out'});
+         if(i!==1)node.animate([{transform:'none',opacity:1},{transform:'translateY(-4px)',opacity:.58,offset:.49},{transform:'translateY(4px)',opacity:.58,offset:.51},{transform:'none',opacity:1}],{duration:1050,easing:'linear'});
+         flash(node,color);
+         const diff=end-start;
+         if(diff&&old.textContent!=='–'&&old.textContent!=='—'){
+           const badge=document.createElement('span');badge.className='updateNote';badge.setAttribute('aria-hidden','true');
+           badge.textContent=(diff>0?'+':'−')+(i===3?Math.abs(Number(final.slice(0,-1))-Number(old.textContent.slice(0,-1))).toFixed(1)+' pp':i===1?duration(Math.abs(diff)):fmt[i](Math.abs(diff)))+[' play'+(Math.abs(diff)===1?'':'s'),' watched',' user'+(Math.abs(diff)===1?'':'s'),' Direct Play'][i];
+           const small=card.querySelector('small'),normal=document.createElement('span');
+           normal.className='comparison';normal.append(...small.childNodes);small.append(normal,badge);
+           const timing={duration:2900,easing:'linear'};
+           normal.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-100%)',offset:.09},{opacity:0,transform:'translateY(100%)',offset:.90},{opacity:1,transform:'none'}],timing);
+           const a=badge.animate([{opacity:0,transform:'translateY(100%)'},{opacity:1,transform:'none',offset:.10},{opacity:1,transform:'none',offset:.90},{opacity:0,transform:'translateY(-100%)'}],timing);
+           a.onfinish=()=>badge.remove();
+         }
+         queue.push(f=>{const text=f===1?final:fmt[i](start+(end-start)*f);if(node.textContent!==text)node.textContent=text});
+       });
+       curves().forEach((el,id)=>{
+         const prior=prev.get(id);
+         if(!prior){el.animate([{opacity:0},{opacity:1}],{duration:700});return}
+         for(const a of ['d','cy','stroke-dasharray','stroke-dashoffset'])morph(prior,el,a,queue);
+       });
+       for(const row of rowSet()){
+         const old=rows.get(rowKey(row)),pos=row.getBoundingClientRect();
+         if(!pos.height)continue;
+         if(!old){row.animate([{opacity:.45,backgroundColor:'#e5a00d35'},{opacity:1,backgroundColor:'transparent'}],{duration:1450});continue}
+         const dy=old.top-pos.top;
+         if(Math.abs(dy)>2&&Math.abs(dy)<350)row.animate([{transform:`translateY(${dy}px)`},{transform:'none'}],{duration:740,easing});
+         const bar=row.querySelector('.bar span');
+         if(bar&&old.bar&&old.bar!==bar.style.width)bar.animate([{width:old.bar},{width:bar.style.width}],{duration:940,easing});
+         const count=row.querySelector('b');if(count&&old.count!==count.textContent)flash(count,'#ffd05e');
+       }
+       $$('#heatmap .box').forEach((e,i)=>{
+         const next=e.style.getPropertyValue('--t');
+         if(next!==oldHeat[i])e.animate([{backgroundColor:oldHeat[i]},{backgroundColor:next}],{duration:900,easing});
+       });
+       const t=performance.now();
+       const run=now=>{
+         if(!alive()||!report.contains($('metrics'))||!report.classList.contains('synced'))return;
+         const f=motion.matches||!canSync()?1:Math.min(1,Math.max(0,(now-t)/1050));
+         queue.forEach(fn=>fn(ease(f)));if(f<1)frame=requestAnimationFrame(run);
+       };
+       cancelAnimationFrame(frame);run(t);
+     }
+
+
+    // Only hydrate visible leaders, active sessions and the selected play.
+    // Metadata failures leave useful text and do not block the history table.
+    let pendingArt = false, artQueued = false;
+    function requestArt() {
+      if (!alive() || !canEnrich || !version || document.hidden || artQueued || pendingArt) return;
+      artQueued = true;
+      queueMicrotask(loadArt);
+    }
+    function visibleMedia() {
+      const ids = new Set();
+      if (playingDetail) ids.add(playingDetail.mediaId);
+      for (const el of $$(".leader")) {
+        if (el.getClientRects().length) ids.add(el.dataset.media);
+      }
+      if (!$("sessions").hidden) {
+        sessions.filter(filtered).slice(0,20).forEach(r => ids.add(r.mediaId));
+      }
+      return Array.from(ids).filter(id=>artwork.has(id)&&!artwork.get(id).checked).slice(0,20);
+    }
+    async function loadArt() {
+      artQueued=false;
+      if (!alive() || !canEnrich || document.hidden || pendingArt || !version) return;
+      const ids = visibleMedia();
+      if (!ids.length) return;
+      const expected = version;
+      pendingArt=true;
+      for (const id of ids) artwork.get(id).checked=true;
+      try {
+        const response = await post("media",{ids,version});
+        if (!alive() || version!==expected) return;
+        for (const row of response.items || []) {
+          if (!ids.includes(row.id)) continue;
+          const item = artwork.get(row.id);
+          const url = String(row.poster || "");
+          const local = url.startsWith(endpoint+"/poster?") && !url.includes("\\");
+          const demo = window.TautWeeklyPreviewDemo && /^media\/[\w.-]+\.(?:jpg|webp|png)$/i.test(url);
+          item.image = local || demo ? url : "";
+          item.scores = item.kind ? [row.imdb] : [row.critic,row.audience];
+          item.reviews = row.reviews || [];
+        }
+        for (const el of $$(".leader")) {
+          const item = artwork.get(el.dataset.media);
+          if (!item || !ids.includes(item.id)) continue;
+          el.querySelector(".cover").outerHTML = poster(item);
+          el.querySelector(".scores")?.remove();
+          el.querySelector(".filmText").insertAdjacentHTML("beforeend", scoreBadges(item));
+        }
+        updateDetail();
+        for (const el of $$(".listening")) {
+          const item=artwork.get(el.dataset.media);
+          if (item && ids.includes(item.id)) el.querySelector(".cover").outerHTML=poster(item);
+        }
+      } catch (err) {
+        if (err.status === 409 && alive() && expected===version && !busy) invalidate();
+      } finally {
+        pendingArt=false;
+        if (alive() && visibleMedia().length) requestArt();
+      }
+    }
+    function updateDetail() {
+      if (!playingDetail || !$("detail").open) return;
+      const item = artwork.get(playingDetail.mediaId);
+      if (!item) return;
+      const heading=$("playInfo").querySelector(".mediaDetail");
+      if (heading) heading.innerHTML=poster(item)+`<div><h3>${esc(playingDetail.title)}</h3>${scoreBadges(item)}</div>`;
+      $("criticReviews").innerHTML=(item.reviews||[]).filter(r=>r.text&&(r.author||r.source)).map(r=>
+        `<blockquote><p>${esc(r.text)}</p><cite>${esc([r.author,r.source].filter(Boolean).join(" · "))}</cite></blockquote>`
+      ).join("");
+      paintStyles();
+    }
+    $("detail").addEventListener("close",()=>{playingDetail=null;$("playInfo").replaceChildren()});
+    $("closePlay").onclick=()=>$("detail").close();
+    function clock(t) {
+      return [Math.floor(t/3600)||"",String(Math.floor(t/60)%60).padStart(2,"0"),String(t%60).padStart(2,"0")].filter(Boolean).join(":");
+    }
+    function paintSessions(animate=false) {
+      const list=$("sessionList"), was=list.getBoundingClientRect().height;
+      const old=new Map([...list.children].map(el=>[el.dataset.key,el]));
+      const playing=sessions.filter(filtered);
+      $("nowLabel").textContent=liveAvailable?`${playing.length} active`:"Live unavailable";
+      if (liveAvailable && !playing.some(p=>p.paused)) $("nowLabel").textContent=playing.length+" playing";
+      $("nowToggle").disabled=!liveAvailable;
+      if (!liveAvailable) {
+        $("sessions").hidden=true;
+        $("nowToggle").setAttribute("aria-expanded","false");
+      }
+      if ($("sessions").hidden) { list.replaceChildren();return; }
+      const cells=playing.map(p=>{
+        const id=p.eventId, item=artwork.get(p.mediaId);
+        const node=document.createElement("div");
+        node.className="listening";node.dataset.key=id;node.dataset.media=p.mediaId;
+        node.innerHTML=poster(item)+`<div class="details"><div class="row">${person(p.u)}<span class="device">${esc(p.paused?"Paused":p.platform)}</span><time></time></div><b>${esc(p.title)}</b><div class="playBar"><span></span></div></div>`;
+        const value=node.querySelector("time"),bar=node.querySelector(".playBar span");
+        const prev=Number(old.get(id)?.querySelector("time")?.dataset.seconds??p.progress);
+        const paint=n=>{
+          value.textContent=clock(n)+(p.sec?" / "+clock(p.sec):"");
+          bar.style.transform=`scaleX(${p.sec?Math.min(1,n/p.sec):0})`;
+        };
+        value.dataset.seconds=p.progress;
+        paint(p.progress);
+        if (animate&&!motion.matches&&prev!==p.progress) {
+          const start=performance.now();
+          const tick=now=>{
+            if (!node.isConnected) return;
+            const f=motion.matches?1:Math.min(1,Math.max(0,(now-start)/850));
+            paint(Math.round(prev+(p.progress-prev)*ease(f)));
+            if (f<1) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+          flash(value,"#59d6a3");
+        }
+        return node;
+      });
+      list.replaceChildren(...(cells.length?cells:["No active streams for these filters."]));
+      const height=list.getBoundingClientRect().height;
+      if (animate&&!motion.matches&&was!==height) {
+        list.animate([{height:was+"px",overflow:"hidden"},{height:height+"px",overflow:"hidden"}],{duration:440,easing:"ease-out"});
+      }
+      paintStyles();
+      requestArt();
+    }
+    $("nowToggle").onclick=()=>{
+      const panel=$("sessions");panel.hidden=!panel.hidden;
+      $("nowToggle").setAttribute("aria-expanded", String(!panel.hidden));
+      paintSessions();
+      if (!panel.hidden&&!motion.matches) panel.animate([{opacity:0,transform:"translateY(-5px)"},{opacity:1,transform:"none"}],{duration:260,easing:"ease-out"});
+    };
+
+    const refreshButton=$("refreshSnapshot"), autoButton=$("autoSync");
+    const period=30000;
+    let auto=false, busy=false, timer=0, retry=period, checked=0, frame=0, changed=false;
+    const canSync=()=>alive()&&!document.hidden;
+    const defaults={...state};
+    const notice=text=>{
+      $("reportNotice").textContent=text;
+      $("reportNotice").hidden=!text;
+    };
+    function setAuto(value) {
+      auto=value;
+      autoButton.setAttribute("aria-checked",String(auto));
+      schedule();
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (auto&&canSync()&&!busy) timer=setTimeout(()=>refresh(true),Math.max(0,retry-(Date.now()-checked)));
+    }
+    function setBusy(value) {
+      busy=value;
+      refreshButton.setAttribute("aria-busy",String(value));
+      refreshButton.disabled=value;
+      autoButton.disabled=value||!version;
+      $("clearReport").disabled=value||!version;
+      schedule();
+    }
+    function resetData() {
+      version="";scope="";updated=0;data=[];sessions=[];users=[];liveAvailable=false;
+      setAuto(false);
+      saved=null;playingDetail=null;
+      clearHistory();
+      Object.assign(state,defaults);
+      artwork.clear();failedPhotos.clear();
+      picker(false);
+      for (const dialog of $$("dialog[open]")) dialog.close();
+      $("reportData").hidden=true;
+      for (const id of ["choices","playInfo","plot","leaders","rows","ranking","applied","legend","metrics","drill","sessionList","titlesMenu"]) $(id).replaceChildren();
+      $("lib").replaceChildren(new Option("All libraries",""));
+      $("rangeLabel").textContent="Last 60 days";
+      $("userLabel").textContent="All users";
+      $("asOf").textContent="—";
+      paintSessions();
+    }
+    function invalidate() {
+      changed=true;
+      resetData();
+      notice("The saved configuration or snapshot has changed. Refresh to reload reports.");
+    }
+    function adopt(payload, live) {
+      const oldVersion=version;
+      const day=Date.parse(payload.today);
+      if (scope&&scope!==payload.scope) resetData();
+      scope=String(payload.scope||"");
+      const nextVersion=String(payload.version||"");
+      liveAvailable=live&&payload.liveAvailable!==false&&Array.isArray(payload.sessions);
+      const newDay=day!==today;
+      const ids=state.users.map(i=>users[i]?.[3]);
+      version=nextVersion;
+      today=day;
+      updated=Date.parse(payload.updatedAt)||0;
+      const stamp=String(payload.updatedAt||"").match(/T(\d\d):(\d\d):(\d\d)/);
+      $("asOf").textContent=stamp?`${Number(stamp[1])%12||12}:${stamp[2]}:${stamp[3]} ${+stamp[1]<12?"AM":"PM"}`:"—";
+      $("asOf").title=payload.updatedAt||"Not yet refreshed";
+      $("asOf").dateTime=payload.updatedAt||"";
+      if (!version) {
+        resetData();scope=String(payload.scope||"");
+        notice(scope?"No saved activity. Select Refresh to import up to 60 days of history.":"Save your Tautulli connection in Config before importing activity.");
+        return;
+      }
+      if (!payload.unchanged || newDay || oldVersion!==version) {
+        const previous=data.length;
+        if (payload.unchanged&&!Array.isArray(payload.plays)) { invalidate();return; }
+        artwork.clear();users=[];
+        data=buildRows(payload.plays,false);
+        sessions=buildRows(payload.sessions,true);
+        const libraries=by([...data,...sessions],r=>r.lib).sort((a,b)=>a.localeCompare(b));
+        $("lib").replaceChildren(new Option("All libraries",""),...libraries.map(l=>new Option(l,l)));
+        if (saved?.scope===scope) {
+          Object.assign(state,saved.filters);
+          ids.splice(0,ids.length,...saved.ids);
+          chosenPanel=saved.chosenPanel;
+          $("q").value=state.query;
+          $("stream").value=state.stream;
+        }
+        saved=null;
+        if (!libraries.includes(state.lib)) state.lib="";
+        state.users=ids.map(id=>users.findIndex(u=>u[3]===id)).filter(i=>i>=0);
+        if (newDay && oldVersion) state.day=null;
+        if (!artwork.has(state.mediaId)) {state.mediaId="";state.knownOnly=false;}
+        if (!$("picker").hidden) picker(false);
+        $("reportData").hidden=false;
+        if (oldVersion && previous && !newDay) refreshCharts();
+        else update(false);
+        if ($("detail").open && playingDetail) {
+          const row=data.find(r=>r.eventId===playingDetail.eventId);
+          if (row) showPlay(row);else $("detail").close();
+        }
+      } else {
+        sessions=buildRows(payload.sessions,true);
+      }
+      paintSessions(true);
+      requestArt();
+      paintStyles();
+      if (live) flash($("asOf"),"#59d6a3");
+      $("syncAnnounce").textContent=live?`Report updated. ${current.length} plays, ${duration(total(current))} watch time.`:"";
+      notice(!data.length?"No recorded plays in the selected libraries in the last 60 days.":
+        !canEnrich?"Saved report. Refresh to check current sessions, covers and ratings.":"");
+    }
+    async function refresh(background=false) {
+      if (busy || !canSync()) return;
+      clearTimeout(timer);
+      setBusy(true);
+      changed=false;
+      if (!canEnrich && version) {
+        canEnrich=true;
+        update(false,true);
+      }
+      canEnrich=true;
+      if (!version) notice("Loading Tautulli history…");
+      try {
+        const result=await post("refresh",{scope,version,auto:!!background&&!!version});
+        if (!alive()||changed) return;
+        adopt(result,true);
+        retry=period;
+      } catch (err) {
+        if (!alive()) return;
+        if (err.code==="reports-changed") {
+          invalidate();
+          await readCache();
+        } else {
+          liveAvailable=false;paintSessions();
+          notice((err.message||"Cannot reach Tautulli.")+(version?" Showing the last saved report.":""));
+          retry=Math.min(retry*2,300000);
+        }
+      } finally {
+        if (alive()) {checked=Date.now();setBusy(false);}
+      }
+    }
+    async function readCache() {
+      try {
+        const result=await request(endpoint,{signal:signal.signal});
+        if (alive()) adopt(result,false);
+        return true;
+      } catch (error) {
+        if (alive()) notice(error.message||"Could not load the saved report.");
+        return false;
+      }
+    }
+    function check() {
+      if (!busy&&canSync()&&Date.now()-checked>=period) return refresh(!!version && Date.now()-updated<period);
+    }
+    refreshButton.onclick=()=>refresh(false);
+    autoButton.onclick=()=>{
+      setAuto(!auto);
+      if (auto) refresh(true);
+    };
+    $("clearReport").onclick=()=>$("forget").showModal();
+    $("cancelClear").onclick=()=>$("forget").close();
+    $("confirmClear").onclick=async()=>{
+      $("forget").close();setAuto(false);
+      if (busy) return;
+      setBusy(true);
+      try {
+        const result=await post("clear",{scope});
+        if (alive()) {
+          resetData();
+          adopt(result,false);
+          notice("Local snapshot cleared. Select Refresh to import activity again.");
+          checked=Date.now();
+        }
+      } catch (err) {
+        if (alive()) {if(err.code==="reports-changed")invalidate();else notice(err.message||"Could not clear the snapshot.");}
+      } finally {if (alive()) setBusy(false);}
+    };
+    function jump(section) {
+      const el=section&&$(section);
+      for (const b of $$("[data-jump]")) {
+        if (b.dataset.jump===(section||"overview")) b.setAttribute("aria-current","location");
+        else b.removeAttribute("aria-current");
+      }
+      if (!el||$("reportData").hidden) {
+        window.scrollTo({top:0,behavior:"auto"});
+        return;
+      }
+      el.focus({preventScroll:true});
+      reveal(el);
+    }
+    root.querySelector(".jumpNav").onclick=e=>{
+      const button=e.target.closest("[data-jump]");
+      if (button) selectView("reports",{section:button.dataset.jump==="overview"?"":button.dataset.jump});
+    };
+    $("back").onclick=()=>selectView("reports");
+    $("jump").onclick=()=>selectView("reports",{section:"history"});
+    chartResize=new ResizeObserver(()=>{
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame=requestAnimationFrame(()=>{
+        if (!alive()||!$("plot").clientWidth) return;
+        if (!bounds||bounds.w!==$("plot").clientWidth||bounds.h!==$("plot").clientHeight) chart(false);
+        requestArt();
+      });
+    });
+    chartResize.observe($("plot"));
+    return {
+      async open(section,explicit) {
+        setBusy(true);
+        canEnrich=explicit||!!window.TautWeeklyPreviewDemo;
+        notice("Reading saved activity…");
+        paintSessions();
+        const loaded=await readCache();
+        if (!alive()) return;
+        setBusy(false);
+        if (explicit && loaded) await check();
+        if (alive()&&section) jump(section);
+      },
+      refresh, jump, check,
+      visibility() {
+        if (canSync()) requestArt();
+        schedule();
+      },
+      remember() {
+        return {scope,chosenPanel,ids:state.users.map(i=>users[i][3]),filters:{...state,users:[]}};
+      },
+      dispose() {
+        signal.abort();
+        clearTimeout(timer);cancelAnimationFrame(frame);cancelAnimationFrame(resizeFrame);
+        chartResize.disconnect();
+        for (const dialog of $$("dialog[open]")) dialog.close();
+        root.replaceChildren();
+      }
+    };
+
+
+  }
+
+  return { setup, navigate, reset, visible, refresh: () => instance?.refresh() };
+})();

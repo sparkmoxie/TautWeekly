@@ -204,6 +204,56 @@ likewise treats exported image resources as a separate explicit export. Once
 Plex and Tautulli no longer have the asset, TautWeekly cannot reliably recover
 it retroactively.
 
+## Server Reports
+
+Open **Reports** in Manager after saving your Tautulli connection and
+[library selection](#global-library-selection) in **Config**. Every package
+uses the same view. There is no separate reporting service to install or
+schedule to configure.
+
+On a phone, **Reports** stays in the bottom bar. **More** contains Schedule,
+Verify and Settings. Within Reports, use **Activity**, **Patterns** and
+**History** to jump between sections without losing your filters.
+
+### Explore playback
+
+- Choose 7, 14, 30 or 60 days. Select a library or compare users, then switch
+  between **Plays** and **Watch time**. The chart can group activity by media
+  type, user or stream type.
+- Select a day on the graph or a weekday and hour in **Viewing patterns** to
+  see the matching plays. Search and sort **Play history** to find a title
+  or compare players and platforms.
+- **Most watched** includes repeat plays. **Most popular** counts each
+  identified viewer once per movie. Episodes roll up to their series.
+  Available metadata can include Rotten Tomatoes scores and reviews for
+  movies and IMDb scores for shows. A missing score leaves the play in the
+  report.
+- When Tautulli links a resumed play to its earlier segments, Reports counts
+  one play and adds up the segments' watch time. Unidentified plays contribute
+  to the totals and stay out of the named viewer count.
+- **Now playing** shows current sessions. They enter the totals only when
+  Tautulli records them in history. Reports can include partial plays, so
+  totals may differ from the newsletter's [weekly highlights](#weekly-activity-qualification).
+
+### Refresh and clear the snapshot
+
+Selecting **Reports** checks Tautulli for saved activity. Use **Refresh** to
+check again. **Auto** checks every 30 seconds while Reports is visible and
+pauses when the tab is hidden. It starts off for a new session. Filtering and
+sorting use the local snapshot.
+
+Manager keeps today and the previous 59 calendar days in the Manager
+server's time zone. The snapshot covers active libraries in the saved
+selection. Changing the saved configuration invalidates the snapshot.
+If a refresh fails, check the last successful update time before relying
+on the figures. If the snapshot exceeds 25,000 plays or 12 MiB, Manager
+rejects the incomplete update. Selecting fewer libraries in **Config** also
+changes the scope of your newsletters.
+
+**Clear snapshot** removes Manager's local report data. Tautulli keeps its
+history, so a later refresh can bring those plays back. See
+[report privacy](SECURITY.md#server-reports) before granting Manager access.
+
 ## Persistent deleted-item cache
 
 | Key | Default | Accepted range | Purpose |
