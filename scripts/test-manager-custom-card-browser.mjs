@@ -124,8 +124,8 @@ async function testReports(browser) {
     await open.click();
     await ready();
     assert.deepEqual(await refreshes(), [false]);
-    assert.equal(await report("#autoStatus").isVisible(), true);
-    assert.match(await report("#autoStatus").textContent(), /30s/);
+    assert.equal(await report("#autoStatus").count(), 0);
+    assert.doesNotMatch(await report(".syncRow").textContent(), /Auto\s*30s/i);
     await report("#leader0 img.art").first().waitFor();
     assert.equal(await film.locator("img.art").count(), 0);
     const initial = await count();
@@ -215,7 +215,7 @@ async function testReports(browser) {
     assert.deepEqual(await refreshes(), prior, "background view continued polling");
     await open.click();
     await ready();
-    assert.equal(await report("#autoStatus").isVisible(), true);
+    assert.equal(await report("#autoStatus").count(), 0);
     assert.equal(await report("#q").inputValue(), "The Odyssey");
     assert.equal(await report("#lib").inputValue(), "Cinema");
     await report('#applied [data-clear="reset"]').click();
@@ -226,7 +226,7 @@ async function testReports(browser) {
     await ready();
     assert.match(await report("#reportNotice").textContent(), /snapshot cleared/i);
     assert.equal(await report("#rows tr").count(), 0);
-    assert.equal(await report("#autoStatus").isVisible(), false);
+    assert.equal(await report("#reportData").isVisible(), false);
     const cleared = await refreshes();
     await page.clock.fastForward(61000);
     assert.deepEqual(await refreshes(), cleared, "cleared snapshot repopulated without user action");
@@ -234,7 +234,7 @@ async function testReports(browser) {
     await ready();
     assert.ok(await count() > 0);
     assert.deepEqual(await refreshes(), [...cleared, false]);
-    assert.equal(await report("#autoStatus").isVisible(), true);
+    assert.equal(await report("#autoStatus").count(), 0);
     assert.deepEqual(await page.evaluate(() => window.reportPolicyViolations), []);
     assert.deepEqual(failures, []);
     console.log("[PASS] Reports visible-only refresh, live/recorded totals, animated and unchanged data, artwork retries, viewer details, chart drill-down, sorting, mobile navigation, re-entry and clear under Manager CSP.");
