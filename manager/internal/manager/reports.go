@@ -26,6 +26,7 @@ type reportRow struct {
 	Day        string `json:"day"`
 	Hour       int    `json:"hour"`
 	Minute     int    `json:"minute"`
+	Started    int64  `json:"started,omitempty"` // Unix seconds, absent for live sessions and pre-0.32.1 snapshots.
 	Duration   int    `json:"duration"`
 	UserID     string `json:"userId"`
 	User       string `json:"user"`
@@ -39,6 +40,7 @@ type reportRow struct {
 	Stream     string `json:"stream"`
 	Progress   int    `json:"progress,omitempty"`
 	State      string `json:"state,omitempty"`
+	movieProof string // In-memory digest only. Never persisted or sent to a browser.
 }
 
 type reportSnapshot struct {

@@ -39,8 +39,16 @@ window.fetch = (input, options) => {
     window.savedConfigRequests.push(JSON.parse(options.body));
   }
   if (typeof input === "string" && input.startsWith("/api/v1/reports")) {
-    const { auto } = JSON.parse(options?.body || "{}");
-    window.reportRequests.push({ path: input, auto });
+    const { auto, ids } = JSON.parse(options?.body || "{}");
+    window.reportRequests.push({ path: input, auto, ids });
+    // A partial media response should leave the title available for retry
+    // on the next refresh, without a loop in the same refresh cycle.
+    if (input.endsWith("/media") && window.reportRequests.filter(r => r.path.endsWith("/refresh")).length === 1) {
+      return mockFetch(input, options).then(async response => {
+        const { items } = await response.json();
+        return Response.json({ items: items.filter(item => item.id !== "11:1042") });
+      });
+    }
   }
   return mockFetch(input, options);
 };`;
@@ -104,6 +112,8 @@ async function testReports(browser) {
   const open = page.locator('[data-view="reports"]');
   const dashboard = page.locator('[data-view="dashboard"]');
   const refreshes = () => page.evaluate(() => window.reportRequests.filter(entry => entry.path.endsWith("/refresh")).map(entry => entry.auto));
+  const artAttempts = () => page.evaluate(() => window.reportRequests.filter(entry => entry.ids?.includes("11:1042")).length);
+  const film = report('#leader0 [data-media="11:1042"]');
   const count = async () => Number((await report("#count").textContent()).replaceAll(",", ""));
   const ready = () => report("#refreshSnapshot[aria-busy=false]").waitFor();
   try {
@@ -114,13 +124,25 @@ async function testReports(browser) {
     await open.click();
     await ready();
     assert.deepEqual(await refreshes(), [false]);
-    assert.equal(await report("#autoSync").getAttribute("aria-checked"), "false");
+    assert.equal(await report("#autoStatus").isVisible(), true);
+    assert.match(await report("#autoStatus").textContent(), /30s/);
+    await report("#leader0 img.art").first().waitFor();
+    assert.equal(await film.locator("img.art").count(), 0);
     const initial = await count();
     assert.ok(initial > 50);
     assert.equal(await report("#heatmap .box").count(), 168);
     await report("#nowToggle").click();
     assert.equal(await report("#sessionList .listening").count(), 2);
     assert.equal(await count(), initial, "live sessions contributed to play history");
+    assert.equal(await artAttempts(), 1);
+    const ranks = report("#ranking .rank[data-user]");
+    assert.ok(await ranks.count() > 5);
+    assert.ok(await report("#ranking").evaluate(el => el.scrollHeight > el.clientHeight && el.children[4].offsetHeight > 0 &&
+      el.children[4].getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1 &&
+      el.children[5].getBoundingClientRect().top >= el.getBoundingClientRect().bottom));
+    await ranks.last().focus();
+    const scroll = await report("#ranking").evaluate(el => el.scrollTop);
+    assert.ok(scroll > 0, "the last ranked user must be reachable");
     await report("#refreshSnapshot").click();
     await ready();
     assert.deepEqual(await refreshes(), [false, false]);
@@ -128,21 +150,23 @@ async function testReports(browser) {
     assert.equal(await report("#sessionList .listening").count(), 1);
     assert.ok(await report("#metrics .updateNote").first().evaluate(el => el.getAnimations().length > 0),
       "a changed play total should animate");
+    assert.equal(await report("#ranking").evaluate(el => el.scrollTop), scroll);
+    await film.locator("img.art").waitFor();
+    assert.equal(await artAttempts(), 2);
     const oldTotal = await report("#metrics .stat strong").first().elementHandle();
     const progress = async () => Number(await report("#sessionList time").getAttribute("data-seconds"));
     const before = await progress();
-    await report("#autoSync").click();
-    await ready();
-    await page.clock.fastForward(31000);
-    await ready();
-    assert.deepEqual(await refreshes(), [false, false, true, true]);
+    for (let tick = 1; tick <= 2; tick++) {
+      await page.clock.fastForward(31000);
+      await ready();
+      assert.deepEqual(await refreshes(), [false, false, ...Array(tick).fill(true)]);
+    }
     assert.equal(await progress(), before + 60);
     assert.equal(await count(), initial + 1);
     assert.ok(await oldTotal.evaluate(el => el.isConnected), "unchanged history rebuilt the chart");
-    await report("#autoSync").click();
+    assert.equal(await artAttempts(), 2, "successful posters should not be requested on each tick");
     await report("#nowToggle").click();
 
-    const film = report('#leader0 [data-media="11:1042"]');
     await film.locator(".art").evaluate(img => img.decode());
     assert.equal(await film.locator(".rating").count(), 2);
     assert.equal(await report('#leader0 [data-media="13:9007199254740993"] .rating').count(), 0);
@@ -152,6 +176,9 @@ async function testReports(browser) {
     assert.match(await report("#criticReviews blockquote").textContent(), /Sample critic/);
     await report("#closePlay").click();
     await report('[data-clear="history"]').click();
+    await testTitleSorting(panel);
+    await testReportViewer(panel);
+    await testReportChart(page, panel);
     await report("#userBtn").click();
     assert.equal(await report('#choices [data-profile="0"] svg').count(), 1);
     assert.equal(await report('#choices [data-profile="0"] img').count(), 0);
@@ -168,7 +195,18 @@ async function testReports(browser) {
     assert.ok(await count() > 0);
     assert.ok((await report("#rows .titlebtn").allTextContents()).every(t => t === "The Odyssey"));
     assert.deepEqual(await refreshes(), [false, false, true, true], "filters polled Tautulli");
-    await report("#autoSync").click();
+    // A background browser tab stays mounted, unlike leaving Reports.
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.clock.fastForward(61000);
+    assert.deepEqual(await refreshes(), [false, false, true, true], "hidden tab continued polling");
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(() => window.reportRequests.filter(r => r.auto).length === 3);
     await ready();
     await dashboard.click();
     assert.equal(await report("#rows").count(), 0, "sensitive rows remained mounted");
@@ -177,7 +215,7 @@ async function testReports(browser) {
     assert.deepEqual(await refreshes(), prior, "background view continued polling");
     await open.click();
     await ready();
-    assert.equal(await report("#autoSync").getAttribute("aria-checked"), "false");
+    assert.equal(await report("#autoStatus").isVisible(), true);
     assert.equal(await report("#q").inputValue(), "The Odyssey");
     assert.equal(await report("#lib").inputValue(), "Cinema");
     await report('#applied [data-clear="reset"]').click();
@@ -188,15 +226,115 @@ async function testReports(browser) {
     await ready();
     assert.match(await report("#reportNotice").textContent(), /snapshot cleared/i);
     assert.equal(await report("#rows tr").count(), 0);
-    assert.equal(await report("#autoSync").isDisabled(), true);
+    assert.equal(await report("#autoStatus").isVisible(), false);
+    const cleared = await refreshes();
+    await page.clock.fastForward(61000);
+    assert.deepEqual(await refreshes(), cleared, "cleared snapshot repopulated without user action");
     await report("#refreshSnapshot").click();
     await ready();
     assert.ok(await count() > 0);
+    assert.deepEqual(await refreshes(), [...cleared, false]);
+    assert.equal(await report("#autoStatus").isVisible(), true);
     assert.deepEqual(await page.evaluate(() => window.reportPolicyViolations), []);
     assert.deepEqual(failures, []);
-    console.log("[PASS] Reports refresh, Auto, live/recorded totals, animated and unchanged data, artwork, filters, mobile navigation, re-entry and clear under Manager CSP.");
+    console.log("[PASS] Reports visible-only refresh, live/recorded totals, animated and unchanged data, artwork retries, viewer details, chart drill-down, sorting, mobile navigation, re-entry and clear under Manager CSP.");
   } finally {
     await page.close();
+  }
+}
+
+async function testTitleSorting(panel) {
+  const report = selector => panel.locator(selector);
+  const rows = report("#rows tr");
+  const total = Number(await report("#count").textContent());
+  for (const key of ["plays", "watch", "viewers", "direct"]) {
+    const card = report('#metrics [data-order="' + key + '"]');
+    await card.press("Enter");
+    assert.equal(await card.getAttribute("aria-pressed"), "true");
+    assert.equal(await report("#sort").inputValue(), key);
+    assert.equal(await report("#th [aria-sort=descending] button").getAttribute("data-sort"), key);
+    const values = await report("#rows .titleTotal").evaluateAll(cells => cells.map(c => Number(c.dataset.amount)));
+    assert.ok(values.length > 1 && values.every(Number.isFinite));
+    assert.deepEqual(values, [...values].sort((a, b) => b - a));
+    assert.equal(await rows.count(), values.length);
+    if (key === "plays") {
+      const first = rows.first().locator("button");
+      const name = await first.textContent();
+      await first.click();
+      assert.equal(Number(await report("#count").textContent()), values[0]);
+      assert.equal(await report("#orderName").textContent(), name);
+      assert.ok(await report("#rows [data-index]").count() > 0);
+      await report("#recentOrder").click();
+      assert.equal(await first.textContent(), name);
+    }
+    await card.click();
+    assert.equal(await report("#th [aria-sort=ascending] button").getAttribute("data-sort"), key);
+  }
+  await report('[data-sort="plays"]').click();
+  let count = 0;
+  for (;;) {
+    count += await report('[data-column="plays"]').evaluateAll(cells => cells.reduce((n, c) => n + Number(c.dataset.amount), 0));
+    if (await report("#next").isDisabled()) break;
+    await report("#next").click();
+  }
+  assert.equal(count, total, "ranking must count all filtered plays across pages exactly once");
+  await report("#recentOrder").click();
+  assert.equal(await report("#sort").inputValue(), "at");
+}
+
+async function testReportViewer(panel) {
+  const user = panel.locator("#ranking .rank[data-user]").first();
+  const name = await user.locator(".name").textContent();
+  const plays = Number(await user.locator("b").textContent());
+  await user.click();
+  assert.equal(await panel.locator(".viewerName h2").textContent(), name);
+  assert.equal(await panel.locator("#leaderSection").isVisible(), false);
+  const totals = panel.locator("#viewerTotals .viewerTotal");
+  assert.deepEqual(await totals.locator(":scope > span").allTextContents(),
+    ["Last 24 hours", "Last 7 days", "Last 30 days", "Last 60 days"]);
+  const counts = (await totals.locator("b").allTextContents()).map(Number);
+  assert.equal(counts[2], plays, "the 30-day viewer total should match their ranking");
+  assert.deepEqual(counts, [...counts].sort((a, b) => a - b));
+  const players = await panel.locator("#deviceList .deviceEntry div:last-child b").allTextContents();
+  assert.equal(players.reduce((sum, text) => sum + parseInt(text, 10), 0), plays);
+  const recent = panel.locator("#recentList .recentPlay");
+  assert.equal(await recent.count(), Math.min(plays, 12));
+  const title = await recent.first().locator("b").textContent();
+  await recent.first().click();
+  assert.equal(await panel.locator("#detail[open] h3").textContent(), title);
+  await panel.locator("#closePlay").click();
+  await panel.locator('#applied [data-clear="reset"]').click();
+  assert.equal(await panel.locator("#viewerPanel").isVisible(), false);
+}
+
+async function testReportChart(page, panel, touch = false) {
+  const ring = panel.locator('#wheel .ring[data-segment="0"]');
+  // A ring's bounding-box center may be inside its hole. Use the middle of
+  // the actual path so the test also exercises SVG hit testing at phone size.
+  const [x, y] = await ring.evaluate(el => {
+    el.closest("#wheel").scrollIntoView({block: "center", behavior: "instant"});
+    const path = el.querySelector("path");
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  if (touch) {
+    await page.touchscreen.tap(x, y);
+  } else {
+    await page.mouse.move(x, y);
+    assert.match(await panel.locator("#streamHint").textContent(), /Direct Play.*plays.*%/);
+    assert.match(await panel.locator("#streamShare").textContent(), /%$/);
+    await page.mouse.click(x, y);
+  }
+  assert.equal(await panel.locator("#stream").inputValue(), "Direct Play");
+  const rows = await panel.locator("#rows .streamText").allTextContents();
+  assert.ok(rows.length && rows.every(v => v === "Direct Play"));
+  await panel.locator('[data-clear="stream"]').click();
+  if (!touch) {
+    await ring.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    assert.equal(await panel.locator("#stream").inputValue(), "Direct Stream");
+    await panel.locator('[data-clear="stream"]').click();
   }
 }
 
@@ -205,15 +343,31 @@ async function testReportsNavigation(page) {
   const menu = page.locator("#manager-more");
   const panel = page.locator("#view-reports");
   await page.emulateMedia({reducedMotion: "reduce"});
-  for (const width of [320, 390, 550, 551, 768, 801, 1024]) {
+  for (const width of [320, 390, 550, 551, 768, 780, 781, 801, 1024]) {
     await page.setViewportSize({width, height: 880});
     const phone = width <= 550;
     await more.waitFor({state: phone ? "visible" : "hidden"});
     assert.equal(await page.locator(".nav-list .nav-button:visible").count(), phone ? 5 : 7);
     assert.equal(await menu.isVisible(), false);
     assert.equal(await panel.locator(".jumpNav").isVisible(), width <= 800);
+    assert.equal(await panel.locator(".mobileSort").isVisible(), width <= 780);
+    assert.equal(await panel.locator("#th").isVisible(), width > 780);
+    if (width <= 780) {
+      const reverse = await panel.locator("#reverse").boundingBox();
+      const table = await panel.locator("#history table").boundingBox();
+      assert.ok(table.y - reverse.y - reverse.height >= 8, "sort button touches history at " + width);
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "overflow at " + width);
     if (width === 320) {
+      await panel.locator('[data-order="watch"]').tap();
+      assert.equal(await panel.locator("#sort").inputValue(), "watch");
+      await panel.locator("#reverse").tap();
+      assert.match(await panel.locator("#reverse").textContent(), /Ascending/);
+      await panel.locator("#stream").selectOption("Direct Play");
+      const rates = await panel.locator('[data-column="direct"]').evaluateAll(cells => cells.map(c => Number(c.dataset.amount)));
+      assert.ok(rates.length && rates.every(rate => rate === 100));
+      await panel.locator("#recentOrder").tap();
+      await panel.locator('[data-clear="stream"]').tap();
       await more.tap();
       assert.equal(await menu.locator("[data-view]").count(), 3);
       await page.keyboard.press("Escape");
@@ -222,6 +376,16 @@ async function testReportsNavigation(page) {
       assert.equal(new URL(page.url()).hash, "#reports/patterns");
       await panel.locator('[data-jump="history"]').tap();
       assert.equal(new URL(page.url()).hash, "#reports/history");
+      await testReportChart(page, panel, true);
+      await panel.locator("#sort").selectOption("title");
+      const reverse = panel.locator("#reverse");
+      const before = await reverse.textContent();
+      await reverse.tap();
+      assert.notEqual(await reverse.textContent(), before);
+    }
+    if (width === 1024) {
+      await panel.locator('#th [data-sort="sec"]').click();
+      assert.equal(await panel.locator("#sort").inputValue(), "sec");
     }
     if (width === 550) await more.tap();
   }

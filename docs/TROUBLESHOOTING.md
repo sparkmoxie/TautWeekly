@@ -471,6 +471,18 @@ dedicated mapping. In either case, refresh Plex and then Tautulli media info for
 every included movie library before retesting. Never post the generated message,
 configuration, logs, recipient details, or viewing history.
 
+## A Server Reports title has no poster or rating
+
+Open [Server Reports](CONFIGURATION.md#server-reports) and select **Refresh**.
+Manager retries missed lookups. If only one title still lacks a poster or
+score, check that its history entry and current library item refer to the
+same title, library and media type. A rename, a new match or a replacement
+library item can prevent Manager from verifying the original play.
+
+Manager can use matching Tautulli metadata when Plex leaves gaps. If
+Tautulli supplies a score without identifying a provider, Reports can show
+it separately. The play still counts even if its artwork or score is missing.
+
 ## Posters render but ratings, backgrounds, or logos do not
 
 These resources do not all use the same path. Posters and hero art can load

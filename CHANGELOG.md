@@ -6,6 +6,24 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-22
+
+### Added
+
+- Select one named user in **Server Reports** to see their activity over the last 24 hours, 7 days, 30 days and 60 days in place of the movie and TV rankings. Compare plays and watch time by player, browse recent titles, and search or sort the viewer's history.
+
+- Select a totals card to sort **Play history** by plays, watch time, distinct viewers or Direct Play percentage per title. Select it again to reverse the order.
+
+### Fixed
+
+- Keep Server Reports posters and ratings available during playback updates. Retry missed lookups and use verified Tautulli metadata when Plex leaves gaps. Show a separate score when the rating provider is unknown.
+- Restore selection in the **Stream type** chart with a mouse, keyboard or touchscreen. Select a slice to see the matching plays in **Play history**.
+- Let **Top users** scroll through everyone in the filtered report. Make the scrollbars easier to see.
+
+### Changed
+
+- Manager now checks for updates every 30 seconds while Reports is visible. Use **Refresh** to check immediately.
+
 ## [0.32.0] - 2026-12-22
 
 ### Added

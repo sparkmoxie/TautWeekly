@@ -186,7 +186,7 @@ func (src reportSource) history(ctx context.Context, first string) (map[string]r
 					if later.Duration+row.Duration > (reportDays+1)*86400 {
 						return nil, errIntegrationResponse
 					}
-					later.Day, later.Hour, later.Minute = row.Day, row.Hour, row.Minute
+					later.Day, later.Hour, later.Minute, later.Started = row.Day, row.Hour, row.Minute, row.Started
 					later.Duration += row.Duration
 					row = later
 				}
@@ -287,6 +287,10 @@ func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active b
 	}
 	if validPickID(key) {
 		row.MediaID = lib.ID + ":" + key
+		if !active && kind == "movie" && row.Title != "Untitled" {
+			guid, _ := item["guid"].(string)
+			row.movieProof = reportMovieProof(guid)
+		}
 	} else {
 		row.MediaID = fmt.Sprintf("%s:missing-%x", lib.ID, sha256.Sum256([]byte(row.MediaTitle)))
 	}
@@ -301,6 +305,9 @@ func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active b
 	if start := reportNumber(item["started"]); start > 0 && start <= src.now.Unix() {
 		t := time.Unix(start, 0).In(src.now.Location())
 		row.Day, row.Hour, row.Minute = t.Format(time.DateOnly), t.Hour(), t.Minute()
+		if !active {
+			row.Started = start
+		}
 	}
 	if active {
 		row.Duration = int(max(0, reportNumber(item["duration"])) / 1000)

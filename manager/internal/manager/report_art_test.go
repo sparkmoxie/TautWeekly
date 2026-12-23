@@ -238,3 +238,476 @@ func TestReportArtDropsUntrustedProxyResponses(t *testing.T) {
 		t.Error("followed redirect on an authenticated proxy request")
 	}
 }
+
+// Block real upstream I/O between the initial authorization and the response.
+// Sessions can disappear even when Version is unchanged.
+func TestReportArtConcurrentRefresh(t *testing.T) {
+	const movie = "1:" + pickTestMovieID
+	for _, tc := range []struct {
+		path, change string
+		status       int
+	}{
+		{"media", "unchanged", 200}, {"poster", "unchanged", 200}, {"avatar", "unchanged", 200},
+		{"media", "changed", 404}, {"poster", "changed", 404}, {"media", "clear", 404},
+		{"media", "reimport", 404}, {"avatar", "config", 404},
+		{"media", "session-ended", 200}, {"poster", "session-ended", 404}, {"avatar", "session-ended", 404},
+		{"media", "session-reused", 200}, {"poster", "session-reused", 404},
+	} {
+		t.Run(tc.path+"/"+tc.change, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := sync.OnceFunc(func() { close(release) })
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				cmd := q.Get("cmd")
+				if tc.path == "media" && cmd == "get_metadata" && q.Get("rating_key") == pickTestMovieID || cmd == "pms_image_proxy" {
+					once.Do(func() { close(started) })
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				var data any
+				switch cmd {
+				case "get_users":
+					data = []any{map[string]any{"user_id": "43", "thumb": "https://plex.tv/users/fixture/avatar"}}
+				case "get_metadata":
+					key := q.Get("rating_key")
+					title := "Synthetic Movie"
+					if key == "7" {
+						title = "Session Movie"
+					}
+					data = map[string]any{"section_id": 1, "rating_key": key, "media_type": "movie", "title": title, "thumb": "/library/metadata/" + key + "/thumb/44", "rating": "94%"}
+				case "pms_image_proxy":
+					_, _ = w.Write([]byte("GIF89a"))
+					return
+				default:
+					http.NotFound(w, r)
+					return
+				}
+				writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": data}})
+			}))
+			defer upstream.Close()
+			defer unblock()
+			s, root, cookie, csrf, _ := setupPickAPI(t)
+			setIntegrationConfigValues(t, root, map[string]any{"TautulliUrl": upstream.URL, "PlexToken": "test-token", "PlexServerUrl": upstream.URL})
+			before := *seedArtReport(t, s)
+			before.Sessions = []reportRow{{Type: "movie", MediaID: "1:7", MediaTitle: "Session Movie", UserID: "43"}}
+			if err := s.reports.save(&before); err != nil {
+				t.Fatal(err)
+			}
+			response := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				path := "/api/v1/reports/" + tc.path
+				if tc.path == "media" {
+					body, _ := json.Marshal(map[string]any{"version": before.Version, "ids": []string{movie, "1:7"}})
+					response <- mutationRequestForTest(s, "POST", path, body, cookie, csrf)
+				} else {
+					id := "1:7"
+					if tc.path == "avatar" {
+						id = "43"
+					}
+					response <- requestForTest(s, "GET", path+"?id="+id+"&version="+before.Version, nil, cookie)
+				}
+			}()
+			select {
+			case <-started:
+			case rec := <-response:
+				t.Fatalf("premature response %d: %s", rec.Code, rec.Body)
+			case <-time.After(4 * time.Second):
+				t.Fatal("lookup did not start")
+			}
+			next := before
+			next.UpdatedAt = before.UpdatedAt.Add(time.Second)
+			switch tc.change {
+			case "session-ended":
+				next.Sessions = nil
+			case "session-reused":
+				next.Sessions = []reportRow{{Type: "movie", MediaID: "1:7", MediaTitle: "Other movie", UserID: "43"}}
+			case "changed":
+				next.Rows = before.Rows[1:]
+				next.Version = ""
+			case "config":
+				setIntegrationConfigValues(t, root, map[string]any{"IncludedLibraryIds": []string{"2"}})
+			case "clear", "reimport":
+				if err := s.invalidateReports(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.change != "clear" {
+				if err := s.reports.save(&next); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unblock()
+			rec := <-response
+			if rec.Code != tc.status {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body)
+			}
+			if tc.status != 200 {
+				return
+			}
+			if tc.path != "media" {
+				if rec.Body.String() != "GIF89a" {
+					t.Fatal("image unavailable")
+				}
+				return
+			}
+			var result struct{ Items []reportMedia }
+			n := 2
+			if strings.HasPrefix(tc.change, "session-") {
+				n = 1
+			}
+			if json.Unmarshal(rec.Body.Bytes(), &result) != nil || len(result.Items) != n || result.Items[0].ID != movie || result.Items[0].Poster == "" || result.Items[0].Rating == nil || *result.Items[0].Rating != 9.4 || result.Items[0].Critic != nil {
+				t.Fatalf("wrong session membership or score: %s", rec.Body)
+			}
+		})
+	}
+}
+
+func TestReportArtVerifiedTautulliFallback(t *testing.T) {
+	for _, mode := range []string{"complete", "missing", "unavailable", "partial", "image", "title", "section", "key", "deleted", "taut-key", "taut-title", "taut-type", "taut-guid", "taut-section", "taut-server", "taut-thumb", "unknown", "series"} {
+		t.Run(mode, func(t *testing.T) {
+			var fallback, proxy atomic.Int32
+			const key = "71"
+			const thumb = "/library/metadata/71/thumb/90"
+			const alt = "/library/metadata/71/thumb/98"
+			kind := "movie"
+			if mode == "series" {
+				kind = "show"
+			}
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v2" {
+					if r.Header.Get("X-Api-Key") != "test-key" || r.Header.Get("X-Plex-Token") != "" {
+						t.Error("wrong Tautulli credentials")
+					}
+					q := r.URL.Query()
+					if q.Get("cmd") == "pms_image_proxy" {
+						proxy.Add(1)
+						if q.Get("img") != alt {
+							t.Errorf("unsafe alternate %q", q.Get("img"))
+						}
+						_, _ = w.Write([]byte("GIF89a"))
+						return
+					}
+					if q.Get("cmd") != "get_metadata" || q.Get("rating_key") != key {
+						t.Error("unexpected Tautulli lookup")
+					}
+					fallback.Add(1)
+					m := map[string]any{"section_id": "1", "rating_key": key, "media_type": kind, "title": "Example", "thumb": alt, "rating": "8.6", "rating_image": "rottentomatoes://image.rating.ripe", "audience_rating": 9.7, "audience_rating_image": "rottentomatoes://image.rating.upright", "guid": "plex://movie/key", "server_id": "machine"}
+					switch mode {
+					case "taut-key":
+						m["rating_key"] = "72"
+					case "taut-guid":
+						m["guid"] = "plex://movie/other"
+					case "taut-title":
+						m["title"] = "Other"
+					case "taut-server":
+						m["server_id"] = "other-machine"
+					case "taut-section":
+						m["section_id"] = "2"
+					case "taut-type":
+						m["media_type"] = "episode"
+					case "taut-thumb":
+						m["thumb"] = "/library/metadata/72/thumb/98"
+					case "unknown":
+						m["rating"] = "NaN"
+						m["rating_image"] = ""
+						delete(m, "audience_rating")
+					case "series":
+						m["rating_image"] = "imdb://image.rating"
+					}
+					writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": m}})
+					return
+				}
+				if r.Header.Get("X-Plex-Token") != "test-token" || r.Header.Get("X-Api-Key") != "" {
+					t.Error("wrong Plex credentials")
+				}
+				if r.URL.Path == "/photo/:/transcode" || r.URL.Path == thumb {
+					_, _ = w.Write([]byte("<html>unavailable</html>"))
+					return
+				}
+				if r.URL.Path != "/library/metadata/71" || r.URL.Query().Get("includeReviews") != "1" {
+					t.Error("wrong Plex request")
+				}
+				m := map[string]any{"ratingKey": key, "type": kind, "title": "Example", "librarySectionID": "1", "guid": "plex://movie/key", "rating": 8.2, "ratingImage": "rottentomatoes://image.rating.ripe", "Review": []any{map[string]any{"author": "Reviewer", "text": "Good."}}}
+				switch mode {
+				case "missing":
+					http.NotFound(w, r)
+					return
+				case "unavailable":
+					http.Error(w, "unavailable", 503)
+					return
+				case "complete", "image":
+					m["thumb"] = thumb
+					m["audienceRatingImage"] = "rottentomatoes://image.rating.upright"
+					m["audienceRating"] = 9.1
+				case "title":
+					m["title"] = "Other"
+				case "section":
+					m["librarySectionID"] = "2"
+				case "key":
+					m["ratingKey"] = "72"
+				case "deleted":
+					m["deletedAt"] = 123
+				case "unknown":
+					delete(m, "rating")
+				}
+				writeJSON(w, 200, map[string]any{"MediaContainer": map[string]any{"Metadata": []any{m}}})
+			}))
+			defer upstream.Close()
+			client := newLANOnlyHTTPClient()
+			defer client.CloseIdleConnections()
+			base, err := parseLANBaseURL(upstream.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			values := map[string]any{"ApiKey": "test-key", "TautulliUrl": upstream.URL, "PlexToken": "test-token"}
+			catalog := &pickCatalog{ctx: t.Context(), client: client, base: base, token: "test-token", serverID: "machine", includeReviews: true, libraries: map[string]DiscoveredLibrary{"1": {ID: "1", Availability: "active", MediaType: kind}}}
+			ref := reportMediaRef{id: "1:" + key, kind: kind, title: "Example"}
+			item := loadReportMedia(t.Context(), client, values, catalog, ref)
+			score := item.media
+			switch mode {
+			case "key", "section", "title", "deleted":
+				if fallback.Load() != 0 || score.ID != "" || item.thumb != nil {
+					t.Fatal("conflicting Plex identity fell through")
+				}
+				return
+			case "taut-key", "taut-title", "taut-type", "taut-guid", "taut-section", "taut-server":
+				if score.Critic == nil || *score.Critic != 82 || score.Audience != nil || item.thumb != nil {
+					t.Fatal("conflicting Tautulli item merged")
+				}
+				return
+			case "taut-thumb":
+				if item.thumb != nil {
+					t.Fatal("unrelated poster accepted")
+				}
+				return
+			case "unknown":
+				if score.Rating != nil || score.Critic != nil || score.Audience != nil {
+					t.Fatal("invalid or mislabeled score")
+				}
+				return
+			case "series":
+				if score.IMDb == nil || *score.IMDb != 8.6 || score.Critic != nil || score.Rating != nil {
+					t.Fatal("series rating unavailable or mislabeled")
+				}
+			case "complete", "image":
+				if fallback.Load() != 0 || score.Audience == nil || *score.Audience != 91 || score.Critic == nil || *score.Critic != 82 {
+					t.Fatal("complete Plex result must take priority")
+				}
+				if mode == "complete" {
+					return
+				}
+			case "missing", "unavailable":
+				if score.Critic == nil || *score.Critic != 86 || score.Audience == nil || *score.Audience != 97 || len(score.Reviews) != 0 {
+					t.Fatal("fallback missed valid metadata")
+				}
+			case "partial":
+				if score.Critic == nil || *score.Critic != 82 || score.Audience == nil || *score.Audience != 97 || len(score.Reviews) != 1 {
+					t.Fatal("partial fallback overwrote Plex score or review")
+				}
+			}
+			if item.thumb == nil {
+				t.Fatal("missing thumbnail")
+			}
+			cache := (&reportArtCache{}).current("test")
+			for range 2 {
+				if string(cache.image(t.Context(), client, values, item.thumb, false)) != "GIF89a" {
+					t.Fatal("no verified alternate image")
+				}
+			}
+			if proxy.Load() != 1 || fallback.Load() != 1 {
+				t.Fatalf("metadata/proxy calls %d/%d", fallback.Load(), proxy.Load())
+			}
+		})
+	}
+}
+
+func TestReportArtPartialRetry(t *testing.T) {
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/identity" {
+			http.NotFound(w, r)
+			return
+		}
+		m := map[string]any{"rating_key": 17, "section_id": 1, "media_type": "movie", "title": "Example", "rating": "94%", "rating_image": "rottentomatoes://image.rating.unverified"}
+		if calls.Add(1) > 1 {
+			m["thumb"] = "/library/metadata/17/thumb/15"
+			m["rating_image"] = "rottentomatoes://image.rating.upright"
+		}
+		writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": m}})
+	}))
+	defer upstream.Close()
+	values := map[string]any{"TautulliUrl": upstream.URL, "ApiKey": "test-key", "PlexToken": "test-token", "PlexServerUrl": upstream.URL}
+	cache := (&reportArtCache{}).current("test")
+	ref := reportMediaRef{id: "1:17", kind: "movie", title: "Example"}
+	lookup := func() reportMedia {
+		t.Helper()
+		items := cache.lookup(t.Context(), values, []reportMediaRef{ref}, "version")
+		if len(items) != 1 {
+			t.Fatal("missing matched title")
+		}
+		return items[0]
+	}
+	for range 2 {
+		first := lookup()
+		if first.Poster != "" || first.Audience != nil || first.Critic != nil || first.Rating != nil {
+			t.Fatal("unexpected media fields")
+		}
+	}
+	item := cache.media[ref]
+	if calls.Load() != 1 || item.retryAt.IsZero() || time.Until(item.retryAt) > 30*time.Second {
+		t.Fatal("partial match did not receive a short retry interval")
+	}
+	item.retryAt = time.Now().Add(-time.Second)
+	cache.media[ref] = item
+	next := lookup()
+	if next.Poster == "" || next.Audience == nil || *next.Audience != 94 || next.Critic != nil || calls.Load() != 2 {
+		t.Fatal("partial title did not recover")
+	}
+}
+
+func TestReportArtMovieRecovery(t *testing.T) {
+	const guid = "plex://movie/abcdef012345678900001234"
+	const other = "plex://movie/abcdef012345678900001235"
+	const title = "An Example"
+	source := reportSource{now: time.Now()}
+	lib := DiscoveredLibrary{ID: "1", MediaType: "movie", Availability: "active"}
+	history := map[string]any{"media_type": "movie", "rating_key": "71", "title": title, "guid": guid}
+	row, ok := source.row(history, lib, false)
+	if !ok || row.movieProof == "" {
+		t.Fatal("missing private identity proof")
+	}
+	snap := reportSnapshot{Libraries: map[string]DiscoveredLibrary{"1": lib}, Rows: []reportRow{row}}
+	encoded, _ := json.Marshal(snap)
+	ref, ok := reportArtRef(&snap, "1:71")
+	if !ok || ref.movieProof == "" {
+		t.Fatal("no historical reference")
+	}
+	snap.Rows[0].movieProof = ""
+	without, _ := json.Marshal(snap)
+	if string(encoded) != string(without) || strings.Contains(string(encoded), guid) {
+		t.Fatal("identity proof escaped private memory")
+	}
+	snap.Rows[0] = row
+	another := row
+	another.movieProof = reportMovieProof(other)
+	snap.Rows = append(snap.Rows, another)
+	if _, ok := reportArtRef(&snap, "1:71"); ok {
+		t.Fatal("accepted multiple movie identities for one key")
+	}
+	for _, mode := range []string{"same", "missing", "empty", "missing-proof", "unavailable", "old-conflict", "wrong-library", "incomplete", "duplicates", "wrong-guid", "changed-title", "new-conflict", "new-key-fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			var searches, newDetails, taut atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path := r.URL.Path
+				key := "73"
+				if path == "/library/metadata/71" {
+					key = "71"
+				}
+				m := map[string]any{"ratingKey": key, "type": "movie", "title": title, "guid": guid, "thumb": "/library/metadata/" + key + "/thumb/91", "ratingImage": "rottentomatoes://image.rating.ripe", "rating": 9.4, "audienceRatingImage": "rottentomatoes://image.rating.upright", "audienceRating": 9.3}
+				result := map[string]any{"librarySectionID": "1", "Metadata": []any{m}}
+				switch path {
+				case "/library/metadata/71":
+					switch mode {
+					case "same":
+					case "unavailable":
+						http.Error(w, "temporary", 503)
+						return
+					case "old-conflict":
+						m["guid"] = other
+					case "empty":
+						result["Metadata"] = []any{}
+					default:
+						http.NotFound(w, r)
+						return
+					}
+				case "/library/sections/1/all":
+					searches.Add(1)
+					if r.URL.Query().Get("title") != title || r.URL.Query().Get("type") != "1" || r.Header.Get("X-Plex-Container-Size") != "12" {
+						t.Error("unbounded search")
+					}
+					switch mode {
+					case "wrong-library":
+						m["librarySectionID"] = "2"
+					case "incomplete":
+						result["totalSize"] = 22
+					case "duplicates":
+						result["Metadata"] = []any{m, m}
+					case "wrong-guid":
+						m["guid"] = other
+					case "changed-title":
+						m["title"] = "Another Example"
+					}
+				case "/library/metadata/73":
+					newDetails.Add(1)
+					m["Review"] = []any{map[string]any{"author": "Critic", "text": "Excellent."}}
+					if mode == "new-conflict" {
+						m["guid"] = other
+					}
+					if mode == "new-key-fallback" {
+						delete(m, "thumb")
+					}
+				case "/api/v2":
+					taut.Add(1)
+					if mode != "new-key-fallback" {
+						http.NotFound(w, r)
+						return
+					}
+					if r.URL.Query().Get("cmd") != "get_metadata" || r.URL.Query().Get("rating_key") != "73" {
+						t.Error("did not use verified replacement key")
+					}
+					writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": map[string]any{"section_id": 1, "media_type": "movie", "title": title, "guid": guid, "rating_key": 73, "thumb": "/library/metadata/73/thumb/91"}}})
+					return
+				default:
+					t.Error("out-of-scope network request")
+					http.NotFound(w, r)
+					return
+				}
+				writeJSON(w, 200, map[string]any{"MediaContainer": result})
+			}))
+			defer server.Close()
+			base, err := parseLANBaseURL(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := newLANOnlyHTTPClient()
+			defer client.CloseIdleConnections()
+			catalog := &pickCatalog{ctx: t.Context(), client: client, base: base, token: "test-token", serverID: "machine", includeReviews: true, libraries: map[string]DiscoveredLibrary{"1": lib, "2": {ID: "2", MediaType: "movie", Availability: "active"}}}
+			evidence := ref
+			if mode == "missing-proof" {
+				evidence.movieProof = ""
+			}
+			item := loadReportMedia(t.Context(), client, map[string]any{"TautulliUrl": server.URL, "ApiKey": "test-key"}, catalog, evidence)
+			switch mode {
+			case "same":
+				if searches.Load() != 0 || taut.Load() != 0 || newDetails.Load() != 0 || item.thumb == nil {
+					t.Fatal("happy path incurred additional work")
+				}
+				return
+			case "missing", "empty", "new-key-fallback":
+				if item.media.ID != ref.id || item.media.Critic == nil || *item.media.Critic != 94 || item.thumb == nil || item.thumb.path != "/library/metadata/73/thumb/91" || len(item.media.Reviews) != 1 || newDetails.Load() != 1 || searches.Load() != 1 {
+					t.Fatal("missing authorized replacement")
+				}
+				return
+			case "old-conflict", "missing-proof", "unavailable":
+				if searches.Load() != 0 {
+					t.Error("searched despite no proof of an absent key")
+				}
+			case "new-conflict":
+				if newDetails.Load() != 1 {
+					t.Error("did not verify new item")
+				}
+			default:
+				if newDetails.Load() != 0 {
+					t.Error("looked up an unverified key")
+				}
+			}
+			if item.media.ID != "" || item.thumb != nil {
+				t.Fatal("unverified recovery")
+			}
+		})
+	}
+}

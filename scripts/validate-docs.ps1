@@ -156,12 +156,20 @@ $spotlightRelease = $featureReleaseMatch.Groups['version'].Value
 if ($spotlightRelease -ne $latestFeatureRelease) {
     throw "Primary Quickstart spotlights $spotlightRelease; latest feature release is $latestFeatureRelease"
 }
+$spotlightContent = $spotlightSection.Groups['content'].Value
+$spotlightLabel = [regex]::Match($spotlightContent, '(?is)<div class="eyebrow">(?<label>.*?)</div>')
+if ($spotlightLabel.Groups['label'].Value -notmatch ('\b' + [regex]::Escape($latestFeatureRelease) + '\b')) {
+    throw "Primary Quickstart feature label must identify $latestFeatureRelease"
+}
+if ($spotlightContent -notmatch 'href="CONFIGURATION\.md#[^"]+"') {
+    throw 'Primary Quickstart feature spotlight needs a link to the configuration guide section'
+}
 $releaseNotesRelative = "releases/$latestFeatureRelease.md"
 if (-not [IO.File]::Exists((Join-Path $docs $releaseNotesRelative))) {
     throw "Feature spotlight release notes are missing: $releaseNotesRelative"
 }
 $escapedReleaseLink = [regex]::Escape('href="' + $releaseNotesRelative + '"')
-if ($spotlightSection.Groups['content'].Value -notmatch $escapedReleaseLink) {
+if ($spotlightContent -notmatch $escapedReleaseLink) {
     throw "Primary Quickstart feature spotlight does not link to $releaseNotesRelative"
 }
 Write-Host "[PASS] Primary Quickstart spotlights latest feature release: $latestFeatureRelease"

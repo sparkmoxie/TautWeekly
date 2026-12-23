@@ -223,11 +223,24 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - Select a day on the graph or a weekday and hour in **Viewing patterns** to
   see the matching plays. Search and sort **Play history** to find a title
   or compare players and platforms.
+- Select a totals card to rank titles in **Play history** by total plays,
+  combined watch time, distinct viewers or Direct Play percentage. This uses
+  the matching plays across all pages. Episodes count toward their series.
+  Select the same card again to reverse the order. Open a title to see its
+  individual plays, then choose **Back to titles** to return to that page.
+  Choose **Individual plays** to exit the ranking. Use **Played** to sort
+  by date or **Duration** to sort individual plays by length.
+- Hover over a **Stream type** slice or focus it with the keyboard to see
+  its share. Click, tap or use the keyboard to select the slice and see the
+  matching plays in **Play history**.
+- Scroll through **Top users** to see everyone in the filtered rankings.
 - **Most watched** includes repeat plays. **Most popular** counts each
   identified viewer once per movie. Episodes roll up to their series.
-  Available metadata can include Rotten Tomatoes scores and reviews for
-  movies and IMDb scores for shows. A missing score leaves the play in the
-  report.
+- Open a title for available artwork, Rotten Tomatoes scores and reviews
+  for movies, or IMDb scores for shows. Manager can fill gaps from Tautulli
+  when it verifies the title. A score with an unknown provider appears
+  separately. A play still counts if its [artwork or rating is
+  missing](TROUBLESHOOTING.md#a-server-reports-title-has-no-poster-or-rating).
 - When Tautulli links a resumed play to its earlier segments, Reports counts
   one play and adds up the segments' watch time. Unidentified plays contribute
   to the totals and stay out of the named viewer count.
@@ -235,12 +248,28 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
   Tautulli records them in history. Reports can include partial plays, so
   totals may differ from the newsletter's [weekly highlights](#weekly-activity-qualification).
 
+### Explore one viewer
+
+Select one named user to replace the movie and TV rankings with that
+viewer's activity. **Viewing history** shows their avatar when available,
+plus plays and watch time for the last 24 hours, 7 days, 30 days and 60 days.
+These totals follow your library filter and always show all four periods.
+
+**Player stats** and **Recently played** follow the selected date range.
+Compare play counts and watch time by player, then scroll through the
+recent posters. Select a title to inspect that play.
+
+The rest of Reports stays in place and follows the user filter. For example,
+search **Play history** for a movie and sort the results to see when that
+viewer last played it. Select multiple users to return to comparisons.
+
 ### Refresh and clear the snapshot
 
-Selecting **Reports** checks Tautulli for saved activity. Use **Refresh** to
-check again. **Auto** checks every 30 seconds while Reports is visible and
-pauses when the tab is hidden. It starts off for a new session. Filtering and
-sorting use the local snapshot.
+Manager checks Tautulli when you open **Reports** and every 30 seconds
+while Reports is visible. Automatic checks pause when you leave Reports or
+hide the browser tab. After a failed check Manager waits longer between
+retries. Use **Refresh** to check immediately. Filtering and sorting use
+the local snapshot.
 
 Manager keeps today and the previous 59 calendar days in the Manager
 server's time zone. The snapshot covers active libraries in the saved
@@ -251,7 +280,7 @@ rejects the incomplete update. Selecting fewer libraries in **Config** also
 changes the scope of your newsletters.
 
 **Clear snapshot** removes Manager's local report data. Tautulli keeps its
-history, so a later refresh can bring those plays back. See
+history. Use **Refresh** to import that history again. See
 [report privacy](SECURITY.md#server-reports) before granting Manager access.
 
 ## Persistent deleted-item cache

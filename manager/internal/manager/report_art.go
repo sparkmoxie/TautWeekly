@@ -2,10 +2,14 @@ package manager
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,20 +53,38 @@ type reportMedia struct {
 	Critic   *int           `json:"critic,omitempty"`
 	Audience *int           `json:"audience,omitempty"`
 	IMDb     *float64       `json:"imdb,omitempty"`
+	Rating   *float64       `json:"rating,omitempty"`
 	Poster   string         `json:"poster"`
 	Reviews  []reportReview `json:"reviews,omitempty"`
 }
 
-type reportMediaRef struct{ id, kind, title string }
+type reportMediaRef struct{ id, kind, title, movieProof string }
+
+// A library rebuild can change the numeric key while preserving the movie's
+// Plex GUID. Never search on the strength of a title alone or a local ID.
+var reportMovieGUID = regexp.MustCompile(`^plex://movie/[A-Za-z0-9_-]{1,128}$`)
+
+func reportMovieProof(guid string) string {
+	if !reportMovieGUID.MatchString(guid) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(guid))
+	return string(sum[:])
+}
+
 type reportArtItem struct {
-	media reportMedia
-	thumb *reportThumbnail
+	media   reportMedia
+	thumb   *reportThumbnail
+	retryAt time.Time
 }
 type reportThumbnail struct {
 	path string
 	plex *url.URL
-	mu   sync.Mutex
-	data []byte
+	// The alternate image must be independently corroborated by Tautulli.
+	ref                     reportMediaRef
+	server, guid, alternate string
+	mu                      sync.Mutex
+	data                    []byte
 }
 
 // Keep artwork separate from the persistent snapshot. A reset discards the
@@ -106,16 +128,41 @@ func (s *Server) reportArtScope(version string) (*reportSnapshot, map[string]any
 	return snapshot, values, s.reportArt.current(snapshot.ConfigRevision)
 }
 
-func (s *Server) reportArtCurrent(r *http.Request, before *reportSnapshot) bool {
+// A refresh may advance UpdatedAt without changing history. Sessions aren't
+// part of Version, so recheck their references against the current snapshot.
+// The cache generation also distinguishes clear + reimport of identical rows.
+func (s *Server) reportArtCurrent(r *http.Request, before *reportSnapshot, window *reportArtWindow) *reportSnapshot {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return false
+		return nil
 	}
 	if _, ok := s.auth.authenticate(cookie.Value); !ok {
-		return false
+		return nil
 	}
 	now, _ := s.reportArtSnapshot()
-	return now != nil && now.Version == before.Version && now.ConfigRevision == before.ConfigRevision && now.UpdatedAt.Equal(before.UpdatedAt)
+	if now == nil || now.Version != before.Version || now.ConfigRevision != before.ConfigRevision {
+		return nil
+	}
+	s.reportArt.mu.Lock()
+	defer s.reportArt.mu.Unlock()
+	if s.reportArt.window != window {
+		return nil
+	}
+	return now
+}
+
+func reportAvatarAllowed(snap *reportSnapshot, id string) bool {
+	if !validTautulliUserID(id) {
+		return false
+	}
+	for _, rows := range [][]reportRow{snap.Rows, snap.Sessions} {
+		for _, row := range rows {
+			if row.UserID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // A browser never gets a generic Plex lookup or an image proxy URL. Only
@@ -125,6 +172,7 @@ func reportArtRef(snap *reportSnapshot, id string) (reportMediaRef, bool) {
 	if !ok || !validPickID(section) || !validPickID(key) {
 		return reportMediaRef{}, false
 	}
+	var result reportMediaRef
 	for _, rows := range [][]reportRow{snap.Rows, snap.Sessions} {
 		for _, row := range rows {
 			if row.MediaID != id {
@@ -137,12 +185,21 @@ func reportArtRef(snap *reportSnapshot, id string) (reportMediaRef, bool) {
 				title = row.Title
 			}
 			library := snap.Libraries[section]
-			if (kind == "movie" || kind == "show") && title != "" && library.MediaType == kind && library.Availability == "active" {
-				return reportMediaRef{id, kind, title}, true
+			if (kind != "movie" && kind != "show") || title == "" || library.MediaType != kind || library.Availability != "active" {
+				continue
+			}
+			if result.id == "" {
+				result = reportMediaRef{id: id, kind: kind, title: title, movieProof: row.movieProof}
+				if result.movieProof == "" {
+					return result, true
+				}
+			} else if row.movieProof != "" && row.movieProof != result.movieProof {
+				// A reused historical key cannot be proven to represent a single movie.
+				return reportMediaRef{}, false
 			}
 		}
 	}
-	return reportMediaRef{}, false
+	return result, result.id != ""
 }
 
 func (s *Server) handleReportMedia(w http.ResponseWriter, r *http.Request) {
@@ -160,19 +217,29 @@ func (s *Server) handleReportMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refs := make([]reportMediaRef, 0, len(req.IDs))
-	seen := map[string]bool{}
+	seen := map[string]reportMediaRef{}
 	for _, id := range req.IDs {
-		if ref, ok := reportArtRef(snap, id); ok && !seen[id] {
+		if ref, ok := reportArtRef(snap, id); ok && seen[id].id == "" {
 			refs = append(refs, ref)
-			seen[id] = true
+			seen[id] = ref
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), pickLookupTimeout)
 	defer cancel()
 	items := cache.lookup(ctx, values, refs, req.Version)
-	if !s.reportArtCurrent(r, snap) {
+	current := s.reportArtCurrent(r, snap, cache)
+	if current == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if current != snap {
+		keep := items[:0]
+		for _, item := range items {
+			if ref, ok := reportArtRef(current, item.ID); ok && ref == seen[item.ID] {
+				keep = append(keep, item)
+			}
+		}
+		items = keep
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -183,7 +250,8 @@ func (c *reportArtWindow) lookup(ctx context.Context, values map[string]any, ref
 	items := make([]reportMedia, 0, len(refs))
 	var missing []reportMediaRef
 	for _, ref := range refs {
-		if _, ok := c.media[ref]; !ok {
+		if item, ok := c.media[ref]; !ok || !item.retryAt.IsZero() && time.Now().After(item.retryAt) {
+			delete(c.media, ref)
 			missing = append(missing, ref)
 		}
 	}
@@ -192,19 +260,32 @@ func (c *reportArtWindow) lookup(ctx context.Context, values map[string]any, ref
 		defer client.CloseIdleConnections()
 		var catalog *pickCatalog
 		if runtimePlexToken(values) != "" {
+			connection, stop := context.WithTimeout(ctx, pickSectionTimeout)
 			var err error
-			catalog, err = connectPickCatalog(ctx, values, client)
-			if err != nil {
-				missing = nil
-			} else {
+			catalog, err = connectPickCatalog(connection, values, client)
+			stop()
+			if err == nil {
+				catalog.ctx = ctx
 				catalog.includeReviews = true
+			} else if !errors.Is(err, errIntegrationConnection) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, errPlexNotFound) {
+				// Refuse catalog identity, policy or authentication conflicts.
+				missing = nil
 			}
 		}
 		loaded := make([]reportArtItem, len(missing))
+		// A slow lookup must not block every fourth title behind it.
+		jobs := make(chan int, len(missing))
+		for i := range missing {
+			jobs <- i
+		}
+		close(jobs)
 		var workers sync.WaitGroup
-		for i := range min(len(missing), pickSearchWorkers) {
+		for range min(len(missing), pickSearchWorkers) {
 			workers.Go(func() {
-				for j := i; j < len(missing) && ctx.Err() == nil; j += pickSearchWorkers {
+				for j := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
 					loaded[j] = loadReportMedia(ctx, client, values, catalog, missing[j])
 				}
 			})
@@ -222,6 +303,11 @@ func (c *reportArtWindow) lookup(ctx context.Context, values map[string]any, ref
 		}
 		for i, item := range loaded {
 			if item.media.ID != "" {
+				// Deduplicate immediate card requests without pinning a missing
+				// poster for ten minutes. An automatic refresh runs every 30s.
+				if item.thumb == nil {
+					item.retryAt = time.Now().Add(15 * time.Second)
+				}
 				c.media[missing[i]] = item
 			}
 		}
@@ -239,64 +325,246 @@ func (c *reportArtWindow) lookup(ctx context.Context, values map[string]any, ref
 	return items
 }
 
-func loadReportMedia(ctx context.Context, client *http.Client, values map[string]any, catalog *pickCatalog, ref reportMediaRef) reportArtItem {
+// Recover only an absent movie. The bounded, complete section page must
+// identify one current key. Never let a truncated search hide an ambiguity.
+func recoverReportMovie(catalog *pickCatalog, ref reportMediaRef) (*pickCandidate, bool) {
 	section, key, _ := strings.Cut(ref.id, ":")
-	var candidate *pickCandidate
-	var base *url.URL
+	if ref.kind != "movie" || ref.movieProof == "" || catalog.libraries[section].MediaType != "movie" {
+		return nil, true
+	}
+	page, err := catalog.searchSection(section, ref.title, true)
+	if err != nil {
+		return nil, true
+	}
+	var match *pickCandidate
+	for _, m := range page.items() {
+		if reportMovieProof(m.Guid) != ref.movieProof {
+			continue
+		}
+		library, ok := plexPickSection(page, m)
+		if !ok || library != "" && library != section || match != nil || string(m.RatingKey) == key ||
+			m.Type != "movie" || !strings.EqualFold(strings.TrimSpace(m.Title), ref.title) {
+			return nil, false
+		}
+		match = catalog.candidate(m, section)
+		if match == nil {
+			return nil, false
+		}
+	}
+	if match == nil {
+		return nil, true
+	}
+	// Recheck the candidate before accepting its artwork and attributed reviews.
+	current, err := catalog.exact(match.RatingKey, section, false)
+	if err != nil || current == nil || current.Guid != match.Guid || current.Type != ref.kind ||
+		!strings.EqualFold(current.Title, ref.title) {
+		return nil, false
+	}
+	return current, true
+}
+
+// Keep the distinction between unavailable metadata and an explicit identity
+// conflict. Only the former may be filled from the other service.
+func reportPlexCandidate(ctx context.Context, catalog *pickCatalog, ref reportMediaRef) (*pickCandidate, bool) {
+	section, key, _ := strings.Cut(ref.id, ":")
+	if catalog.libraries[section].MediaType != ref.kind {
+		return nil, false
+	}
+	local := *catalog
+	local.ctx = ctx
+	container, err := local.readContainer("library/metadata/"+key, url.Values{"includeOptionalElements": {"Rating"}, "includeReviews": {"1"}})
+	if errors.Is(err, errPlexNotFound) {
+		return recoverReportMovie(&local, ref)
+	}
+	if err != nil {
+		return nil, !errors.Is(err, errLANOnlyDestination) && !strings.Contains(err.Error(), "authentication rejected")
+	}
+	items := container.items()
+	if len(items) == 0 {
+		if library, ok := plexPickSection(container, plexPickMetadata{}); !ok || library != "" && library != section {
+			return nil, false
+		}
+		return recoverReportMovie(&local, ref)
+	}
+	if len(items) != 1 {
+		return nil, false
+	}
+	m := items[0]
+	library, ok := plexPickSection(container, m)
+	if !ok || library != "" && library != section || m.deleted() ||
+		string(m.RatingKey) != key || m.Type != ref.kind || !strings.EqualFold(strings.TrimSpace(m.Title), ref.title) {
+		return nil, false
+	}
+	if ref.movieProof != "" && m.Guid != "" && reportMovieProof(m.Guid) != ref.movieProof {
+		return nil, false
+	}
+	if library == "" || m.Guid == "" {
+		match, err := local.matchScopedPick(m, section)
+		if err != nil || match == nil {
+			return nil, true
+		}
+		m.Guid = match.Guid
+		if m.posterPath(key) == "" {
+			m.Thumb = match.posterPath
+		}
+	}
+	if ref.movieProof != "" && reportMovieProof(m.Guid) != ref.movieProof {
+		return nil, false
+	}
+	candidate := local.candidate(m, section)
+	return candidate, candidate != nil
+}
+
+func loadReportMedia(ctx context.Context, client *http.Client, values map[string]any, catalog *pickCatalog, ref reportMediaRef) reportArtItem {
+	var item reportArtItem
+	var server, guid string
+	lookupRef := ref
 	if catalog != nil {
-		if catalog.libraries[section].MediaType != ref.kind {
-			return reportArtItem{}
+		server = catalog.serverID
+		direct, cancel := context.WithTimeout(ctx, pickSectionTimeout)
+		candidate, allowed := reportPlexCandidate(direct, catalog, ref)
+		cancel()
+		if !allowed {
+			return item
 		}
-		found, err := catalog.exact(key, section, false)
-		if err != nil || found == nil || found.Type != ref.kind || !strings.EqualFold(found.Title, ref.title) {
-			return reportArtItem{}
-		}
-		candidate, base = found, catalog.base
-		for _, review := range candidate.reviews {
-			text := review.Author + review.Source + review.Text
-			if strings.Contains(text, catalog.token) || strings.Contains(text, configMapString(values, "ApiKey")) {
-				candidate.reviews = nil
-				break
+		if candidate != nil {
+			guid = candidate.Guid
+			// Continue any provider/image fallback using the verified current key.
+			// The browser and report history retain only the historical media ID.
+			lookupRef.id = candidate.SectionID + ":" + candidate.RatingKey
+			item.media = reportMedia{ID: ref.id, Critic: candidate.Critic, Audience: candidate.Audience, IMDb: candidate.IMDb, Reviews: candidate.reviews}
+			for _, review := range item.media.Reviews {
+				text := review.Author + review.Source + review.Text
+				if strings.Contains(text, catalog.token) || strings.Contains(text, configMapString(values, "ApiKey")) {
+					item.media.Reviews = nil
+					break
+				}
+			}
+			if candidate.posterPath != "" {
+				item.thumb = &reportThumbnail{path: candidate.posterPath, plex: catalog.base, ref: lookupRef, server: server, guid: guid}
 			}
 		}
-	} else {
-		// A direct Plex token is optional. Tautulli exposes provider-tagged
-		// ratings and the verified Plex thumb even on Tautulli-only installs.
-		taut, err := parseLANBaseURL(configMapString(values, "TautulliUrl"))
-		if err != nil {
-			return reportArtItem{}
-		}
-		var m struct {
-			RatingKey     plexPickID `json:"rating_key"`
-			SectionID     plexPickID `json:"section_id"`
-			MediaType     string     `json:"media_type"`
-			Title         string     `json:"title"`
-			Thumb         string     `json:"thumb"`
-			Rating        any        `json:"rating"`
-			Audience      any        `json:"audience_rating"`
-			RatingImage   string     `json:"rating_image"`
-			AudienceImage string     `json:"audience_rating_image"`
-		}
-		if tautulliCommandWithParams(ctx, client, taut, configMapString(values, "ApiKey"), "get_metadata", url.Values{"rating_key": {key}}, &m) != nil ||
-			string(m.SectionID) != section || string(m.RatingKey) != key || m.MediaType != ref.kind || !strings.EqualFold(m.Title, ref.title) {
-			return reportArtItem{}
-		}
-		candidate = &pickCandidate{pickSelection: pickSelection{Type: ref.kind}, posterPath: pickPosterPath(key, m.Thumb)}
-		number := func(n any) json.Number {
-			switch v := n.(type) {
-			case json.Number:
-				return v
-			case string:
-				return json.Number(v)
+	}
+	movie := ref.kind == "movie"
+	if item.thumb != nil && (movie && item.media.Critic != nil && item.media.Audience != nil || !movie && item.media.IMDb != nil) {
+		return item
+	}
+	fallback := tautulliReportMedia(ctx, client, values, lookupRef, server, guid)
+	if item.media.ID == "" {
+		return fallback
+	}
+	if item.thumb == nil {
+		item.thumb = fallback.thumb
+	} else if fallback.thumb != nil {
+		item.thumb.alternate = fallback.thumb.path
+	}
+	if item.media.Critic == nil {
+		item.media.Critic = fallback.media.Critic
+	}
+	if item.media.Audience == nil {
+		item.media.Audience = fallback.media.Audience
+	}
+	if item.media.IMDb == nil {
+		item.media.IMDb = fallback.media.IMDb
+	}
+	if item.media.Critic == nil && item.media.Audience == nil && item.media.IMDb == nil {
+		item.media.Rating = fallback.media.Rating
+	}
+	return item
+}
+
+// get_metadata may expose an unattributed rating, a percentage, or named
+// provider scores. A bare number is never evidence of a specific provider.
+func reportScore(raw any) json.Number {
+	switch v := raw.(type) {
+	case json.Number:
+		return v
+	case string:
+		text := strings.TrimSpace(v)
+		if pct, ok := strings.CutSuffix(text, "%"); ok {
+			n, err := json.Number(strings.TrimSpace(pct)).Float64()
+			if err == nil && n >= 0 && n <= 100 {
+				return json.Number(strconv.FormatFloat(n/10, 'f', -1, 64))
 			}
 			return ""
 		}
-		candidate.addRating(m.RatingImage, "critic", number(m.Rating))
-		candidate.addRating(m.AudienceImage, "audience", number(m.Audience))
+		return json.Number(text)
 	}
-	item := reportArtItem{media: reportMedia{ID: ref.id, Critic: candidate.Critic, Audience: candidate.Audience, IMDb: candidate.IMDb, Reviews: candidate.reviews}}
-	if candidate.posterPath != "" {
-		item.thumb = &reportThumbnail{path: candidate.posterPath, plex: base}
+	return ""
+}
+
+func tautulliReportMedia(ctx context.Context, client *http.Client, values map[string]any, ref reportMediaRef, server, guid string) reportArtItem {
+	section, key, ok := strings.Cut(ref.id, ":")
+	if !ok || !validPickID(section) || !validPickID(key) {
+		return reportArtItem{}
+	}
+	taut, err := parseLANBaseURL(configMapString(values, "TautulliUrl"))
+	if err != nil {
+		return reportArtItem{}
+	}
+	var m struct {
+		RatingKey     plexPickID `json:"rating_key"`
+		SectionID     plexPickID `json:"section_id"`
+		ServerID      string     `json:"server_id"`
+		Machine       string     `json:"machine_identifier"`
+		PMS           string     `json:"pms_identifier"`
+		Guid          string     `json:"guid"`
+		MediaType     string     `json:"media_type"`
+		Title         string     `json:"title"`
+		Thumb         string     `json:"thumb"`
+		Rating        any        `json:"rating"`
+		Audience      any        `json:"audience_rating"`
+		RatingImage   string     `json:"rating_image"`
+		AudienceImage string     `json:"audience_rating_image"`
+	}
+	lookup, cancel := context.WithTimeout(ctx, pickSectionTimeout)
+	defer cancel()
+	apiKey := configMapString(values, "ApiKey")
+	if tautulliCommandWithParams(lookup, client, taut, apiKey, "get_metadata", url.Values{"rating_key": {key}}, &m) != nil ||
+		string(m.SectionID) != section || string(m.RatingKey) != key || m.MediaType != ref.kind ||
+		!strings.EqualFold(strings.TrimSpace(m.Title), ref.title) || guid != "" && m.Guid != "" && guid != m.Guid ||
+		ref.movieProof != "" && m.Guid != "" && reportMovieProof(m.Guid) != ref.movieProof {
+		return reportArtItem{}
+	}
+	for _, id := range []string{m.ServerID, m.Machine, m.PMS} {
+		if id == "" {
+			continue
+		}
+		if server == "" {
+			var identity struct {
+				Machine string `json:"machine_identifier"`
+			}
+			if tautulliCommand(lookup, client, taut, apiKey, "get_server_identity", &identity) != nil {
+				return reportArtItem{}
+			}
+			server = identity.Machine
+		}
+		if !validPickMachine(server) || id != server {
+			return reportArtItem{}
+		}
+	}
+	candidate := pickCandidate{pickSelection: pickSelection{Type: ref.kind}}
+	score := reportScore(m.Rating)
+	addRating := func(image string, value json.Number) {
+		switch image {
+		case "rottentomatoes://image.rating.ripe", "rottentomatoes://image.rating.rotten":
+			candidate.addRating(image, "critic", value)
+		case "rottentomatoes://image.rating.upright", "rottentomatoes://image.rating.spilled":
+			candidate.addRating(image, "audience", value)
+		case "imdb://image.rating":
+			candidate.addRating(image, "", value)
+		}
+	}
+	addRating(m.RatingImage, score)
+	addRating(m.AudienceImage, reportScore(m.Audience))
+	item := reportArtItem{media: reportMedia{ID: ref.id, Critic: candidate.Critic, Audience: candidate.Audience, IMDb: candidate.IMDb}}
+	if m.RatingImage == "" && candidate.Critic == nil && candidate.Audience == nil && candidate.IMDb == nil {
+		if n, err := score.Float64(); err == nil && !math.IsNaN(n) && n >= 0 && n <= 10 {
+			item.media.Rating = &n
+		}
+	}
+	if path := pickPosterPath(key, m.Thumb); path != "" {
+		item.thumb = &reportThumbnail{path: path}
 	}
 	return item
 }
@@ -362,20 +630,13 @@ func (s *Server) serveReportArt(w http.ResponseWriter, r *http.Request, avatar b
 	client := newLANOnlyHTTPClient()
 	defer client.CloseIdleConnections()
 	var thumb *reportThumbnail
+	var ref reportMediaRef
+	var ok bool
 	if avatar {
-		allowed := false
-		for _, rows := range [][]reportRow{snap.Rows, snap.Sessions} {
-			for _, row := range rows {
-				if row.UserID == id {
-					allowed = true
-					break
-				}
-			}
-		}
-		if validTautulliUserID(id) && allowed {
+		if reportAvatarAllowed(snap, id) {
 			thumb = cache.avatar(ctx, client, values, id)
 		}
-	} else if ref, ok := reportArtRef(snap, id); ok {
+	} else if ref, ok = reportArtRef(snap, id); ok {
 		cache.mediaMu.Lock()
 		item, cached := cache.media[ref]
 		cache.mediaMu.Unlock()
@@ -395,7 +656,17 @@ func (s *Server) serveReportArt(w http.ResponseWriter, r *http.Request, avatar b
 	}
 	body := cache.image(ctx, client, values, thumb, avatar)
 	kind := pickImageType(body)
-	if kind == "" || !s.reportArtCurrent(r, snap) {
+	current := s.reportArtCurrent(r, snap, cache)
+	allowed := current != nil
+	if allowed && current != snap {
+		if avatar {
+			allowed = reportAvatarAllowed(current, id)
+		} else {
+			now, found := reportArtRef(current, id)
+			allowed = found && now == ref
+		}
+	}
+	if kind == "" || !allowed {
 		http.NotFound(w, r)
 		return
 	}
@@ -416,16 +687,30 @@ func (c *reportArtWindow) image(ctx context.Context, client *http.Client, values
 		return nil
 	}
 	var body []byte
+	path := t.path
 	if t.plex != nil {
 		// Request a small Plex rendition first. Never persist artwork on disk.
 		endpoint := integrationEndpoint(t.plex, "photo/:/transcode")
 		endpoint.RawQuery = url.Values{"url": {t.path}, "width": {"144"}, "height": {"216"}, "minSize": {"1"}}.Encode()
 		token := runtimePlexToken(values)
-		body, _ = requestPlexResource(ctx, client, endpoint, token, "image/*")
+		direct, cancel := context.WithTimeout(ctx, 2*pickSectionTimeout)
+		body, _ = requestPlexResource(direct, client, endpoint, token, "image/*")
 		if pickImageType(body) == "" {
-			body, _ = requestPlexResource(ctx, client, integrationEndpoint(t.plex, t.path), token, "image/*")
+			body, _ = requestPlexResource(direct, client, integrationEndpoint(t.plex, t.path), token, "image/*")
 		}
-	} else {
+		cancel()
+		if pickImageType(body) == "" {
+			path = t.alternate
+			if path == "" {
+				fallback := tautulliReportMedia(ctx, client, values, t.ref, t.server, t.guid)
+				if fallback.thumb == nil {
+					return nil
+				}
+				path = fallback.thumb.path
+			}
+		}
+	}
+	if pickImageType(body) == "" {
 		base, err := parseLANBaseURL(configMapString(values, "TautulliUrl"))
 		if err != nil {
 			return nil
@@ -435,7 +720,7 @@ func (c *reportArtWindow) image(ctx context.Context, client *http.Client, values
 		if avatar {
 			width, height = "80", "80"
 		}
-		endpoint.RawQuery = url.Values{"cmd": {"pms_image_proxy"}, "img": {t.path}, "width": {width}, "height": {height}, "img_format": {"jpg"}}.Encode()
+		endpoint.RawQuery = url.Values{"cmd": {"pms_image_proxy"}, "img": {path}, "width": {width}, "height": {height}, "img_format": {"jpg"}}.Encode()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
 			return nil
