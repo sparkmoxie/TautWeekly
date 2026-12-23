@@ -169,7 +169,6 @@ table,tbody,tr,td{display:block;width:auto}thead{display:none}tr{display:grid;gr
 #nowToggle i{width:7px;height:7px;background:currentColor;box-shadow:0 0 9px #59d6a35c}
 #nowToggle .ic{transition:transform .2s}
 #nowToggle[aria-expanded=true] .ic{transform:rotate(180deg)}
-#autoStatus{font-weight:550;white-space:nowrap}
 .syncTime{margin-right:auto}
 #refreshSnapshot{min-height:36px;height:36px;background:#f8bd390c;border-color:#f8bd393b;color:var(--gold)}
 #refreshSnapshot .ic{color:inherit}
@@ -203,7 +202,7 @@ table,tbody,tr,td{display:block;width:auto}thead{display:none}tr{display:grid;gr
 }
 @media(max-width:550px){
  .syncRow{font-size:11px;gap:8px;margin:-8px 1px 6px}
- .syncRow button,#autoStatus{font-size:11.5px;gap:5px}
+ .syncRow button{font-size:11.5px;gap:5px}
  .syncTime span,#refreshSnapshot span{display:none}
  #refreshSnapshot{width:44px;padding:0;border:none;background:none;margin-right:0}
  #refreshSnapshot .ic{width:19px;height:19px}
@@ -211,7 +210,7 @@ table,tbody,tr,td{display:block;width:auto}thead{display:none}tr{display:grid;gr
 }
 @media(max-width:355px){
  .syncRow{gap:5px}
- .syncRow button,#autoStatus{gap:4px;font-size:11px}
+ .syncRow button{gap:4px;font-size:11px}
  #nowToggle [data-icon]{display:none}
 }
 

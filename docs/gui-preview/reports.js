@@ -1016,7 +1016,6 @@ window.TautWeeklyReports = (() => {
       busy=value;
       refreshButton.setAttribute("aria-busy",String(value));
       refreshButton.disabled=value;
-      $("autoStatus").hidden=!version;
       if (!value) requestArt();
       $("clearReport").disabled=value||!version;
       schedule();
