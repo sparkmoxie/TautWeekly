@@ -70,6 +70,7 @@ window.TautWeeklyReports = (() => {
   }
 
   function navigate(view, section, explicit) {
+    if (menu?.open) menu.close();
     markMore();
     if (view !== "reports") {
       if (instance) remembered = instance.remember();

@@ -5040,7 +5040,6 @@ function initializePreviewIndexNavigation() {
 
 function selectView(name, options = {}) {
   const section = options.section || "";
-  byId("manager-more")?.close?.();
   if (options.updateHistory !== false) {
     const hash = window.TautWeeklyUpdateUI.hashForRoute(name, section);
     if (window.location.hash !== hash) {

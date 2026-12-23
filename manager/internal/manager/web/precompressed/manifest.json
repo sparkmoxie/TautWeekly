@@ -16,17 +16,17 @@
       }
     },
     "app.js": {
-      "sha256": "e55e0936fa5bf4a4a27761bbd4b28b288c96f59674a73518224ff0070d360fe2",
-      "bytes": 279587,
+      "sha256": "a5dfa5495c44d34e99bcc07dbfc7a5872fae30d7d75b60221bcc4e7423c8ba9f",
+      "bytes": 279552,
       "gzip": {
         "file": "precompressed/app.js.gz",
-        "bytes": 61494,
-        "sha256": "aa4c9bc7b25a01e850ee42bd17a4296b74703f6342ce2b2487e58d57ac1e4dfb"
+        "bytes": 61481,
+        "sha256": "3ac78e9b111de26ff96728df8e6c30e4ecc5b950dbedeaa8efecc78da509f6a1"
       },
       "br": {
         "file": "precompressed/app.js.br",
-        "bytes": 49857,
-        "sha256": "d2a66a90764d443eb84f726228ba257bf197648b43a13046845afb20919fc012"
+        "bytes": 49885,
+        "sha256": "1f32de0e15ae9acd88db841c767bcbdac55e4628c3f467f0c51027e7bf40e14a"
       }
     },
     "dompurify-3.5.0.min.js": {
@@ -160,17 +160,17 @@
       }
     },
     "reports.js": {
-      "sha256": "aa3176839e69f5c000bbefb9bd3eadcc6e66e0aac2a34d935e72130b68185df0",
-      "bytes": 61830,
+      "sha256": "3dd4d6291accdc5db8bcd8fadaa5e5c59841c28205a8c59e361356762fe1d5b9",
+      "bytes": 61864,
       "gzip": {
         "file": "precompressed/reports.js.gz",
-        "bytes": 20396,
-        "sha256": "f2e8714b6a7c6c5a21239de2f6a1873b361386a7db92158b8091c14af90def18"
+        "bytes": 20397,
+        "sha256": "a0b3c371a44505a94798697ae409a2d45a4bcebee95ac2779d8301323d8a7560"
       },
       "br": {
         "file": "precompressed/reports.js.br",
-        "bytes": 18205,
-        "sha256": "076458046423e53cfd9db806f5a7c55454009465fcc92b5588709336c6cef4ba"
+        "bytes": 18202,
+        "sha256": "ac5ed84398595c81673156747c10c74f92247dd12abb80b6a1c964dc3307f6cb"
       }
     },
     "rich-card.js": {
