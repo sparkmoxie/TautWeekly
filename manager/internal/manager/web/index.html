@@ -161,7 +161,7 @@
         <div class="syncRow">
         <button type="button" id="nowToggle" aria-expanded="false" aria-controls="sessions"><i></i><span id="nowLabel">Now playing</span><span data-icon="down"></span></button>
         <span class="syncTime"><span>Updated </span><time id="asOf">—</time></span>
-        <button id="autoSync" type="button" aria-checked="false" role="switch" aria-label="Auto-refresh every 30 seconds" title="Check for changes every 30 seconds while Reports is visible">Auto 30s<span></span></button>
+        <span id="autoStatus" title="Checks for changes every 30 seconds while Reports is visible" hidden>Auto 30s</span>
         <button type="button" class="ctl" id="refreshSnapshot" title="Check Tautulli for changes" aria-label="Refresh server report"><svg class="ic" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.6M20 4v7h-7"/></svg><span>Refresh</span></button>
         </div>
         <section id="sessions" aria-label="Now playing" hidden><div id="sessionList"></div><p>Active sessions enter the totals once they appear in history.</p></section>
@@ -170,6 +170,7 @@
         <div id="reportData" hidden>
         <div id="applied" class="row" hidden></div>
         <section id="metrics" aria-label="Activity totals"></section>
+        <section id="viewerPanel" aria-label="Viewer history" hidden></section>
         <section id="leaderSection" aria-label="Movie and TV rankings">
         <div id="titlesMenu" role="group" aria-label="Choose ranking" class="seg"></div>
         <div id="leaders"></div>
@@ -182,18 +183,19 @@
         <div id="plot" role="slider" tabindex="0" aria-label="Daily activity. Use arrow keys to browse and Enter for play history." aria-valuemin="1" aria-controls="history"></div>
         <div class="foot row spread"><span id="chartHint">Select a day for play history</span><button class="link row" id="jump">Play history <span data-icon="arrow"></span></button></div>
         </section>
-        <section class="panel ranks" aria-label="User ranking"><div class="row spread paneltop"><h2 id="rankTitle">Top users</h2><span id="rankUnit" class="unit">Plays</span></div>
-        <div id="ranking"></div><div class="foot row spread"><span id="unknown"></span><button id="compare" class="link row">Compare <span data-icon="users"></span></button></div></section>
+        <section class="panel ranks" aria-labelledby="rankTitle"><div class="row spread paneltop"><h2 id="rankTitle">Top users</h2><span id="rankUnit" class="unit">Plays</span></div>
+        <div id="ranking" role="group" aria-labelledby="rankTitle"></div><div class="foot row spread"><span id="unknown"></span><button id="compare" class="link row">Compare <span data-icon="users"></span></button></div></section>
         </div>
         <div class="pair secondary">
         <section class="panel heat" id="patterns" tabindex="-1"><div class="row spread paneltop"><h2>Viewing patterns</h2><div class="key row">Less <span id="steps"></span> More</div></div>
         <div id="heatmap" role="group" aria-label="Activity by weekday and start hour. Use arrow keys to explore."></div><div class="foot" id="heatHint" aria-live="polite"></div></section>
-        <section class="panel methods"><div class="row spread paneltop"><h2>Stream type</h2><span class="unit" id="streamUnit"></span></div><div class="donut"><div id="wheel"></div><div id="splits"></div></div><div class="foot" id="streamHint"></div></section>
+        <section class="panel methods" aria-labelledby="streamTitle"><div class="row spread paneltop"><h2 id="streamTitle">Stream type</h2><span class="unit" id="streamUnit"></span></div><div class="donut"><div id="wheel"></div><div id="splits"></div></div><div class="foot" id="streamHint"></div></section>
         </div>
         <section class="panel history" id="history" tabindex="-1">
         <div class="row spread paneltop"><div class="row"><h2>Play history</h2><span id="count" aria-live="polite"></span></div><div class="row historyFilters"><label class="ctl search"><span data-icon="search"></span><input id="q" type="search" placeholder="Search history" aria-label="Search play history"></label>
         <label class="ctl select"><select id="stream" aria-label="Filter play history by stream type"><option value="">All streams</option><option>Direct Play</option><option>Direct Stream</option><option>Transcode</option><option>Unknown</option></select><span data-icon="down"></span></label></div></div>
         <div id="drill" class="row" hidden></div>
+        <div class="row" id="titleOrder" hidden><strong id="orderName"></strong><button id="recentOrder" class="link">Individual plays</button></div>
         <div class="row mobileSort"><label>Sort by <select id="sort" aria-label="Sort history by"></select></label><button class="link" id="reverse">Descending</button></div>
         <table aria-label="Individual plays"><thead id="th"></thead><tbody id="rows"></tbody></table>
         <div class="pager row spread"><span id="pageText"></span><div class="row"><button id="prev" aria-label="Previous plays" class="ctl"><span data-icon="left"></span></button><span id="pageNo"></span><button id="next" aria-label="Next plays" class="ctl"><span data-icon="right"></span></button></div></div>

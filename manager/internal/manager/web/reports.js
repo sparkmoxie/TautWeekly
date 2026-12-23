@@ -100,9 +100,9 @@ window.TautWeeklyReports = (() => {
     const post = (name, body) => request(endpoint + "/" + name, {
       method: "POST", signal: signal.signal, body: JSON.stringify(body)
     });
-    let version = "", scope = "", today = 0, updated = 0, canEnrich = false;
+    let version = "", scope = "", today = 0, updated = 0;
     let users = [], data = [], sessions = [], liveAvailable = false, playingDetail;
-    const artwork = new Map();
+    let artwork = new Map();
     const badges = Object.fromEntries(["imdb", "rt_ripe", "rt_rotten", "rt_upright", "rt_spilled"]
       .map(name => [name, "/media/" + name + ".png"]));
     const report = $("reports");
@@ -127,7 +127,7 @@ window.TautWeeklyReports = (() => {
       const [, initials, color, id] = users[i];
       const fallback = id === "0" ? fallbackIcon : esc(initials);
       const path = `${endpoint}/avatar?id=${encodeURIComponent(id)}&version=${encodeURIComponent(version)}`;
-      const img = id !== "0" && canEnrich && !window.TautWeeklyPreviewDemo && !failedPhotos.has(id)
+      const img = id !== "0" && !window.TautWeeklyPreviewDemo && !failedPhotos.has(id)
         ? `<img loading="lazy" decoding="async" alt="" class="portrait" referrerpolicy="no-referrer" src="${esc(path)}">` : "";
       return `<span class="avatar" data-profile="${esc(id)}" aria-hidden="true" data-visual="--u:${color}"><span class="placeholder">${fallback}</span>${img}</span>`;
     }
@@ -135,6 +135,13 @@ window.TautWeeklyReports = (() => {
     root.addEventListener("error", e => {
       const img = e.target;
       if (img.matches?.("img.portrait")) failedPhotos.add(img.parentElement.dataset.profile);
+      if (img.matches?.("img.art")) {
+        const item = artwork.get(img.dataset.art);
+        if (item && item.image === img.getAttribute("src")) {
+          item.image = "";
+          item.expires = 0;
+        }
+      }
       if (img.matches?.("img.portrait,img.art")) img.remove();
     }, { capture:true, signal:signal.signal });
 
@@ -164,7 +171,7 @@ window.TautWeeklyReports = (() => {
         const hr=safeInt(item.hour,23),min=safeInt(item.minute,59);
         const type = streams.indexOf(item.stream);
         output.push({
-          d, hr, min, at:d*1440+hr*60+min, u:ids.get(uid), m, mediaId, eventId:String(item.id),
+          d, hr, min, started:Number(item.started)||0, at:d*1440+hr*60+min, u:ids.get(uid), m, mediaId, eventId:String(item.id),
           title:item.title || "Untitled", lib:item.library || "Unknown", s:type < 0 ? 3 : type,
           player:item.player || "Unknown", platform:item.platform || "Unknown", sec:safeInt(item.duration, 31536000),
           progress:safeInt(item.progress,31536000), paused:item.state==="paused"
@@ -190,7 +197,7 @@ window.TautWeeklyReports = (() => {
     const total=arr=>arr.reduce((sum,r)=>sum+r.sec,0),duration=sec=>{const n=Math.round(sec/60);return n>=60?`${Math.floor(n/60)}h${n%60?' '+n%60+'m':''}`:`${n}m`};
     const by=(a,f)=>Array.from(new Set(a.map(f))),arr=(n,f)=>Array.from({length:n},(_,i)=>f(i)),person=i=>`${avatar(i)}<span class="name">${esc(users[i][0])}</span>`;
     const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-    const state={period:30,users:[],group:'media',metric:'plays',lib:'',mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',sort:'at',dir:-1,page:0};
+    const state={period:30,users:[],group:'media',metric:'plays',lib:'',mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',selectedTitle:null,sort:'at',dir:-1,page:0};
     let current=[],daily=[],series=[],shown=[],bounds,hover=null,active=0,heatCursor=19,chartResize,resizeFrame;
     const unit=()=>state.metric==='plays'?'Plays':'Watch time',value=rows=>state.metric==='plays'?rows.length:total(rows)/3600,pretty=rows=>state.metric==='plays'?num(rows.length):duration(total(rows)),filtered=r=>(!state.users.length||state.users.includes(r.u))&&(!state.lib||state.lib===r.lib);
     function groupActivity(rows){
@@ -213,6 +220,10 @@ window.TautWeeklyReports = (() => {
 
     function scoreBadges(item){
      const [critic,popcorn]=item.scores;
+     if(!Number.isFinite(critic)&&!Number.isFinite(popcorn)&&Number.isFinite(item.rating)){
+       const percent=Math.round(item.rating*10);
+       return `<span class="scores"><span class="rating" title="Source rating" aria-label="Source rating ${percent}%"><span aria-hidden="true">★</span>${percent}%</span></span>`;
+     }
      const mark=(key,text,name)=>`<span class="rating" title="${name} · ${text}" aria-label="${name} ${text}"><img alt="" src="${badges[key]}">${text}</span>`;
      if(item.kind===1)return Number.isFinite(critic)?`<span class="scores tvScore">${mark('imdb',critic.toFixed(1),'IMDb series rating out of 10')}</span>`:'';
      if(!Number.isFinite(critic)&&!Number.isFinite(popcorn))return "";
@@ -221,7 +232,7 @@ window.TautWeeklyReports = (() => {
 
     function poster(item) {
       if (!item) return "";
-      const image = item.image ? `<img loading="lazy" alt="" class="art" decoding="async" src="${esc(item.image)}">` : "";
+      const image = item.image ? `<img loading="lazy" alt="" class="art" data-art="${esc(item.id)}" decoding="async" src="${esc(item.image)}">` : "";
       return `<span class="cover">${icon(item.kind?'grid':'play')}${image}</span>`;
     }
     let chosenPanel=0;
@@ -243,20 +254,117 @@ window.TautWeeklyReports = (() => {
      $$('#titlesMenu button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pane)===k)));
      $$('#leaders .leaderPanel').forEach(p=>p.classList.toggle('chosen',Number(p.dataset.pane)===k));
     }
+
+    function viewerTotals() {
+      const plays=data.filter(filtered);
+      // The server's timestamp is authoritative, including when the snapshot
+      // is read in a different browser timezone. Older snapshots store minutes.
+      const zone=$("asOf").dateTime.match(/(?:Z|[+-]\d\d:\d\d)$/)?.[0]||"Z";
+      const localMidnight=Date.parse(date(59).toISOString().slice(0,10)+"T00:00:00"+zone);
+      const recent=r=>r.started ? r.started*1000 : localMidnight+(r.at-59*1440)*60000;
+      return [1,7,30,60].map((n,i)=>{
+        const rows=plays.filter(r=>i?r.d>=60-n:recent(r)>updated-dayMillis&&recent(r)<=updated);
+        return `<div class="viewerTotal"><span>${i?`Last ${n} days`:"Last 24 hours"}</span>
+          <div><b>${num(rows.length)}</b> ${rows.length===1?"play":"plays"} <span>·</span> <strong>${duration(total(rows))}</strong></div></div>`;
+      }).join("");
+    }
+
+    function viewerStats() {
+      const viewer=$("viewerPanel"), i=state.users[0];
+      const same=viewer.dataset.profile===users[i][3];
+      const offset=same?$("recentList")?.scrollLeft:0;
+      const position=same?$("deviceList")?.scrollTop:0;
+      const players=new Map();
+      for (const r of current) {
+        const key=JSON.stringify([r.player,r.platform]);
+        if (!players.has(key)) players.set(key,{player:r.player,platform:r.platform,count:0,seconds:0});
+        const p=players.get(key);
+        p.count++;
+        p.seconds+=r.sec;
+      }
+      const devices=Array.from(players.values()).sort((a,b)=>b.count-a.count||b.seconds-a.seconds);
+      const target=document.createElement("template");
+      const recent=current.slice().sort((a,b)=>b.at-a.at||b.started-a.started).slice(0,12);
+      const playerIcon=platform=>{
+        if (/ios|iphone|android(?! tv)|phone|ipad/i.test(platform)) return '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/>';
+        if (/chrome|firefox|web browser|windows|macos|safari/i.test(platform)) return '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M7 20h10"/>';
+        return '<rect x="2" y="4" width="20" height="14" rx="3"/><path d="m7 18-2 3m12-3 2 3"/>';
+      };
+      target.innerHTML=`<section class="panel viewerSummary">
+        <div class="viewerName">${avatar(i)}<div><h2>${esc(users[i][0])}</h2><small>Viewing history</small></div></div>
+        <div id="viewerTotals">${viewerTotals()}</div></section>
+        <div class="viewerGrid">
+          <section class="panel devices"><div class="row spread"><h2>Player stats</h2><span class="unit">${state.period} days</span></div>
+          <div id="deviceList" tabindex="0" role="group" aria-label="Players by play count">${devices.map((p,j)=>`<div class="deviceEntry">
+          <span class="deviceIcon" data-visual="--u:${colors[(j+1)%colors.length]}"><svg viewBox="0 0 24 24" class="ic" aria-hidden="true">${playerIcon(p.platform)}</svg></span>
+          <div><b title="${esc(p.player)}">${esc(p.player)}</b><small>${esc(p.platform)}</small></div>
+          <div><b>${num(p.count)} ${p.count===1?"play":"plays"}</b><small>${duration(p.seconds)}</small></div></div>`).join("")||'<p class="empty">No plays in this period.</p>'}</div></section>
+          <section class="panel recentPanel"><div class="row spread"><h2>Recently played</h2>
+            <div class="row recentControls"><button type="button" aria-label="Previous titles" data-shift="-1">${icon('left')}</button>
+            <button type="button" aria-label="Next titles" data-shift="1">${icon('right')}</button></div></div>
+            <div id="recentList">${recent.map(r=>`<button type="button" class="recentPlay" data-media="${esc(r.mediaId)}" data-event="${esc(r.eventId)}" title="${esc(r.title)} · ${fmt(r.d)} · ${stamp(r)}">
+              ${poster(artwork.get(r.mediaId)||{kind:r.m})}<b>${esc(r.title)}</b><small>${fmt(r.d)} · ${stamp(r)}</small></button>`).join("")||'<p class="empty">No recently played titles.</p>'}</div>
+          </section>
+        </div>`;
+      if (same) retainCovers(viewer,target.content);
+      viewer.replaceChildren(target.content);
+      viewer.dataset.profile=users[i][3];
+      const strip=$("recentList");
+      strip.scrollLeft=offset||0;
+      $("deviceList").scrollTop=position||0;
+      strip.onscroll=updateArrows;
+      updateArrows();
+    }
+    function updateArrows() {
+      const strip=$("recentList");
+      if (!strip) return;
+      const at=strip.scrollLeft, end=strip.scrollWidth-strip.clientWidth;
+      for (const b of $$(".recentControls button")) {
+        b.disabled=b.dataset.shift==="1"?at>=end-1:at<=1;
+      }
+    }
+    $("viewerPanel").onclick=e=>{
+      const button=e.target.closest("button");
+      if (!button) return;
+      const strip=$("recentList");
+      if (button.dataset.shift) {
+        strip.scrollBy({left:Number(button.dataset.shift)*strip.clientWidth*.83,behavior:motion.matches?"instant":"smooth"});
+      } else {
+        const play=current.find(r=>r.eventId===button.dataset.event);
+        if (play) showPlay(play);
+      }
+    };
+
+
     function topLists(){
+     const individual = state.users.length === 1 && isKnown(state.users[0]);
+     $('viewerPanel').hidden = !individual;
+     if (individual) {
+       $('leaderSection').hidden=true;
+       $('leaders').replaceChildren();
+       $('titlesMenu').replaceChildren();
+       viewerStats();
+       return;
+     }
+     $('viewerPanel').replaceChildren();
      const groups=groupActivity(current);
      const visible=[0,1,2].filter(k=>groups[k].length || k===1&&groups[0].length);
      const node=$('leaderSection');node.hidden=!visible.length;node.dataset.count=visible.length;
      if(!visible.length){$('leaders').replaceChildren();$('titlesMenu').replaceChildren();return}
      if(!visible.includes(chosenPanel))chosenPanel=visible[0];
      $('titlesMenu').innerHTML=visible.map(k=>`<button data-pane="${k}" aria-controls="leader${k}">${tabNames[k]}</button>`).join('');
-     $('leaders').innerHTML=visible.map(k=>{
+     const template=document.createElement('template');
+     template.innerHTML=visible.map(k=>{
        const title=labelsByPanel[k],rows=groups[k].slice(0,5),caption=k===1?'Users':state.metric==='time'?'Time':'Plays';
        const none=k===1?'No identified viewers in this selection.':'No matching plays in this selection.';
        return `<section id="leader${k}" data-pane="${k}" class="panel leaderPanel" aria-labelledby="leadHeading${k}">
        <div class="row spread leadHead"><h2 id="leadHeading${k}">${title}</h2><span class="unit">${caption}</span></div>
        <div class="leaderRows">${rows.map((row,i)=>topRow(row,k,i)).join('')||`<div class="empty">${none}</div>`}</div></section>`;
      }).join('');
+     for (const column of template.content.querySelectorAll(".leaderPanel")) {
+       retainCovers($(column.id),column);
+     }
+     $('leaders').replaceChildren(template.content);
      selectPanel(chosenPanel);
     }
     function openMedia(id,kind){
@@ -277,6 +385,7 @@ window.TautWeeklyReports = (() => {
      return path;
     }
     const gradient=(id,c,a)=>`<linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="${c}" stop-opacity="${a}"/><stop offset="1" stop-color="${c}" stop-opacity="0.01"/></linearGradient>`;
+    const titleSorts={plays:'Total plays',watch:'Watch time',viewers:'Active users',direct:'Direct Play'};
     function metrics(){
      const daysWithUsers=by(current.filter(r=>isKnown(r.u)),r=>r.d).length;
      const direct=current.filter(r=>r.s===0).length;
@@ -288,7 +397,8 @@ window.TautWeeklyReports = (() => {
        sub=state.period>30||!old||!current.length?secondary:i===2?`${v===old?'Same as':Math.abs(v-old)+(v>old?' more than':' fewer than')} prior ${state.period} days`:`<span class="delta ${change<0?'neg':''}">${change>0?'↑ ':change<0?'↓ ':''}${Math.abs(change)}${i===3?' pp':'%'}</span>vs prior ${state.period} days`,
        values=daily.map(calc),
        lo=Math.min(...values),hi=Math.max(...values),path=line(values,x=>x*96/(values.length-1)+2,y=>hi===lo?20:32-(y-lo)*28/(hi-lo));
-       return `<article class="stat" data-visual="--c:${c}"><div class="row">${icon(ic)}${name}</div><strong data-amount="${v}">${show(v)}</strong><small>${sub}</small><svg aria-hidden="true" class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">${gradient('sp'+i,c,'.26')}<path fill="url(#sp${i})" d="${path} L98,40 H2Z"/><path d="${path}" pathLength="1" fill="none" stroke="${c}" stroke-width="1.8" stroke-dasharray="1" data-visual="animation:draw .6s ease-out both" vector-effect="non-scaling-stroke"/></svg></article>`;
+       const key=Object.keys(titleSorts)[i];
+       return `<button class="stat" data-order="${key}" aria-controls="history" title="Sort history by ${name} per title" data-visual="--c:${c}"><span class="row">${icon(ic)}${name}</span><strong data-amount="${v}">${show(v)}</strong><small>${sub}</small><svg aria-hidden="true" class="spark" viewBox="0 0 100 40" preserveAspectRatio="none">${gradient('sp'+i,c,'.26')}<path fill="url(#sp${i})" d="${path} L98,40 H2Z"/><path d="${path}" pathLength="1" fill="none" stroke="${c}" stroke-width="1.8" stroke-dasharray="1" data-visual="animation:draw .6s ease-out both" vector-effect="non-scaling-stroke"/></svg></button>`;
      }).join('');
     }
 
@@ -378,10 +488,12 @@ window.TautWeeklyReports = (() => {
        if (!buckets.has(row.u)) buckets.set(row.u, []);
        buckets.get(row.u).push(row);
      }
-     const sorted = Array.from(buckets, ([i,rows]) => ({u:users[i],i,rows}))
-       .sort((a,b)=>value(b.rows)-value(a.rows)).slice(0,5);
+     const list=$('ranking'),scroll=report.classList.contains('synced')?list.scrollTop:0;
+     const sorted = Array.from(buckets, ([i,rows]) => ({u:users[i],i,rows,amount:value(rows)}))
+       .sort((a,b)=>b.amount-a.amount);
      $('rankTitle').textContent=state.users.length?'Selected users':'Top users';$('rankUnit').textContent=unit();
-     $('ranking').innerHTML=sorted.map(({u,i,rows},j)=>`<button class="rank" data-user="${i}" aria-label="Filter by ${esc(u[0])}, ${pretty(rows)} ${unit()}" data-visual="--u:${u[2]}">${avatar(i)}<span class="rail"><span class="row spread"><span class="name">${esc(u[0])}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${value(rows)*100/(value(sorted[0].rows)||1)}%;animation-delay:${.055*j}s"></span></span></span></button>`).join('')||'<div class="empty">No named users in this selection.</div>';
+     list.innerHTML=sorted.map(({u,i,rows,amount},j)=>`<button class="rank" data-user="${i}" aria-label="Filter by ${esc(u[0])}, ${pretty(rows)} ${unit()}" data-visual="--u:${u[2]}">${avatar(i)}<span class="rail"><span class="row spread"><span class="name">${esc(u[0])}</span><b>${pretty(rows)}</b></span><span class="bar"><span data-visual="width:${amount*100/(sorted[0].amount||1)}%;animation-delay:${.055*Math.min(j,4)}s"></span></span></span></button>`).join('')||'<div class="empty">No named users in this selection.</div>';
+     list.scrollTop=scroll;
      const unknown=current.filter(r=>!isKnown(r.u));$('unknown').textContent=unknown.length?`${pretty(unknown)} ${state.metric==='plays'?(unknown.length===1?'unidentified play':'unidentified plays'):'unidentified'}`:`${buckets.size} named ${buckets.size===1?"user":"users"}`;
     }
     const shades=['#252727','#4d3a17','#81591a','#af771a','#e69e24','#ffd26a'];
@@ -412,50 +524,134 @@ window.TautWeeklyReports = (() => {
     };
     $('heatmap').onclick=e=>{if(e.target.dataset.slot)drill(null,+e.target.dataset.slot)};
     function donut(){
-     let arc='',offset=0,split='';const all=value(current);
+     const wheel=$('wheel'),splits=$('splits'),all=value(current),stats=[];
+     // Split each arc in two so a single stream can also cover a full circle.
+     const point=t=>[75+61*Math.sin(2*Math.PI*t),75-61*Math.cos(2*Math.PI*t)].map(n=>n.toFixed(4)).join(' ');
+     const path=(from,to)=>`M ${point(from)} A 61 61 0 0 1 ${point((from+to)/2)} A 61 61 0 0 1 ${point(to)}`;
+     let arc='',offset=0,split='';
      streams.forEach((name,i)=>{
        const rows=current.filter(r=>r.s===i),portion=all?value(rows)/all:0,col=streamColors[i];
-       if(portion)arc+=`<circle data-curve="ring${i}" class="ring" pathLength="100" cx="75" cy="75" r="61" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${Math.max(portion*100-(portion===1?0:.8),.2)} 100" stroke-dashoffset="${-offset}" transform="rotate(-90 75 75)" />`;
-       split+=`<button class="split" data-stream="${i}" title="Show ${name} history · ${pretty(rows)}"><span><i data-visual="color:${col}"></i>${name}</span><b>${all?(portion*100).toFixed(1)+'%':'—'}</b></button>`;offset+=portion*100;
+       const amount=pretty(rows),share=all?(portion*100).toFixed(1)+'%':'-';
+       const detail=`${name} · ${amount}${state.metric==='plays'?(rows.length===1?' play':' plays'):''} · ${share}`;
+       const label=`${detail}. Show play history`;
+       stats.push({amount,share,detail});
+       if(portion){
+         const end=offset+portion,gap=portion===1?0:Math.min(.004,portion*.12);
+         arc+=`<g class="ring" data-segment="${i}" role="button" tabindex="0" aria-label="${label}" aria-controls="history">
+          <path d="${path(offset,end)}" stroke="transparent" stroke-width="28" pointer-events="stroke"/>
+          <path data-curve="ring${i}" class="arc" pathLength="100" d="${path(offset+gap,end-gap)}" stroke="${col}" stroke-width="14" pointer-events="none"/>
+         </g>`;
+         offset=end;
+       }
+       split+=`<button class="split" data-stream="${i}" aria-label="${label}" aria-controls="history"${rows.length?'':' disabled'}><span><i data-visual="color:${col}"></i>${name}</span><b>${share}</b></button>`;
      });
      $('streamUnit').textContent=unit();
-     $('wheel').innerHTML=`<svg viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="61" fill="none" stroke="#282a2a" stroke-width="14"/>${arc}<text x="75" y="76" fill="#f6f4ef" text-anchor="middle" font-size="${state.metric==='time'?18:26}" font-weight="700">${pretty(current)}</text><text x="75" y="95" fill="#b3b4b1" text-anchor="middle" font-size="12">${unit()}</text></svg>`;
-     if(!motion.matches&&!$('reports').classList.contains('synced')&&$('wheel').animate)$$('.ring').forEach((ring,i)=>{
-       const full=ring.getAttribute('stroke-dasharray');ring.animate([{strokeDasharray:'0 100'},{strokeDasharray:full}],{duration:540,delay:80*i,fill:'both',easing:'cubic-bezier(.2,.72,.3,1)'});
+     wheel.innerHTML=`<svg viewBox="0 0 150 150" fill="none" role="group" aria-label="Stream type breakdown"><circle cx="75" cy="75" r="61" stroke="#282a2a" stroke-width="14"/>${arc}<text id="streamValue" x="75" y="76" fill="#f6f4ef" text-anchor="middle" font-weight="700"/><text id="streamShare" x="75" y="95" fill="#b3b4b1" text-anchor="middle" font-size="12"/></svg>`;
+     if(!motion.matches&&!report.classList.contains('synced')&&wheel.animate)$$('#wheel .arc').forEach((el,i)=>{
+       el.animate([{strokeDasharray:'0 100'},{strokeDasharray:'100 100'}],{duration:540,delay:80*i,fill:'both',easing:'cubic-bezier(.2,.72,.3,1)'});
      });
-     $('splits').innerHTML=split;$('streamHint').textContent='Select a stream type for play history';
+     splits.innerHTML=split;
+     const items=$$('#wheel .ring,#splits .split'),rings=$$('#wheel .ring');
+     const index=el=>el.dataset.segment??el.dataset.stream;
+     const totalLabel=pretty(current);
+     function highlight(el){
+       const id=el&&index(el),stat=stats[id],amount=stat?.amount??totalLabel;
+       for(const item of items)item.classList.toggle('is-active',index(item)===id);
+       $('streamValue').textContent=amount;
+       $('streamValue').setAttribute('font-size',Math.min(state.metric==='time'?18:26,148/amount.length));
+       $('streamShare').textContent=stat?.share??unit();
+       $('streamHint').textContent=stat?.detail??(current.length?'Select a stream type for play history':'No matching plays.');
+     }
+     const target=el=>el?.closest?.('.ring,.split:not(:disabled)');
+     highlight(null);
+     for(const item of items){
+       item.onfocus=()=>highlight(item);
+       item.onblur=e=>highlight(target(e.relatedTarget));
+     }
+     for(const parent of [wheel,splits]){
+       parent.onpointerover=e=>highlight(target(e.target));
+       parent.onpointerleave=()=>highlight(target(root.activeElement));
+     }
+     wheel.onclick=e=>{const ring=target(e.target);if(ring)drill(null,null,streams[index(ring)])};
+     wheel.onkeydown=e=>{
+       const pos=rings.indexOf(e.target);
+       if(pos<0)return;
+       if(e.key==='Enter'||e.key===' '){e.preventDefault();drill(null,null,streams[index(e.target)]);return}
+       const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
+       if(step){e.preventDefault();rings[(pos+step+rings.length)%rings.length].focus()}
+     };
     }
 
 
     const columns={u:'User',title:'Title',lib:'Library',player:'Player',platform:'Platform',s:'Stream',sec:'Duration',at:'Played'},pageSize=8;
     const sortBy=(r,k)=>k==='u'?users[r.u][0]:k==='s'?streams[r.s]:k==='platform'?r.platform:k==='lib'?r.lib:r[k];
-    $('sort').innerHTML=Object.entries(columns).map(([id,label])=>`<option value="${id}">${label}</option>`).join('');
+    const sortOptions=choices=>Object.entries(choices).map(([id,label])=>`<option value="${id}">${label}</option>`).join('');
+    $('sort').innerHTML=sortOptions(columns)+'<optgroup label="Per title">'+sortOptions(titleSorts)+'</optgroup>';
+    // Group only the plays that survive the history filters, before pagination.
+    // Keep every play accessible and order ties by most recent activity.
+    const titleKey=r=>r.mediaId||JSON.stringify([r.lib,r.m,r.title]);
+    let rankedTitles=[];
+    function orderTitles(rows,key,dir){
+      const groups=new Map();
+      for(const row of rows){
+        const id=titleKey(row);
+        if(!groups.has(id))groups.set(id,{id,title:artwork.get(id)?.title||row.title,lib:row.lib,
+          plays:0,watch:0,viewers:new Set(),direct:0,recent:0});
+        const g=groups.get(id);
+        g.plays++;g.watch+=row.sec;
+        if(isKnown(row.u))g.viewers.add(row.u);
+        if(row.s===0)g.direct++;
+        g.recent=Math.max(g.recent,row.at);
+      }
+      for(const g of groups.values()){
+        g.viewers=g.viewers.size;
+        g.direct=100*g.direct/g.plays;
+      }
+      return Array.from(groups.values()).sort((a,b)=>dir*(a[key]-b[key])||b.recent-a.recent);
+    }
+    function titleRow(group,i){
+      const values={plays:num(group.plays),watch:duration(group.watch),viewers:num(group.viewers),direct:group.direct.toFixed(1)+'%'};
+      return `<tr><td><button class="titlebtn" data-ranked="${i}" aria-label="See plays for ${esc(group.title)}">${esc(group.title)}</button><small>${esc(group.lib)}</small></td>`+
+       Object.entries(values).map(([key,value])=>`<td class="${key===state.sort?'titleTotal':''}" data-column="${key}" data-amount="${group[key]}"><span>${titleSorts[key]}</span>${value}</td>`).join('')+'</tr>';
+    }
     function tag(name,action,userIndex){return `<button class="chip" data-clear="${action}" aria-label="Remove ${esc(name)} filter">${userIndex===undefined?'':avatar(userIndex)}${esc(name)}${icon('close')}</button>`}
     function historyTable(){
      const {day,slot,query,stream,sort,dir}=state;
-     $('th').innerHTML='<tr>'+Object.entries(columns).map(([key,label])=>`<th scope="col" ${sort===key?`aria-sort="${dir>0?'ascending':'descending'}"`:''}><button data-sort="${key}">${label}<span aria-hidden="true">${sort===key?(dir===1?'↑':'↓'):'↕'}</span></button></th>`).join('')+'</tr>';
+     const perTitle=Object.hasOwn(titleSorts,sort);
+     const table=$('rows').closest('table');
+     table.classList.toggle('byTitle',perTitle);
+     table.setAttribute('aria-label',perTitle?'Playback totals by title':'Individual plays');
+     $('th').innerHTML='<tr>'+(perTitle?'<th scope="col">Title</th>':'')+Object.entries(perTitle?titleSorts:columns).map(([key,label])=>`<th scope="col" ${sort===key?`aria-sort="${dir>0?'ascending':'descending'}"`:''}><button data-sort="${key}">${label}<span aria-hidden="true">${sort===key?(dir===1?'↑':'↓'):'↕'}</span></button></th>`).join('')+'</tr>';
      $('sort').value=sort;$('reverse').textContent=dir===1?'Ascending ↑':'Descending ↓';
+     for(const card of $$('#metrics [data-order]'))card.setAttribute('aria-pressed',String(card.dataset.order===sort));
+     $('titleOrder').hidden=!perTitle&&!state.selectedTitle;
+     $('recentOrder').textContent=perTitle?'Individual plays':'Back to titles';
+     $('orderName').textContent=perTitle?'Ranked by title':state.selectedTitle?.title||'';
      const filter=query.trim().toLowerCase();
-     shown=current.filter(r=>(!state.mediaId||r.mediaId===state.mediaId)&&(!state.knownOnly||users[r.u][3]!=='0')&&(day===null||r.d===day)&&(slot===null||weekday(r.d)*24+r.hr===slot)&&(!stream||streams[r.s]===stream)&&(!filter||[r.title,users[r.u][0],r.lib,r.player,r.platform,streams[r.s],fmt(r.d)].join(' ').toLowerCase().includes(filter))).sort((a,b)=>{
+     shown=current.filter(r=>(!state.selectedTitle||titleKey(r)===state.selectedTitle.id)&&(!state.mediaId||r.mediaId===state.mediaId)&&(!state.knownOnly||users[r.u][3]!=='0')&&(day===null||r.d===day)&&(slot===null||weekday(r.d)*24+r.hr===slot)&&(!stream||streams[r.s]===stream)&&(!filter||[r.title,users[r.u][0],r.lib,r.player,r.platform,streams[r.s],fmt(r.d)].join(' ').toLowerCase().includes(filter)));
+     rankedTitles=perTitle?orderTitles(shown,sort,dir):[];
+     if(!perTitle)shown.sort((a,b)=>{
        const x=sortBy(a,sort),y=sortBy(b,sort);return dir*(typeof x==='string'?x.localeCompare(y,'en',{numeric:true}):x-y)||b.at-a.at;
      });
-     const n=shown.length, pages=Math.max(1,Math.ceil(n/pageSize));
+     const n=perTitle?rankedTitles.length:shown.length, pages=Math.max(1,Math.ceil(n/pageSize));
      state.page=Math.min(pages-1,Math.max(0,state.page));
      const start=state.page*pageSize;
-     $('count').textContent=num(n);
+     $('count').textContent=num(shown.length);
      $('drill').hidden=!state.mediaId&&day===null&&slot===null&&!stream&&!filter;
      $('drill').innerHTML=(state.mediaId?tag((artwork.get(state.mediaId)?.title || 'Selected title')+(state.knownOnly?' · Identified viewers':''),'media'):'')+(day!==null?tag(fmt(day,true),'day'):'')+(slot!==null?tag(labels[Math.floor(slot/24)]+' · '+hour(slot%24),'slot'):'')+(stream?tag(stream,'stream'):'')+'<button class="link" data-clear="history">Clear history filters</button>';
-     $('rows').innerHTML=shown.slice(start,start+pageSize).map((r,k)=>`<tr data-play="${esc(r.eventId)}">
+     const body=perTitle?rankedTitles.slice(start,start+pageSize).map((group,k)=>titleRow(group,start+k)).join(''):shown.slice(start,start+pageSize).map((r,k)=>`<tr data-play="${esc(r.eventId)}">
      <td><button class="person" data-user="${r.u}" aria-label="Filter by ${esc(users[r.u][0])}">${person(r.u)}</button></td>
      <td><button class="titlebtn" data-index="${start+k}">${esc(r.title)}</button><small class="stacked">${esc(r.lib)}</small></td><td class="extra">${esc(r.lib)}</td>
      <td>${esc(r.player)}<small class="stacked">${esc(r.platform)}</small></td><td class="extra">${esc(r.platform)}</td><td class="streamText"><i data-visual="color:${streamColors[r.s]}"></i>${streams[r.s]}</td>
-     <td>${duration(r.sec)}</td><td>${fmt(r.d)}<small>${stamp(r)}</small></td></tr>`).join('')||'<tr><td colspan="8" class="empty">No matching plays. <button data-clear="reset" class="link">Reset filters</button></td></tr>';
+     <td>${duration(r.sec)}</td><td>${fmt(r.d)}<small>${stamp(r)}</small></td></tr>`).join('');
+     $('rows').innerHTML=body||'<tr><td colspan="'+(perTitle?5:8)+'" class="empty">No matching plays. <button data-clear="reset" class="link">Reset filters</button></td></tr>';
      paintStyles();$('prev').disabled=state.page===0;$('next').disabled=state.page+1===pages;
-     $('pageText').textContent=n?`${start+1}–${Math.min(n,start+pageSize)} of ${num(n)} plays`:'0 plays';
+     $('pageText').textContent=n?`${start+1}–${Math.min(n,start+pageSize)} of ${num(n)} ${perTitle?'titles':'plays'}`:perTitle?'0 titles':'0 plays';
      $('pageNo').textContent=`${state.page+1} / ${pages}`;
     }
     function clearHistory(){
-     Object.assign(state,{mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',page:0});$('q').value='';$('stream').value='';
+     if(Object.hasOwn(titleSorts,state.sort))Object.assign(state,{sort:'at',dir:-1});
+     Object.assign(state,{selectedTitle:null,mediaId:'',knownOnly:false,day:null,slot:null,stream:'',query:'',page:0});$('q').value='';$('stream').value='';
     }
     function drill(day,slot,stream=''){
      clearHistory();Object.assign(state,{day,slot,stream});$('stream').value=stream;historyTable();$('history').focus({preventScroll:true});reveal($('history'));
@@ -492,13 +688,26 @@ window.TautWeeklyReports = (() => {
      }
     }
     function applyUsers(ids,compare=false){
-     state.users=ids.length===users.length?[]:ids;
+     state.users=ids.length>1&&ids.length===users.length?[]:ids;
      if(compare||state.users.length>1)state.group='users';else if(state.group==='users')state.group='media';
      picker(false);update();
     }
     function sortTable(k){
-     state.dir=k===state.sort?-state.dir:['at','sec'].includes(k)?-1:1;state.sort=k;state.page=0;historyTable();
+     state.dir=k===state.sort?-state.dir:Object.hasOwn(titleSorts,k)||k==='at'||k==='sec'?-1:1;
+     if(Object.hasOwn(titleSorts,k))state.selectedTitle=null;
+     state.sort=k;state.page=0;historyTable();
     }
+    $('metrics').onclick=e=>{
+      const card=e.target.closest('[data-order]');
+      if(!card)return;
+      sortTable(card.dataset.order);
+      $('history').focus({preventScroll:true});reveal($('history'));
+    };
+    $('recentOrder').onclick=()=>{
+      const back=state.selectedTitle;
+      Object.assign(state,{selectedTitle:null,sort:back?.sort||'at',dir:back?.dir||-1,page:back?.page||0});
+      historyTable();$('history').focus({preventScroll:true});
+    };
     $('userBtn').onclick=()=>picker($('picker').hidden);
     $('compare').onclick=()=>{state.group='users';update(false);reveal($('reports'));picker(true)};
     $('done').onclick=()=>{applyUsers($$('#choices input:checked').map(b=>+b.value));$('userBtn').focus({preventScroll:true})};
@@ -511,6 +720,12 @@ window.TautWeeklyReports = (() => {
      if(user!==undefined){if($('detail').open)$('detail').close();applyUsers([+user]);reveal($('reports'))}
      if(b.dataset.title){clearHistory();$('q').value=state.query=b.dataset.title;historyTable();$('history').focus({preventScroll:true});reveal($('history'))}
      if(index!==undefined)showPlay(shown[+index]);
+     if(b.dataset.ranked!==undefined){
+       const {id,title}=rankedTitles[+b.dataset.ranked];
+       const {sort,dir,page}=state;
+       state.selectedTitle={id,title,sort,dir,page};
+       sortTable('at');$('history').focus({preventScroll:true});reveal($('history'));
+     }
      if(sort){sortTable(sort);$('th').querySelector('[aria-sort] button').focus({preventScroll:true})}
      if(stream!==undefined)drill(null,null,streams[+stream]);
      if(clear){
@@ -558,7 +773,7 @@ window.TautWeeklyReports = (() => {
        const f=root.activeElement;
        if(!report.contains(f))return ()=>{};
        const row=f.closest('.leader,.rank,tr[data-play]'),key=row&&rowKey(row);
-       const attr=['sort','slot','pane','stream','clear'].find(a=>f.hasAttribute('data-'+a));
+       const attr=['sort','order','ranked','slot','pane','stream','segment','clear'].find(a=>f.hasAttribute('data-'+a));
        return ()=>{
          if(f.isConnected)return;
          let match=key?rowSet().find(e=>rowKey(e)===key):attr?$$('[data-'+attr+']').find(el=>el.dataset[attr]===f.dataset[attr]):null;
@@ -630,55 +845,82 @@ window.TautWeeklyReports = (() => {
 
     // Only hydrate visible leaders, active sessions and the selected play.
     // Metadata failures leave useful text and do not block the history table.
-    let pendingArt = false, artQueued = false;
+    let pendingArt = false, artQueued = false, cycle = 0;
+    // Keep decoded covers mounted across a reorder. Never carry them across a
+    // clear, a settings change, or a change of title for the same Plex key.
+    function retainCovers(previous, next) {
+      if (!previous) return;
+      const covers = new Map();
+      for (const img of previous.querySelectorAll("img.art")) {
+        if (!img.naturalWidth) continue;
+        if (!covers.has(img.dataset.art)) covers.set(img.dataset.art, []);
+        covers.get(img.dataset.art).push(img);
+      }
+      for (const img of next.querySelectorAll("img.art")) {
+        const prior = covers.get(img.dataset.art)?.pop();
+        if (prior && artwork.get(img.dataset.art)?.image) img.replaceWith(prior);
+      }
+    }
     function requestArt() {
-      if (!alive() || !canEnrich || !version || document.hidden || artQueued || pendingArt) return;
+      if (!canSync() || busy || !version || artQueued || pendingArt) return;
       artQueued = true;
       queueMicrotask(loadArt);
     }
     function visibleMedia() {
       const ids = new Set();
       if (playingDetail) ids.add(playingDetail.mediaId);
-      for (const el of $$(".leader")) {
+      for (const el of $$(".leader, .recentPlay")) {
         if (el.getClientRects().length) ids.add(el.dataset.media);
       }
       if (!$("sessions").hidden) {
         sessions.filter(filtered).slice(0,20).forEach(r => ids.add(r.mediaId));
       }
-      return Array.from(ids).filter(id=>artwork.has(id)&&!artwork.get(id).checked).slice(0,20);
+      const now=Date.now();
+      return Array.from(ids).filter(id=>{
+        const item=artwork.get(id);
+        return item && item.attempt!==cycle && !(item.expires>now);
+      }).slice(0,20);
     }
     async function loadArt() {
       artQueued=false;
-      if (!alive() || !canEnrich || document.hidden || pendingArt || !version) return;
+      if (!canSync() || busy || pendingArt || !version) return;
       const ids = visibleMedia();
       if (!ids.length) return;
       const expected = version;
       pendingArt=true;
-      for (const id of ids) artwork.get(id).checked=true;
+      // One attempt per refresh for misses. A failed or partial batch must
+      // neither spin in finally nor mark missing items as loaded.
+      const target=artwork;
+      for (const id of ids) target.get(id).attempt=cycle;
       try {
         const response = await post("media",{ids,version});
-        if (!alive() || version!==expected) return;
+        if (!alive() || version!==expected || artwork!==target) return;
         for (const row of response.items || []) {
           if (!ids.includes(row.id)) continue;
           const item = artwork.get(row.id);
           const url = String(row.poster || "");
           const local = url.startsWith(endpoint+"/poster?") && !url.includes("\\");
           const demo = window.TautWeeklyPreviewDemo && /^media\/[\w.-]+\.(?:jpg|webp|png)$/i.test(url);
-          item.image = local || demo ? url : "";
+          if (local || demo) item.image=url;
           item.scores = item.kind ? [row.imdb] : [row.critic,row.audience];
+          item.rating = row.rating;
           item.reviews = row.reviews || [];
+          // Fully matched cards follow the server's ten-minute cache window.
+          // A title without a thumbnail can recover on the next refresh.
+          item.expires = item.image ? Date.now()+600000 : 0;
         }
-        for (const el of $$(".leader")) {
+        for (const el of $$(".leader, .recentPlay")) {
           const item = artwork.get(el.dataset.media);
           if (!item || !ids.includes(item.id)) continue;
-          el.querySelector(".cover").outerHTML = poster(item);
+          if (!el.querySelector("img.art")) el.querySelector(".cover").outerHTML = poster(item);
+          if (el.classList.contains("recentPlay")) continue;
           el.querySelector(".scores")?.remove();
           el.querySelector(".filmText").insertAdjacentHTML("beforeend", scoreBadges(item));
         }
         updateDetail();
         for (const el of $$(".listening")) {
           const item=artwork.get(el.dataset.media);
-          if (item && ids.includes(item.id)) el.querySelector(".cover").outerHTML=poster(item);
+          if (item && ids.includes(item.id) && !el.querySelector("img.art")) el.querySelector(".cover").outerHTML=poster(item);
         }
       } catch (err) {
         if (err.status === 409 && alive() && expected===version && !busy) invalidate();
@@ -739,6 +981,7 @@ window.TautWeeklyReports = (() => {
           requestAnimationFrame(tick);
           flash(value,"#59d6a3");
         }
+        retainCovers(old.get(id),node);
         return node;
       });
       list.replaceChildren(...(cells.length?cells:["No active streams for these filters."]));
@@ -756,43 +999,40 @@ window.TautWeeklyReports = (() => {
       if (!panel.hidden&&!motion.matches) panel.animate([{opacity:0,transform:"translateY(-5px)"},{opacity:1,transform:"none"}],{duration:260,easing:"ease-out"});
     };
 
-    const refreshButton=$("refreshSnapshot"), autoButton=$("autoSync");
+    const refreshButton=$("refreshSnapshot");
     const period=30000;
-    let auto=false, busy=false, timer=0, retry=period, checked=0, frame=0, changed=false;
+    let busy=false, timer=0, retry=period, checked=0, frame=0, changed=false;
     const canSync=()=>alive()&&!document.hidden;
     const defaults={...state};
     const notice=text=>{
       $("reportNotice").textContent=text;
       $("reportNotice").hidden=!text;
     };
-    function setAuto(value) {
-      auto=value;
-      autoButton.setAttribute("aria-checked",String(auto));
-      schedule();
-    }
     function schedule() {
       clearTimeout(timer);
-      if (auto&&canSync()&&!busy) timer=setTimeout(()=>refresh(true),Math.max(0,retry-(Date.now()-checked)));
+      if (version&&canSync()&&!busy) timer=setTimeout(()=>refresh(true),Math.max(0,retry-(Date.now()-checked)));
     }
     function setBusy(value) {
       busy=value;
       refreshButton.setAttribute("aria-busy",String(value));
       refreshButton.disabled=value;
-      autoButton.disabled=value||!version;
+      $("autoStatus").hidden=!version;
+      if (!value) requestArt();
       $("clearReport").disabled=value||!version;
       schedule();
     }
     function resetData() {
-      version="";scope="";updated=0;data=[];sessions=[];users=[];liveAvailable=false;
-      setAuto(false);
+      $("orderName").textContent="";$("titleOrder").hidden=true;
+      rankedTitles=[];version="";scope="";updated=0;data=[];sessions=[];users=[];liveAvailable=false;
+      clearTimeout(timer);
       saved=null;playingDetail=null;
       clearHistory();
       Object.assign(state,defaults);
-      artwork.clear();failedPhotos.clear();
+      artwork=new Map();failedPhotos.clear();
       picker(false);
       for (const dialog of $$("dialog[open]")) dialog.close();
       $("reportData").hidden=true;
-      for (const id of ["choices","playInfo","plot","leaders","rows","ranking","applied","legend","metrics","drill","sessionList","titlesMenu"]) $(id).replaceChildren();
+      for (const id of ["choices","playInfo","plot","viewerPanel","leaders","rows","ranking","applied","legend","metrics","drill","sessionList","titlesMenu"]) $(id).replaceChildren();
       $("lib").replaceChildren(new Option("All libraries",""));
       $("rangeLabel").textContent="Last 60 days";
       $("userLabel").textContent="All users";
@@ -828,9 +1068,19 @@ window.TautWeeklyReports = (() => {
       if (!payload.unchanged || newDay || oldVersion!==version) {
         const previous=data.length;
         if (payload.unchanged&&!Array.isArray(payload.plays)) { invalidate();return; }
-        artwork.clear();users=[];
+        const previousArt=artwork;
+        artwork=new Map();users=[];
         data=buildRows(payload.plays,false);
         sessions=buildRows(payload.sessions,true);
+        for (const [id,item] of artwork) {
+          const old=previousArt.get(id);
+          if (!old || old.title!==item.title || old.kind!==item.kind) continue;
+          // Reuse only the exact same title within the active library scope.
+          if (old.image?.startsWith(endpoint+"/poster?")) {
+            old.image=endpoint+"/poster?"+new URLSearchParams({id,version});
+          }
+          artwork.set(id,old);
+        }
         const libraries=by([...data,...sessions],r=>r.lib).sort((a,b)=>a.localeCompare(b));
         $("lib").replaceChildren(new Option("All libraries",""),...libraries.map(l=>new Option(l,l)));
         if (saved?.scope===scope) {
@@ -855,6 +1105,11 @@ window.TautWeeklyReports = (() => {
         }
       } else {
         sessions=buildRows(payload.sessions,true);
+        const totals=$("viewerTotals");
+        if (totals) {
+          const next=viewerTotals();
+          if (next!==totals.innerHTML) totals.innerHTML=next;
+        }
       }
       paintSessions(true);
       requestArt();
@@ -862,22 +1117,18 @@ window.TautWeeklyReports = (() => {
       if (live) flash($("asOf"),"#59d6a3");
       $("syncAnnounce").textContent=live?`Report updated. ${current.length} plays, ${duration(total(current))} watch time.`:"";
       notice(!data.length?"No recorded plays in the selected libraries in the last 60 days.":
-        !canEnrich?"Saved report. Refresh to check current sessions, covers and ratings.":"");
+        "");
     }
     async function refresh(background=false) {
       if (busy || !canSync()) return;
       clearTimeout(timer);
       setBusy(true);
       changed=false;
-      if (!canEnrich && version) {
-        canEnrich=true;
-        update(false,true);
-      }
-      canEnrich=true;
       if (!version) notice("Loading Tautulli history…");
       try {
         const result=await post("refresh",{scope,version,auto:!!background&&!!version});
         if (!alive()||changed) return;
+        cycle++;
         adopt(result,true);
         retry=period;
       } catch (err) {
@@ -908,14 +1159,10 @@ window.TautWeeklyReports = (() => {
       if (!busy&&canSync()&&Date.now()-checked>=period) return refresh(!!version && Date.now()-updated<period);
     }
     refreshButton.onclick=()=>refresh(false);
-    autoButton.onclick=()=>{
-      setAuto(!auto);
-      if (auto) refresh(true);
-    };
     $("clearReport").onclick=()=>$("forget").showModal();
     $("cancelClear").onclick=()=>$("forget").close();
     $("confirmClear").onclick=async()=>{
-      $("forget").close();setAuto(false);
+      $("forget").close();
       if (busy) return;
       setBusy(true);
       try {
@@ -953,6 +1200,7 @@ window.TautWeeklyReports = (() => {
       cancelAnimationFrame(resizeFrame);
       resizeFrame=requestAnimationFrame(()=>{
         if (!alive()||!$("plot").clientWidth) return;
+        updateArrows();
         if (!bounds||bounds.w!==$("plot").clientWidth||bounds.h!==$("plot").clientHeight) chart(false);
         requestArt();
       });
@@ -961,13 +1209,12 @@ window.TautWeeklyReports = (() => {
     return {
       async open(section,explicit) {
         setBusy(true);
-        canEnrich=explicit||!!window.TautWeeklyPreviewDemo;
         notice("Reading saved activity…");
         paintSessions();
         const loaded=await readCache();
         if (!alive()) return;
         setBusy(false);
-        if (explicit && loaded) await check();
+        if (loaded && (explicit || version)) await check();
         if (alive()&&section) jump(section);
       },
       refresh, jump, check,

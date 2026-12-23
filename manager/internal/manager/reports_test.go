@@ -15,6 +15,7 @@ import (
 
 func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	now := time.Date(2026, 12, 22, 18, 30, 0, 0, time.FixedZone("report-test", -7*3600))
+	playStart := now.Add(-time.Hour + 17*time.Second)
 	dayZero := now.AddDate(0, 0, 1-reportDays)
 	boundary := time.Date(dayZero.Year(), dayZero.Month(), dayZero.Day(), 0, 0, 0, 0, now.Location())
 	const url = "/api/v1/reports"
@@ -59,7 +60,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 			local := row(2, 2, boundary, 60, "Boundary")
 			local["user_id"] = 0
 			local["friendly_name"] = "hidden@example.test"
-			rows := []any{wrong, archived, row(4, 3, now.Add(-time.Minute), 20, "A movie"), row(3, 3, now.Add(-time.Hour), 40, "A movie"),
+			rows := []any{wrong, archived, row(4, 3, playStart.Add(59*time.Minute), 20, "A movie"), row(3, 3, playStart, 40, "A movie"),
 				local, row(1, 1, boundary.Add(-time.Second), 90, "Expired title")}
 			if mode.Load() == 1 {
 				http.Error(w, "hidden-machine", http.StatusBadGateway)
@@ -94,7 +95,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 				return
 			}
 			data = map[string]any{"sessions": []any{
-				map[string]any{"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923", "user_id": "9", "state": "playing", "duration": "3600000", "view_offset": "75000"},
+				map[string]any{"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923", "user_id": "9", "state": "playing", "started": now.Unix(), "duration": "3600000", "view_offset": "75000"},
 				map[string]any{"section_id": "2", "media_type": "episode", "title": "Excluded live", "user_id": "77"},
 			}}
 		default:
@@ -156,6 +157,9 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 		t.Fatalf("bad report: %s", raw)
 	}
 	movie, local, live := first.Plays[0], first.Plays[1], first.Sessions[0]
+	if movie.Started != playStart.Unix() || local.Started != boundary.Unix() || live.Started != 0 || strings.Count(raw, `"started":`) != 2 {
+		t.Fatal("expected exact first-fragment Unix timestamps only for recorded plays")
+	}
 	if movie.Duration != 60 || movie.Hour != 17 || movie.Minute != 30 || movie.UserID != "9007199254740999" || movie.Stream != "Direct Stream" || local.UserID != "0" || local.Day != reportFirstDay(now) {
 		t.Fatalf("bad grouping/date: %+v", first.Plays)
 	}
@@ -201,7 +205,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	before := calls.Load()
 	var restored reportStore
 	restored.init(options)
-	if snap := restored.load(first.Scope); snap == nil || len(snap.Rows) != 2 || snap.Sessions != nil {
+	if snap := restored.load(first.Scope); snap == nil || len(snap.Rows) != 2 || snap.Rows[1].Started != boundary.Unix() || snap.Sessions != nil {
 		t.Fatal("restart lost the private snapshot or retained live rows")
 	}
 	now = now.AddDate(0, 0, 1)
@@ -237,6 +241,19 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	}
 	if err := server.publishReport(&reportSnapshot{ConfigRevision: first.Scope}, now); !errors.Is(err, ErrConfigConflict) {
 		t.Fatal("pending refresh published a superseded revision")
+	}
+}
+
+func TestReportLegacyRowEncoding(t *testing.T) {
+	// The saved version hashes the exact JSON row encoding. An older snapshot
+	// must still verify before its first refresh supplies Unix start times.
+	const legacy = `{"id":"1:1:2","day":"2026-12-22","hour":18,"minute":30,"duration":71,"userId":"1","user":"Viewer","library":"Movies","type":"movie","title":"Film","mediaId":"1:2","mediaTitle":"Film","player":"Screen","platform":"TV","stream":"Direct Play"}`
+	var row reportRow
+	if err := json.Unmarshal([]byte(legacy), &row); err != nil {
+		t.Fatal(err)
+	}
+	if encoded, err := json.Marshal(row); err != nil || string(encoded) != legacy {
+		t.Fatalf("legacy row no longer verifies: %s, %v", encoded, err)
 	}
 }
 

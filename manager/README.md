@@ -47,8 +47,8 @@ Current capabilities:
   envelope/message data;
 - authenticated, sandboxed preview listing and viewing;
 - shared [Server Reports](../docs/CONFIGURATION.md#server-reports) with
-  a private rolling 60-day Tautulli snapshot, on-demand refresh, optional
-  30-second updates while visible and separate current sessions;
+  a private rolling 60-day Tautulli snapshot, individual viewer activity,
+  comparisons and separate current sessions.
 - typed, preview-only Windows generation using the packaged renderer, a
   per-run numeric Tautulli user ID, and a private temporary configuration
   snapshot;
@@ -117,9 +117,10 @@ Desktop/Mac package operations. It suppresses Windows tray, sign-in startup,
 Task Scheduler, and installer language. Its host wrapper is the normal source
 of pairing-token retrieval and narrow access recovery.
 
-The Reports view reads a private snapshot through the Manager API. Selecting
-Reports or using its own **Refresh** control checks Tautulli independently of
-the scheduler. Report filters and sorting run in the browser. **Clear snapshot**
+The Reports view reads a private snapshot through the Manager API. Manager
+checks Tautulli when you open Reports and every 30 seconds while the view
+is visible. Use **Refresh** to check immediately. These checks run independently
+of the scheduler. Report filters and sorting run in the browser. **Clear snapshot**
 removes only the local report data. The [privacy guide](../docs/SECURITY.md#server-reports)
 explains who can see it.
 

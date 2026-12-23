@@ -32,9 +32,9 @@ activity. Choose a day in the graph to inspect the individual plays, or
 select a weekday and hour in Viewing patterns. Change **Plays** to
 **Watch time** to see how the rankings change.
 
-**Refresh** advances simulated sessions. Try it twice to see a finished play
-move into history. **Auto** repeats the check every 30 seconds while the view
-is visible. The demo reuses local artwork and sample scores. Reviews are
+Select one viewer for viewing totals, player stats and recent titles. Select a
+stream type on the chart to open matching plays. Reports checks for new activity
+every 30 seconds while visible. **Refresh** advances simulated sessions now. The demo reuses local artwork and sample scores. Reviews are
 fictional. **Clear snapshot** affects this page only.
 
 ## Newsletter examples

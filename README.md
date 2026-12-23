@@ -129,8 +129,9 @@ The responsive Manager is the primary workflow on every maintained package:
   nine-choice local title GIF selector—without hand-editing JSON. Stored secrets
   remain write-only.
 - **Explore [Server Reports](docs/CONFIGURATION.md#server-reports).** Compare
-  users, spot peak viewing hours and select a day to inspect the matching plays.
-  Manager keeps up to 60 days of activity locally. [Try the interactive
+  users, spot peak viewing hours or select one viewer to see their recent
+  titles, watch time by player and searchable history. Manager keeps up to
+  60 days of activity locally. [Try the interactive
   example](https://sparkmoxie.github.io/TautWeekly/gui-preview/#reports) with fictional data.
 - **Verify before sending.** Check connections, library and user discovery,
   SMTP, and local previews. Review six newsletter states and send six test
