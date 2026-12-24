@@ -51,6 +51,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 					"row_id": id, "reference_id": ref, "started": start.Unix(), "play_duration": duration,
 					"media_type": "movie", "title": title, "rating_key": 922, "user_id": "9007199254740999", "friendly_name": "Viewer",
 					"transcode_decision": "copy", "platform": "tvOS", "player": "Screen",
+					"bandwidth": 18000, "quality_profile": "Original", "stream_video_full_resolution": "4K", "stream_video_codec": "hevc",
 					"machine_id": "hidden-machine", "ip_address": "192.0.2.44", "email": "hidden@example.test", "user_thumb": "https://example.test/avatar",
 				}
 			}
@@ -99,8 +100,20 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 				return
 			}
 			state := []string{"playing", "paused", "buffering", "unrecognized", "stopped"}[playback.Load()]
+			live := map[string]any{
+				"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923",
+				"user_id": "9", "state": state, "started": now.Unix(), "duration": "3600000", "view_offset": "75000",
+				"transcode_decision": "transcode", "transcode_throttled": 1, "bandwidth": "4680", "quality_profile": "4 Mbps 720p",
+				"stream_video_full_resolution": "720p", "stream_video_resolution": "720", "stream_video_codec": "h264",
+				"video_full_resolution": "4K", "video_codec": "hevc", "stream_bitrate": 4000, "bitrate": 18000,
+				"transcode_key": "hidden-key", "file": "hidden-path", "ip_address": "192.0.2.44", "machine_id": "hidden-machine",
+			}
+			if state == "paused" {
+				live["transcode_decision"], live["bandwidth"], live["quality_profile"] = "copy", 21300, "Original"
+				live["stream_video_full_resolution"], live["stream_video_codec"] = "4K", "hevc"
+			}
 			data = map[string]any{"sessions": []any{
-				map[string]any{"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923", "user_id": "9", "state": state, "started": now.Unix(), "duration": "3600000", "view_offset": "75000"},
+				live,
 				map[string]any{"section_id": "2", "media_type": "episode", "title": "Excluded live", "user_id": "77"},
 				map[string]any{"section_id": "1", "media_type": "movie", "user_is_archived": 1, "title": "Excluded viewer"},
 			}}
@@ -178,9 +191,20 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	if live.Duration != 3600 || live.Progress != 75 || live.State != "playing" {
 		t.Fatalf("bad live session: %+v", live)
 	}
+	if live.Stream != "Transcode" || !live.Throttled || live.Bandwidth != 4680 || live.QualityProfile != "4 Mbps 720p" ||
+		live.VideoResolution != "720p" || live.VideoCodec != "h264" {
+		t.Fatalf("missing or incorrect live stream details: %+v", live)
+	}
 	file, err := os.ReadFile(server.reports.path)
-	if err != nil || strings.Contains(string(file), "Live movie") || strings.Contains(get().Body.String(), "sessions") {
+	passive := get().Body.String()
+	if err != nil || strings.Contains(string(file), "Live movie") || strings.Contains(passive, "sessions") {
 		t.Fatal("current activity persisted")
+	}
+	for _, key := range []string{"bandwidth", "qualityProfile", "videoResolution", "videoCodec", "throttled"} {
+		field := `"` + key + `":`
+		if strings.Count(raw, field) != 1 || strings.Contains(string(file)+passive, field) {
+			t.Fatalf("%s must be exclusive to live sessions", key)
+		}
 	}
 	for _, bad := range []string{secret, "hidden-", "Excluded", "Expired title", "192.0.2.44", "example.test", "https://"} {
 		if strings.Contains(string(file)+raw, bad) {
@@ -217,7 +241,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 			!poll.LiveAvailable || poll.Sessions == nil || calls.Load() != start+int32(index)+1 {
 			t.Fatalf("expected exactly one activity request with the original scope: %s", raw)
 		}
-		for _, bad := range []string{secret, "hidden-", "Excluded", `"plays"`, `"updatedAt"`} {
+		for _, bad := range []string{secret, "hidden-", "Excluded", "192.0.2.44", `"plays"`, `"updatedAt"`} {
 			if strings.Contains(raw, bad) {
 				t.Fatalf("unexpected activity field %s", bad)
 			}
@@ -234,6 +258,12 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 		} else if len(poll.Sessions) != 1 || poll.Sessions[0].ID != live.ID || poll.Sessions[0].State != state ||
 			poll.Sessions[0].Duration != 3600 || poll.Sessions[0].Progress != 75 || !reportAvatarAllowed(snap, "9") {
 			t.Fatalf("wrong session identity, state or position: %s", raw)
+		} else if state == "paused" {
+			paused := poll.Sessions[0]
+			if paused.Stream != "Direct Stream" || paused.Throttled || paused.Bandwidth != 21300 || paused.QualityProfile != "Original" ||
+				paused.VideoResolution != "4K" || paused.VideoCodec != "hevc" {
+				t.Fatalf("activity poll did not update stream details: %s", raw)
+			}
 		}
 	}
 	playback.Store(0)
@@ -311,6 +341,57 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	}
 	if err := server.publishReport(&reportSnapshot{ConfigRevision: first.Scope}, now); !errors.Is(err, ErrConfigConflict) {
 		t.Fatal("pending refresh published a superseded revision")
+	}
+}
+
+func TestReportStreamDetails(t *testing.T) {
+	source := reportSource{now: time.Now()}
+	movies := DiscoveredLibrary{ID: "1", MediaType: "movie", Name: "Movies"}
+	item := map[string]any{
+		"media_type": "movie", "video_full_resolution": "1080i", "video_resolution": "1080", "video_codec": "hevc",
+		"transcode_throttled": "1", "stream_bitrate": 900, "bitrate": 13000,
+	}
+	for decision, want := range map[string]string{
+		"direct play": "Direct Play", "direct stream": "Direct Stream", "copy": "Direct Stream", "transcode": "Transcode", "": "Unknown",
+	} {
+		item["transcode_decision"] = decision
+		row, ok := source.row(item, movies, true)
+		resolution := ""
+		if decision == "direct play" {
+			resolution = "1080i"
+		}
+		if !ok || row.Stream != want || row.VideoResolution != resolution || row.VideoCodec != "" || row.Throttled != (want == "Transcode") ||
+			row.Bandwidth != 0 || row.QualityProfile != "" {
+			t.Errorf("unexpected fallback for %q: %+v", decision, row)
+		}
+	}
+	item["transcode_decision"] = "transcode"
+	item["stream_video_resolution"], item["quality_profile"] = json.Number("480"), "1.5 Mbps 480p"
+	row, _ := source.row(item, movies, true)
+	if row.VideoResolution != "480" || row.QualityProfile != "1.5 Mbps 480p" {
+		t.Fatalf("lost numeric stream resolution or fractional quality profile: %+v", row)
+	}
+	item["media_type"], item["quality_profile"], item["stream_video_codec"] = "track", "192 kbps", "h264"
+	music := DiscoveredLibrary{ID: "2", MediaType: "artist", Name: "Music"}
+	if row, ok := source.row(item, music, true); !ok || row.QualityProfile != "192 kbps" || row.VideoResolution != "" || row.VideoCodec != "" {
+		t.Fatalf("unexpected music stream details: %+v", row)
+	}
+}
+
+func TestReportStreamDetailsOmitUnsafeValues(t *testing.T) {
+	source := reportSource{now: time.Now()}
+	movies := DiscoveredLibrary{ID: "1", MediaType: "movie", Name: "Movies"}
+	item := map[string]any{"media_type": "movie", "transcode_decision": "transcode", "stream_bitrate": 1200, "bitrate": 14000}
+	plain, _ := source.row(item, movies, true)
+	for _, bad := range []any{nil, false, -1, 0, "0", "+12", "12.34", "4294967296", "Unknown", "hidden-machine", "hidden@example.test",
+		"192.0.2.44", "https://example.test", "X-Plex-Token=hidden", "h264\nhidden", "Original" + strings.Repeat(" ", 100) + "hidden",
+		map[string]any{"label": "Original"}, []any{"720p"}} {
+		for _, key := range []string{"bandwidth", "quality_profile", "stream_video_full_resolution", "stream_video_resolution", "stream_video_codec", "transcode_throttled"} {
+			item[key] = bad
+		}
+		if row, ok := source.row(item, movies, true); !ok || row != plain {
+			t.Errorf("unsafe or malformed stream value %v affected the session: %+v", bad, row)
+		}
 	}
 }
 

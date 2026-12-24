@@ -45,6 +45,11 @@ type reportRow struct {
 	Stream          string   `json:"stream"`
 	Progress        int      `json:"progress,omitempty"`
 	State           string   `json:"state,omitempty"`
+	Bandwidth       uint32   `json:"bandwidth,omitempty"` // Live session requirement in kbps.
+	QualityProfile  string   `json:"qualityProfile,omitempty"`
+	VideoResolution string   `json:"videoResolution,omitempty"`
+	VideoCodec      string   `json:"videoCodec,omitempty"`
+	Throttled       bool     `json:"throttled,omitempty"`
 	movieProof      string   // In-memory digest only. Never persisted or sent to a browser.
 }
 

@@ -6,6 +6,12 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.6] - 2026-12-23
+
+### Changed
+
+- Server Reports display maintenance.
+
 ## [0.32.5] - 2026-12-23
 
 ### Changed

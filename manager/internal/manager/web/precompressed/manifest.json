@@ -146,31 +146,31 @@
       "bytes": 19796
     },
     "reports.css": {
-      "sha256": "0df5f091f248f79446ade542a6c15df726c3a2f4b60702bdcf40211d4bf27144",
-      "bytes": 48109,
+      "sha256": "5fdd7a927756fb02413650f967f81e646b0be1f7e7e60630b35affca87d1dc62",
+      "bytes": 48344,
       "gzip": {
         "file": "precompressed/reports.css.gz",
-        "bytes": 11731,
-        "sha256": "23482d6abc1aaa159d716ba64612ee6a723906ad960ce79407c168d2bad84492"
+        "bytes": 11772,
+        "sha256": "f2da3f6e894f59cbdb34824bfc8c5f984c2af6c936250c540f306263a07d9d7e"
       },
       "br": {
         "file": "precompressed/reports.css.br",
-        "bytes": 10424,
-        "sha256": "e68c6e57a2e754dfc61473c1a77217a701bd91e28b931d9412e1881a82e17721"
+        "bytes": 10449,
+        "sha256": "753041dd6ae9ff5bd3fddda4069324f1997115fb8031aa6990ee02b527f7d30f"
       }
     },
     "reports.js": {
-      "sha256": "eb991e29275be59976a19f462c35c6f6a527e43a9b8219ad26f87fe81fcbc8ac",
-      "bytes": 107575,
+      "sha256": "7726ae8db6cb7a4fb5157e617bbd3aa9b536ae85fc17146a471311b06be92a6c",
+      "bytes": 108796,
       "gzip": {
         "file": "precompressed/reports.js.gz",
-        "bytes": 32765,
-        "sha256": "b354deb1039d7bc8b2333e718955c4c902acec44160d83c55d8a39efdac488c1"
+        "bytes": 33182,
+        "sha256": "76a4a3624ca1fde4882400ab10828b7fe081cbea7a3e5bad6ce8a9ccb256ece5"
       },
       "br": {
         "file": "precompressed/reports.js.br",
-        "bytes": 28862,
-        "sha256": "5a074bba2a3c5bae26cb875118b007bf9d33c5225756b569ac99c0e5a863dddc"
+        "bytes": 29245,
+        "sha256": "92f4b18c4f35998607f9c247ebdf88a096caf48d6257d4b0ca4ea1a514dec57f"
       }
     },
     "rich-card.js": {

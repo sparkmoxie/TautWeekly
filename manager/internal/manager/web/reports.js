@@ -390,7 +390,9 @@ window.TautWeeklyReports = (() => {
           player:item.player || "Unknown", platform:item.platform || "Unknown", sec:safeInt(item.duration, 31536000),
           episodeId, season:item.season, episode:item.episode, episodeTitle:item.episodeTitle,
           percent:Number.isFinite(item.percentComplete)?Math.max(0,Math.min(100,item.percentComplete)):null,
-          progress:safeInt(item.progress,31536000), playState:item.state
+          progress:safeInt(item.progress,31536000), playState:item.state,
+          ...(active && {bandwidth:item.bandwidth,qualityProfile:item.qualityProfile,videoResolution:item.videoResolution,
+            videoCodec:item.videoCodec,throttled:item.throttled})
         });
       }
       return output;
@@ -1552,6 +1554,23 @@ window.TautWeeklyReports = (() => {
         }
       }
     }
+    function sessionDetails(p) {
+      const parts=[];
+      if(p.s!==3){
+        const status=p.s===2&&p.throttled?" (throttled)":"";
+        parts.push(`<span class="streamText"><i data-visual="color:${streamColors[p.s]}"></i>${streams[p.s]}${status}</span>`);
+      }
+      const profile=p.qualityProfile||"";
+      const resolution=String(p.videoResolution||"").replace(/^(\d+)$/, "$1p").replace(/^4k$/i,"4K");
+      const codec=String(p.videoCodec||"").toUpperCase().replace(/^H26([45])$/, "H.26$1");
+      const quality=[profile,profile.toLowerCase().includes(resolution.toLowerCase())?"":resolution,codec].filter(Boolean).join(" ");
+      if(quality)parts.push(`<span>${esc(quality)}</span>`);
+      if(Number.isSafeInteger(p.bandwidth)&&p.bandwidth>0){
+        const rate=p.bandwidth<1000?`${p.bandwidth} kbps`:`${Math.round(p.bandwidth/100)/10} Mbps`;
+        parts.push(`<span>Bandwidth ${rate}</span>`);
+      }
+      return parts.length?`<div class="sessionStats">${parts.join("")}</div>`:"";
+    }
     function paintSessions(animate=false) {
       const list=$("sessionList"),was=list.getBoundingClientRect().height;
       const old=new Map([...list.children].map(el=>[el.dataset.key,el]));
@@ -1569,7 +1588,7 @@ window.TautWeeklyReports = (() => {
         const node=document.createElement("div");
         const status=p.playState==="playing"?"":p.playState==="paused"?"Paused":p.playState==="buffering"?"Buffering":"Status unknown";
         node.className="listening";node.dataset.key=id;node.dataset.media=p.mediaId;
-        node.innerHTML=poster(item)+`<div class="details"><div class="row">${person(p.u)}<span class="device">${esc(p.platform)}${status?` · ${status}`:""}</span><time></time></div><b>${esc(p.title)}</b><div class="playBar"><span></span></div></div>`;
+        node.innerHTML=poster(item)+`<div class="details"><div class="row">${person(p.u)}<span class="device">${esc(p.platform)}${status?` · ${status}`:""}</span><time></time></div><b>${esc(p.title)}</b>${sessionDetails(p)}<div class="playBar"><span></span></div></div>`;
         retainCovers(old.get(id),node);
         return node;
       });

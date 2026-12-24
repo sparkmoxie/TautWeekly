@@ -276,6 +276,8 @@ and **Collapse all** open or close shows and seasons together.
 ### Follow current sessions
 
 Expand **Now playing** to see the playback position and running time.
+Each session also shows stream type, bandwidth and quality when
+Tautulli provides them.
 While a session is playing, the timer advances once a second between
 updates. Manager checks current sessions about every five seconds while
 the panel is open and Reports is visible. These checks use the saved

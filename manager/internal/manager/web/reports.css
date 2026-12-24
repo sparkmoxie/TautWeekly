@@ -184,6 +184,9 @@ table,tbody,tr,td{display:block;width:auto}thead{display:none}tr{display:grid;gr
 .listening .avatar{width:23px;height:23px}
 .listening .row{font-size:12px;color:#ddd;gap:6px}
 .listening b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;margin:3px 0 8px}
+.sessionStats{display:flex;flex-wrap:wrap;gap:2px 14px;margin:-4px 0 8px;color:var(--muted);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.sessionStats .streamText{font-size:inherit;color:#ddd}
+.sessionStats span{min-width:0}
 .playBar{height:4px;background:#303334;overflow:hidden;border-radius:6px}
 .playBar span{display:block;width:100%;height:100%;transform-origin:left;background:var(--mint)}
 .listening time{margin-left:auto;color:var(--mint);font-size:12px}
