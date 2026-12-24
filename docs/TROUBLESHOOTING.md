@@ -471,6 +471,14 @@ dedicated mapping. In either case, refresh Plex and then Tautulli media info for
 every included movie library before retesting. Never post the generated message,
 configuration, logs, recipient details, or viewing history.
 
+## Now playing lags behind the player
+
+Keep **Reports** visible with **Now playing** expanded. The clock advances
+locally between updates, so a pause or skip can take a few seconds to
+appear. If the display stays out of sync, choose **Refresh** and compare
+the session with Tautulli's activity view. Check that the library is
+included in the saved selection. See [current sessions](CONFIGURATION.md#follow-current-sessions).
+
 ## A Server Reports title has no poster or rating
 
 Open [Server Reports](CONFIGURATION.md#server-reports) and select **Refresh**.

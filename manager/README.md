@@ -48,8 +48,8 @@ Current capabilities:
 - authenticated, sandboxed preview listing and viewing;
 - shared [Server Reports](../docs/CONFIGURATION.md#server-reports) with
   a private rolling 60-day Tautulli snapshot, individual viewer activity,
-  viewer comparisons, season and episode totals, playback progress and
-  separate current sessions.
+  viewer comparisons, episode highlights, rank changes, playback progress
+  and separate current sessions.
 - typed, preview-only Windows generation using the packaged renderer, a
   per-run numeric Tautulli user ID, and a private temporary configuration
   snapshot;
@@ -120,9 +120,11 @@ of pairing-token retrieval and narrow access recovery.
 
 The Reports view reads a private snapshot through the Manager API. Manager
 checks Tautulli when you open Reports and every 30 seconds while the view
-is visible. Use **Refresh** to check immediately. These checks run independently
-of the scheduler. Report filters and sorting run in the browser. **Clear snapshot**
-removes only the local report data. The [privacy guide](../docs/SECURITY.md#server-reports)
+is visible. Expanding **Now playing** adds a check for current sessions
+about every five seconds without reloading history. Use **Refresh** to
+check immediately. These checks run independently of the scheduler.
+Report filters and sorting run in the browser. **Clear snapshot** removes
+only the local report data. The [privacy guide](../docs/SECURITY.md#server-reports)
 explains who can see it.
 
 Passive Dashboard rendering never contacts Tautulli, Plex, or SMTP.

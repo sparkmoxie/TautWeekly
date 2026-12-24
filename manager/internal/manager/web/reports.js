@@ -97,8 +97,8 @@ window.TautWeeklyReports = (() => {
     const signal = new AbortController();
     const alive = () => !signal.signal.aborted && visible();
     const endpoint = "/api/v1/reports";
-    const post = (name, body) => request(endpoint + "/" + name, {
-      method: "POST", signal: signal.signal, body: JSON.stringify(body)
+    const post = (name, body, requestSignal = signal.signal) => request(endpoint + "/" + name, {
+      method: "POST", signal: requestSignal, body: JSON.stringify(body)
     });
     let version = "", scope = "", today = 0, updated = 0;
     let users = [], data = [], sessions = [], liveAvailable = false, playingDetail;
@@ -275,7 +275,7 @@ window.TautWeeklyReports = (() => {
       reportTip.textContent = label;
       if (lines.length) {
         const detail = document.createElement("small");
-        detail.textContent = lines.join(" ");
+        detail.textContent = lines.join("\n");
         reportTip.append(detail);
       }
       if (!el.hasAttribute("aria-describedby") && !el.hasAttribute("aria-label")) el.setAttribute("aria-describedby",reportTip.id);
@@ -390,7 +390,7 @@ window.TautWeeklyReports = (() => {
           player:item.player || "Unknown", platform:item.platform || "Unknown", sec:safeInt(item.duration, 31536000),
           episodeId, season:item.season, episode:item.episode, episodeTitle:item.episodeTitle,
           percent:Number.isFinite(item.percentComplete)?Math.max(0,Math.min(100,item.percentComplete)):null,
-          progress:safeInt(item.progress,31536000), paused:item.state==="paused"
+          progress:safeInt(item.progress,31536000), playState:item.state
         });
       }
       return output;
@@ -473,7 +473,97 @@ window.TautWeeklyReports = (() => {
       return Number.isFinite(score) ? `<span class="rating episodeRating" aria-label="IMDb episode rating ${score} out of 10"><img src="${badges.imdb}" alt="">${score.toFixed(1)}</span>` : "";
     }
 
-    function seriesDetails(group, index) {
+    // Only compare like-for-like periods that fit in the 60-day snapshot.
+    function previousRanks() {
+      if (state.period * 2 > 60) return [];
+      const end = 60 - state.period;
+      const older = data.filter(r => r.d >= end - state.period && r.d < end && filtered(r));
+      return groupActivity(older).map(rows => new Map(rows.map((row,i) => [row.item.id,i])));
+    }
+
+    function movement(ranks,id,index) {
+      if (!ranks || !ranks.size || ranks.get(id) === index) return null;
+      const before = ranks.get(id);
+      const diff = before - index;
+      const kind = before == null ? 'fresh' : diff > 0 ? 'up' : 'down';
+      const text = before == null ? 'NEW' : (diff > 0 ? '↑' : '↓') + Math.abs(diff);
+      const note = before == null ? `New to the ranking vs previous ${state.period} days` :
+        `Now #${index+1}, previously #${before+1} · prior ${state.period} days`;
+      return {note, badge:`<span class="trend ${kind}" data-r-tip="${note}" aria-hidden="true">${text}</span>`};
+    }
+
+    // Keep each episode's audience separate from its show's audience. Repeat
+    // plays count toward completion and time but never produce extra badges.
+    function episodeRow(plays,label) {
+      const r=plays[0], code=r.episode==null ? "" : `E${String(r.episode).padStart(2,"0")}`;
+      const title=r.episodeTitle||r.title, key=episodeKey(r);
+      const art=plays.find(p=>p.episodeId)?.episodeId || "";
+      const caption=`${label} ${code} · ${title}`;
+      const people=by(plays,p=>p.u).filter(isKnown);
+      let fans="";
+      if (people.length > 1) {
+        viewerRows.set(key,plays);
+        fans=`<button class="fanstack epFans" data-viewers="${esc(key)}" aria-expanded="false"
+          aria-label="${esc(caption)}, ${people.length} viewers. View plays and watch time">
+          ${people.slice(0,3).map(avatar).join('')}${people.length>3?`<span class="fanMore">+${people.length-3}</span>`:""}</button>`;
+      }
+      const known=plays.filter(p=>p.percent!=null);
+      const finished=known.filter(p=>p.percent>=90).length;
+      const viewers=people.length ? `${people.length} ${people.length===1?'viewer':'viewers'}` : 'No identified viewers';
+      const summary=`${title}\n${plays.length} ${plays.length===1?'play':'plays'} · ${viewers} · ${duration(total(plays))}`+
+        (known.length ? `\n${finished}/${known.length} finished (≥90% watched)` : '');
+      return `<div class="episodeRow" data-people="${people.join(',')}" data-episode-art="${esc(art)}">
+        <button class="episodeLink" data-episode="${esc(key)}" data-r-tip="${esc(caption)}&#10;View play history" aria-controls="history">
+          <span class="epCode">${code}</span><span class="epName">${esc(title)}</span>
+        </button>
+        ${fans}<span class="epScore">${episodeScore(art)}</span>
+        <button class="episodeNumber" aria-label="${esc(summary)}" data-r-tip="${esc(summary)}" data-r-tap><b>${pretty(plays)}</b></button>
+      </div>`;
+    }
+
+    function audienceButtons(row,k,showTree) {
+      const {item,people,rows}=row;
+      if (!k || !people.size) return "";
+      const viewers=[...people].sort((a,b)=>a-b);
+      const count=viewers.length, id=esc(item.id), extra=count>4?`<span class="fanMore">+${count-4}</span>`:"";
+      const summary=`<button class="fanstack" data-viewers="${id}" aria-expanded="false"
+        aria-label="${esc(item.title)}, ${count} ${count===1?'viewer':'viewers'}. View plays and watch time">
+        ${showTree?'':viewers.slice(0,4).map(avatar).join('')}${extra}</button>`;
+      viewerRows.set(item.id,rows);
+      if (!showTree) return summary;
+      const buttons=viewers.slice(0,4).map(i=>{
+        const plays=rows.filter(p=>p.u===i), who=users[i][0];
+        const tip=`${who} · ${plays.length} ${plays.length===1?'play':'plays'} · ${duration(total(plays))}\nSelect to highlight episodes`;
+        return `<button class="seriesViewer" data-who="${i}" data-r-tip="${esc(tip)}" data-r-tap
+          aria-pressed="false" aria-label="${esc(item.title)}. Highlight episodes watched by ${esc(who)}">${avatar(i)}</button>`;
+      });
+      return `<span class="chooseViewer">${buttons.join("")}${extra?summary:""}</span>`;
+    }
+
+    // A pin survives a refresh by stable user ID. Array indices may change.
+    let viewerPin=null;
+    function highlightEpisodes(target) {
+      for (const button of $$('#leader2 .seriesViewer')) {
+        const selected=viewerPin && button.closest('.leader').dataset.media===viewerPin.media &&
+          users[Number(button.dataset.who)]?.[3]===viewerPin.user;
+        button.setAttribute("aria-pressed", String(!!selected));
+        if (!target && selected) target=button;
+      }
+      const fold=target?.closest('.leader').querySelector('.showFold');
+      const tree=fold && $(fold.getAttribute('aria-controls'));
+      for (const row of $$('#leader2 .episodeRow')) {
+        const active=tree?.contains(row);
+        const match=active && row.dataset.people.split(',').includes(target.dataset.who);
+        row.classList.toggle('lit',!!match);
+        row.classList.toggle('dim',!!active&&!match);
+      }
+    }
+    function setExpanded(button,open) {
+      button.setAttribute('aria-expanded',String(open));
+      $(button.getAttribute('aria-controls')).hidden=!open;
+      expansion.set(button.dataset.fold,open);
+    }
+    function seriesDetails(group, index, open) {
       const seasons = new Map();
       for (const row of group.rows) {
         const season = row.season ?? -1;
@@ -496,42 +586,33 @@ window.TautWeeklyReports = (() => {
             ${icon('right')}<span>${label}</span><b>${pretty(rows.flat())}</b>
           </button>
           <div class="seasonBody" id="${body}" ${open?'':'hidden'}>
-          ${rows.slice(0,limit).map(plays=>{
-            const r=plays[0],code=r.episode == null ? "" : `E${String(r.episode).padStart(2,'0')}`;
-            const title=r.episodeTitle||r.title;
-            const art=plays.find(p=>p.episodeId)?.episodeId || "";
-            const caption=`${label} ${code} · ${title}`;
-            return `<button class="episodeRow" data-episode="${esc(episodeKey(r))}" data-episode-art="${esc(art)}" data-r-tip="${esc(caption)}&#10;View play history">
-              <span class="epCode">${code}</span><span class="epName">${esc(title)}</span>
-              <span class="epScore">${episodeScore(art)}</span><b>${pretty(plays)}</b></button>`;
-          }).join('')}
+          ${rows.slice(0,limit).map(plays=>episodeRow(plays,label)).join('')}
           ${rows.length>limit?`<button class="link moreEpisodes" data-more-episodes="${esc(key)}">Show more episodes</button>`:""}
           </div></div>`;
       }).join("");
-      const open = expansion.get(id) ?? index===0;
       return `<div id="seasons-${index}" class="seasonTree" ${open?'':'hidden'}>${details}</div>`;
     }
 
-    function topRow(row,k,index) {
+    function topRow(row,k,index,grid,ranks) {
       const {item,people,n,sec}=row, pop=k===1, tv=k===2;
       const amount=pop?people.size:state.metric==='time'?duration(sec):n;
       const explanation=pop?`${amount} distinct users`:state.metric==='time'?`${amount} watched`:`${n} ${n===1?'play':'plays'}`;
-      const tip=`${esc(item.title)} · ${esc(explanation)}&#10;View play history`;
+      const rank=movement(ranks,item.id,index);
+      const note=rank?' · '+rank.note:'';
+      const tip=`${esc(item.title)} · ${esc(explanation)}${note}&#10;View play history`;
       const id=esc(item.id);
-      const viewers=[...people].sort((a,b)=>a-b);
-      const count=people.size;
       const showTree=tv&&row.rows.some(r=>r.episodeTitle || r.episode!=null);
-      if (pop||tv) viewerRows.set(item.id,row.rows);
-      const audience=(pop||tv)&&count?`<button class="fanstack" data-viewers="${id}" aria-expanded="false" aria-label="${esc(item.title)}, ${count} ${count===1?'viewer':'viewers'}. View plays and watch time">
-        ${viewers.slice(0,4).map(avatar).join('')}${count>4?`<span class="fanMore">+${count-4}</span>`:""}</button>`:"";
-      return `<div class="leader" data-media="${id}" data-list="${k}" data-visual="--delay:${30*index}ms">
-        <button class="mediaLink" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history">
+      const open=expansion.get(item.id)??(grid||index===0);
+      const audience=audienceButtons(row,k,showTree);
+      const content=`<div class="leader" data-media="${id}" data-list="${k}" data-visual="--delay:${30*index}ms">
+        <button class="mediaLink" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}${note}. View play history">
           <span class="ranknum">${index+1}</span>${poster(item)}
-          <span class="filmText"><span class="filmName">${esc(item.title)}</span>${scoreBadges(item)}</span>
+          <span class="filmText"><span class="titleTrend"><span class="filmName">${esc(item.title)}</span>${rank?.badge||""}</span>${scoreBadges(item)}</span>
         </button>
         <span class="leaderCount">${audience}<button class="titleAmount" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history"><b>${amount}</b></button></span>
-        ${showTree?`<button class="showFold" aria-controls="seasons-${index}" aria-expanded="${expansion.get(item.id)??index===0}" data-fold="${id}" aria-label="${esc(item.title)} seasons">${icon('down')}</button>`:""}
-      </div>${showTree?seriesDetails(row,index):""}`;
+        ${showTree?`<button class="showFold" aria-controls="seasons-${index}" aria-expanded="${open}" data-fold="${id}" aria-label="${esc(item.title)} seasons">${icon('down')}</button>`:""}
+      </div>${showTree?seriesDetails(row,index,open):""}`;
+      return grid ? `<section class="panel showCard" aria-label="${esc(item.title)}">${content}</section>` : content;
     }
 
 
@@ -568,8 +649,9 @@ window.TautWeeklyReports = (() => {
       }
       const list=[...totals.values()].sort((a,b)=>b.n-a.n||b.sec-a.sec);
       const metric=(n,sec)=>`${num(n)} ${n===1?'play':'plays'} · ${duration(sec)}`;
-      const popular=target.closest('[data-list="1"]');
-      summary.innerHTML=(id?`<strong>${esc(artwork.get(id)?.title)}</strong>`:"")+
+      const episode=target.classList.contains("epFans");
+      const popular=episode||target.closest('[data-list="1"]');
+      summary.innerHTML=(id?`<strong>${esc(episode ? rows[0].episodeTitle||rows[0].title : artwork.get(id)?.title)}</strong>`:"")+
         list.filter(({i})=>!popular||isKnown(i)).map(({i,n,sec})=>`<div class="row">${avatar(i)}<span>${esc(users[i][0])}</span><b>${metric(n,sec)}</b></div>`).join('');
       paintStyles();
       viewerTarget=target;pinned=pin;viewerScrollY=window.scrollY;
@@ -617,6 +699,16 @@ window.TautWeeklyReports = (() => {
     listen(window,'scroll',()=>{if(viewerTarget&&window.scrollY!==viewerScrollY)closeViewers()});
     listen(root,'scroll',e=>{if(viewerTarget&&e.target.contains(viewerTarget))closeViewers()},{capture:true});
 
+    for (const event of ['pointerover','pointerout','focusin','focusout']) {
+      listen($('leaders'),event,e=>{
+        const button=e.target.closest('.seriesViewer');
+        if (!button || e.pointerType==='touch' || button.contains(e.relatedTarget)) return;
+        highlightEpisodes(event==='pointerover'||event==='focusin'?button:null);
+      });
+    }
+    listen(root,'keydown',e=>{
+      if (e.key==='Escape' && viewerPin) {viewerPin=null;highlightEpisodes();}
+    });
     function selectPanel(k){
      chosenPanel=k;
      $$('#titlesMenu button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.pane)===k)));
@@ -718,7 +810,7 @@ window.TautWeeklyReports = (() => {
        return;
      }
      $('viewerPanel').replaceChildren();
-     const groups=groupActivity(current);
+     const groups=groupActivity(current),prior=previousRanks();
      const visible=[0,1,2].filter(k=>groups[k].length || k===1&&groups[0].length);
      const node=$('leaderSection');node.hidden=!visible.length;node.dataset.count=visible.length;
      if(!visible.length){$('leaders').replaceChildren();$('titlesMenu').replaceChildren();return}
@@ -726,17 +818,22 @@ window.TautWeeklyReports = (() => {
      $('titlesMenu').innerHTML=visible.map(k=>`<button data-pane="${k}" aria-controls="leader${k}">${tabNames[k]}</button>`).join('');
      const template=document.createElement('template');
      template.innerHTML=visible.map(k=>{
-       const title=labelsByPanel[k],rows=groups[k].slice(0,5),caption=k===1?'Users':state.metric==='time'?'Time':'Plays';
+       const grid=k===2&&visible.length===1;
+       const title=labelsByPanel[k],rows=groups[k].slice(0,grid?12:5),caption=k===1?'Users':state.metric==='time'?'Time':'Plays';
        const none=k===1?'No identified viewers in this selection.':'No matching plays in this selection.';
-       return `<section id="leader${k}" data-pane="${k}" class="panel leaderPanel" aria-labelledby="leadHeading${k}">
-       <div class="row spread leadHead"><h2 id="leadHeading${k}">${title}</h2><span class="unit">${caption}</span></div>
-       <div class="leaderRows">${rows.map((row,i)=>topRow(row,k,i)).join('')||`<div class="empty">${none}</div>`}</div></section>`;
+       const cols=rows.length===1?1:rows.length===2||rows.length===4?2:3;
+       const controls=k===2&&rows.some(row=>row.rows.some(r=>r.episodeTitle||r.episode!=null))?
+         '<div class="foldTools"><button data-fold-all="open">Expand all</button><button data-fold-all="close">Collapse all</button></div>':'';
+       return `<section id="leader${k}" data-pane="${k}" class="panel leaderPanel${grid?' adaptive':''}" aria-labelledby="leadHeading${k}">
+       <div class="row spread leadHead"><h2 id="leadHeading${k}">${title}</h2>${controls}<span class="unit">${caption}</span></div>
+       <div class="leaderRows" data-cols="${cols}">${rows.map((row,i)=>topRow(row,k,i,grid,prior[k])).join('')||`<div class="empty">${none}</div>`}</div></section>`;
      }).join('');
      for (const column of template.content.querySelectorAll(".leaderPanel")) {
        retainCovers($(column.id),column);
      }
      $('leaders').replaceChildren(template.content);
      selectPanel(chosenPanel);
+     if(viewerPin)highlightEpisodes();
      const list=$('leader2')?.querySelector('.leaderRows');
      if(list){
        list.scrollTop=scroll;
@@ -752,19 +849,25 @@ window.TautWeeklyReports = (() => {
     $('leaders').onclick=e=>{
       const button=e.target.closest('button');
       if(!button||button.matches('.fanstack'))return;
-      const {fold,episode,moreEpisodes}=button.dataset;
-      if(fold){
-        const expanded=button.getAttribute('aria-expanded')!=='true';
-        button.setAttribute('aria-expanded',String(expanded));
-        $(button.getAttribute('aria-controls')).hidden=!expanded;
-        expansion.set(fold,expanded);
+      const {fold,foldAll,episode,moreEpisodes,who}=button.dataset;
+      if(who!=null){
+        const leader=button.closest('.leader');
+        viewerPin=button.getAttribute('aria-pressed')==='true'?null:{media:leader.dataset.media,user:users[Number(who)][3]};
+        if(viewerPin)setExpanded(leader.querySelector('.showFold'),true);
+        highlightEpisodes();
+        requestArt();
+      }else if(foldAll){
+        for(const el of $$('#leader2 [data-fold]'))setExpanded(el,foldAll==='open');
+        requestArt();
+      }else if(fold){
+        setExpanded(button,button.getAttribute('aria-expanded')!=='true');
         requestArt();
       }else if(moreEpisodes){
         const key=moreEpisodes+'/limit',limit=expansion.get(key)||12;
         expansion.set(key,limit+12);
         const season=button.closest('.seasonBody').id;
         topLists();paintStyles();requestArt();
-        $(season).querySelectorAll('.episodeRow')[limit]?.focus();
+        $(season).querySelectorAll('.episodeLink')[limit]?.focus();
       }else if(episode){
         const row=current.find(r=>r.m===1&&episodeKey(r)===episode);
         if(!row)return;
@@ -947,7 +1050,7 @@ window.TautWeeklyReports = (() => {
          </g>`;
          offset=end;
        }
-       split+=`<button class="split" data-stream="${i}" aria-label="${label}" aria-controls="history"${rows.length?'':' disabled'}><span><i data-visual="color:${col}"></i>${name}</span><b>${share}</b></button>`;
+       if(name!=="Unknown"||rows.length)split+=`<button class="split" data-stream="${i}" aria-label="${label}" aria-controls="history"${rows.length?'':' disabled'}><span><i data-visual="color:${col}"></i>${name}</span><b>${share}</b></button>`;
      });
      $('streamUnit').textContent=unit();
      wheel.innerHTML=`<svg viewBox="0 0 150 150" fill="none" role="group" aria-label="Stream type breakdown"><circle cx="75" cy="75" r="61" stroke="#282a2a" stroke-width="14"/>${arc}<text id="streamValue" x="75" y="76" fill="#f6f4ef" text-anchor="middle" font-weight="700"/><text id="streamShare" x="75" y="95" fill="#b3b4b1" text-anchor="middle" font-size="12"/></svg>`;
@@ -1063,14 +1166,14 @@ window.TautWeeklyReports = (() => {
     }
     function showPlay(r){
      const art=artwork.get(r.mediaId);
-     $('playInfo').innerHTML=(art?`<div class="mediaDetail">${poster(art)}<div><h3>${esc(r.title)}</h3>${r.m===1?episodeScore(r.episodeId):scoreBadges(art)}</div></div>`:`<h3>${esc(r.title)}</h3>`)+Object.entries({'User':users[r.u][0],'Library':r.lib,'Started':`${fmt(r.d)} · ${stamp(r)} server time`,'Watch time':duration(r.sec),'Player':r.player,'Platform':r.platform,'Stream type':streams[r.s]}).map(([k,v])=>`<div class="row spread"><span>${k}</span><b class="row">${k==='User'?avatar(r.u):''}${esc(v)}</b></div>`).join('')+`<div id="criticReviews"></div><button class="primary" data-user="${r.u}">Show ${esc(users[r.u][0])} activity</button>`;
+     $('playInfo').innerHTML=(art?`<div class="mediaDetail">${poster(art)}<div><h3>${esc(r.title)}</h3>${r.m===1?episodeScore(r.episodeId):scoreBadges(art)}</div></div>`:`<h3>${esc(r.title)}</h3>`)+Object.entries({'User':users[r.u][0],'Library':r.lib,'Started':`${fmt(r.d)} · ${stamp(r)} server time`,'Watch time':duration(r.sec),'Player':r.player,'Platform':r.platform,'Stream type':streams[r.s]}).map(([k,v])=>`<div class="row spread"><span>${k}</span><b class="row">${k==='User'?avatar(r.u):''}${esc(v)}${k==='Watch time'?progressIndicator(r.percent):''}</b></div>`).join('')+`<div id="criticReviews"></div><button class="primary" data-user="${r.u}">Show ${esc(users[r.u][0])} activity</button>`;
      playingDetail=r;
      $('detail').showModal();
      updateDetail();
      requestArt();
     }
     function update(fresh=true,sync=false){
-     if(fresh)expansion.clear();
+     if(fresh){expansion.clear();viewerPin=null;}
      $('reports').classList.toggle('synced',sync);
      if(fresh)clearHistory();
      current=data.filter(r=>r.d>=60-state.period&&filtered(r));
@@ -1183,11 +1286,14 @@ window.TautWeeklyReports = (() => {
        const f=root.activeElement;
        if(!report.contains(f))return ()=>{};
        const row=f.closest('.leader,.rank,tr[data-play]'),key=row&&rowKey(row);
-       const attr=['episode','fold','sort','order','ranked','slot','pane','stream','segment','clear'].find(a=>f.hasAttribute('data-'+a));
+       const viewer=f.classList.contains("seriesViewer")?f.querySelector('.avatar').dataset.profile:null;
+       const episode=f.closest('.episodeRow')?.querySelector('.episodeLink').dataset.episode;
+       const attr=['episode','fold','fold-all','sort','order','ranked','slot','pane','stream','segment','clear'].find(a=>f.hasAttribute('data-'+a));
        return ()=>{
          if(f.isConnected)return;
-         let match=key?rowSet().find(e=>rowKey(e)===key):attr?$$('[data-'+attr+']').find(el=>el.dataset[attr]===f.dataset[attr]):null;
-         if(match?.classList.contains('leader'))match=match.querySelector('.'+f.classList[0]);
+         let match=key?rowSet().find(e=>rowKey(e)===key):attr?$$('[data-'+attr+']').find(el=>el.getAttribute('data-'+attr)===f.getAttribute('data-'+attr)):null;
+         if(episode)match=$$('.episodeLink').find(b=>b.dataset.episode===episode)?.closest('.episodeRow')?.querySelector('.'+f.classList[0]);
+         if(match?.classList.contains('leader'))match=viewer?[...match.querySelectorAll('.seriesViewer')].find(b=>b.querySelector('.avatar').dataset.profile===viewer):match.querySelector('.'+f.classList[0]);
          if(match?.tagName==='TR'&&f.classList.contains('playProgress'))match=match.querySelector('.playProgress');
          if(match?.tagName==='TR')match=match.querySelector(f.classList.contains('titlebtn')?'.titlebtn':'.person');
          (match||$('history')).focus({preventScroll:true});
@@ -1278,6 +1384,11 @@ window.TautWeeklyReports = (() => {
       artQueued = true;
       queueMicrotask(loadArt);
     }
+    let artFrame;
+    listen(window,'scroll',()=>{
+      if (artFrame || !$('leader2')?.classList.contains('adaptive')) return;
+      artFrame=requestAnimationFrame(()=>{artFrame=0;if(alive())requestArt()});
+    },{passive:true});
     function visibleMedia() {
       const ids = new Set();
       if (playingDetail) {
@@ -1293,10 +1404,11 @@ window.TautWeeklyReports = (() => {
       const list = $('leader2')?.querySelector('.leaderRows');
       if (list && list.getClientRects().length) {
         const bounds = list.getBoundingClientRect();
+        const grid = !!list.closest('.adaptive');
         for (const button of list.querySelectorAll('.episodeRow[data-episode-art]')) {
           if (!button.dataset.episodeArt || !button.getClientRects().length) continue;
           const rect = button.getBoundingClientRect();
-          if (rect.top < bounds.bottom+40 && rect.bottom > bounds.top-40) ids.add(button.dataset.episodeArt);
+          if (grid ? rect.top < innerHeight+120 && rect.bottom > -120 : rect.top < bounds.bottom+40 && rect.bottom > bounds.top-40) ids.add(button.dataset.episodeArt);
         }
       }
       const now=Date.now();
@@ -1374,48 +1486,102 @@ window.TautWeeklyReports = (() => {
     function clock(t) {
       return [Math.floor(t/3600)||"",String(Math.floor(t/60)%60).padStart(2,"0"),String(t%60).padStart(2,"0")].filter(Boolean).join(":");
     }
+    // A live read contains no history. Full refresh, clear and teardown take
+    // priority even if an earlier request is still finishing on the server.
+    const activityPeriod=5000;
+    let activityTimer, clockTimer, activityRequest, sampledAt=0, nextActivity=0;
+    const tracking=()=>canSync()&&version&&liveAvailable&&!$("sessions").hidden;
+    function observeSessions(rows){
+      sampledAt=performance.now();
+      nextActivity=sampledAt+activityPeriod;
+      sessions=buildRows(rows,true);
+    }
+    function stopActivity(){
+      clearTimeout(activityTimer);
+      clearTimeout(clockTimer);
+      activityRequest?.abort();
+      activityRequest=null;
+    }
+    function tickClocks(){
+      clearTimeout(clockTimer);
+      if(!tracking())return;
+      // Project only while playing. Each authoritative sample, including a
+      // backward seek, replaces the estimate. Do not run on indefinitely.
+      const ms=Math.max(0,performance.now()-sampledAt);
+      const elapsed=Math.floor(Math.min(ms,period)/1000);
+      const cells=$("sessionList").children;
+      let advancing=false;
+      sessions.filter(filtered).forEach((p,i)=>{
+        const node=cells[i];
+        if(!node||node.dataset.key!==p.eventId)return;
+        const playing=p.playState==="playing";
+        const position=p.progress+(playing?elapsed:0);
+        const n=p.sec?Math.min(position,p.sec):position;
+        if(playing&&(!p.sec||n<p.sec))advancing=true;
+        const time=node.querySelector("time");
+        if(time.dataset.seconds===String(n))return;
+        time.dataset.seconds=n;
+        time.textContent=clock(n)+(p.sec?" / "+clock(p.sec):"");
+        node.querySelector(".playBar span").style.transform=`scaleX(${p.sec?n/p.sec:0})`;
+      });
+      if(advancing&&ms<period)clockTimer=setTimeout(tickClocks,Math.ceil(1000-ms%1000));
+    }
+    function scheduleActivity(){
+      if(!tracking()) {stopActivity();return;}
+      clearTimeout(activityTimer);
+      tickClocks();
+      if(!busy&&!activityRequest)activityTimer=setTimeout(readActivity,Math.max(0,nextActivity-performance.now()));
+    }
+    async function readActivity(){
+      if(!tracking()||busy||activityRequest||Date.now()-checked>=retry)return;
+      const controller=activityRequest=new AbortController();
+      try{
+        const result=await post("activity",{scope,version},controller.signal);
+        if(controller.signal.aborted||!tracking())return;
+        if(result.scope!==scope||result.version!==version){invalidate();return;}
+        liveAvailable=result.liveAvailable===true&&Array.isArray(result.sessions);
+        observeSessions(liveAvailable?result.sessions:[]);
+        paintSessions();
+      }catch(err){
+        if(controller.signal.aborted||!tracking())return;
+        if(err.code==="reports-changed"){invalidate();return;}
+        if(err.code==="reports-busy")return;
+        liveAvailable=false;
+        sessions=[];
+        paintSessions();
+      }finally{
+        if(activityRequest===controller){
+          activityRequest=null;
+          nextActivity=performance.now()+activityPeriod;
+          scheduleActivity();
+        }
+      }
+    }
     function paintSessions(animate=false) {
-      const list=$("sessionList"), was=list.getBoundingClientRect().height;
+      const list=$("sessionList"),was=list.getBoundingClientRect().height;
       const old=new Map([...list.children].map(el=>[el.dataset.key,el]));
-      const playing=sessions.filter(filtered);
-      $("nowLabel").textContent=liveAvailable?`${playing.length} active`:"Live unavailable";
-      if (liveAvailable && !playing.some(p=>p.paused)) $("nowLabel").textContent=playing.length+" playing";
+      const active=sessions.filter(filtered);
+      const label=active.some(p=>p.playState!=="playing")?" active":" playing";
+      $("nowLabel").textContent=liveAvailable?active.length+label:"Live unavailable";
       $("nowToggle").disabled=!liveAvailable;
-      if (!liveAvailable) {
+      if(!liveAvailable){
         $("sessions").hidden=true;
         $("nowToggle").setAttribute("aria-expanded","false");
       }
-      if ($("sessions").hidden) { list.replaceChildren();return; }
-      const cells=playing.map(p=>{
-        const id=p.eventId, item=artwork.get(p.mediaId);
+      if($("sessions").hidden){stopActivity();list.replaceChildren();return;}
+      const cells=active.map(p=>{
+        const id=p.eventId,item=artwork.get(p.mediaId);
         const node=document.createElement("div");
+        const status=p.playState==="playing"?"":p.playState==="paused"?"Paused":p.playState==="buffering"?"Buffering":"Status unknown";
         node.className="listening";node.dataset.key=id;node.dataset.media=p.mediaId;
-        node.innerHTML=poster(item)+`<div class="details"><div class="row">${person(p.u)}<span class="device">${esc(p.paused?"Paused":p.platform)}</span><time></time></div><b>${esc(p.title)}</b><div class="playBar"><span></span></div></div>`;
-        const value=node.querySelector("time"),bar=node.querySelector(".playBar span");
-        const prev=Number(old.get(id)?.querySelector("time")?.dataset.seconds??p.progress);
-        const paint=n=>{
-          value.textContent=clock(n)+(p.sec?" / "+clock(p.sec):"");
-          bar.style.transform=`scaleX(${p.sec?Math.min(1,n/p.sec):0})`;
-        };
-        value.dataset.seconds=p.progress;
-        paint(p.progress);
-        if (animate&&!motion.matches&&prev!==p.progress) {
-          const start=performance.now();
-          const tick=now=>{
-            if (!node.isConnected) return;
-            const f=motion.matches?1:Math.min(1,Math.max(0,(now-start)/850));
-            paint(Math.round(prev+(p.progress-prev)*ease(f)));
-            if (f<1) requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-          flash(value,"#59d6a3");
-        }
+        node.innerHTML=poster(item)+`<div class="details"><div class="row">${person(p.u)}<span class="device">${esc(p.platform)}${status?` · ${status}`:""}</span><time></time></div><b>${esc(p.title)}</b><div class="playBar"><span></span></div></div>`;
         retainCovers(old.get(id),node);
         return node;
       });
       list.replaceChildren(...(cells.length?cells:["No active streams for these filters."]));
+      scheduleActivity();
       const height=list.getBoundingClientRect().height;
-      if (animate&&!motion.matches&&was!==height) {
+      if(animate&&!motion.matches&&was!==height){
         list.animate([{height:was+"px",overflow:"hidden"},{height:height+"px",overflow:"hidden"}],{duration:440,easing:"ease-out"});
       }
       paintStyles();
@@ -1443,6 +1609,8 @@ window.TautWeeklyReports = (() => {
     }
     function setBusy(value) {
       busy=value;
+      if(value)stopActivity();
+      scheduleActivity();
       refreshButton.setAttribute("aria-busy",String(value));
       refreshButton.disabled=value;
       if (!value) requestArt();
@@ -1450,7 +1618,7 @@ window.TautWeeklyReports = (() => {
       schedule();
     }
     function resetData() {
-      expansion.clear();viewerRows.clear();closeViewers();
+      expansion.clear();viewerRows.clear();viewerPin=null;closeViewers();
       clearReportControls();
       $("orderName").textContent="";$("titleOrder").hidden=true;
       rankedTitles=[];version="";scope="";updated=0;data=[];sessions=[];users=[];liveAvailable=false;
@@ -1501,7 +1669,7 @@ window.TautWeeklyReports = (() => {
         const previousArt=artwork;
         artwork=new Map();users=[];
         data=buildRows(payload.plays,false);
-        sessions=buildRows(payload.sessions,true);
+        observeSessions(liveAvailable?payload.sessions:[]);
         for (const [id,item] of artwork) {
           const old=previousArt.get(id);
           if (!old || old.title!==item.title || old.kind!==item.kind || old.parent!==item.parent) continue;
@@ -1535,7 +1703,7 @@ window.TautWeeklyReports = (() => {
           if (row) showPlay(row);else $("detail").close();
         }
       } else {
-        sessions=buildRows(payload.sessions,true);
+        observeSessions(liveAvailable?payload.sessions:[]);
         const totals=$("viewerTotals");
         if (totals) {
           const next=viewerTotals();
@@ -1651,6 +1819,7 @@ window.TautWeeklyReports = (() => {
       refresh, jump, check,
       visibility() {
         if (canSync()) requestArt();
+        scheduleActivity();
         schedule();
       },
       remember() {
@@ -1659,6 +1828,7 @@ window.TautWeeklyReports = (() => {
       dispose() {
         closeViewers();
         signal.abort();
+        stopActivity();
         clearTimeout(timer);cancelAnimationFrame(frame);cancelAnimationFrame(resizeFrame);
         chartResize.disconnect();
         for (const dialog of $$("dialog[open]")) dialog.close();

@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.32.2";
-  const PREVIOUS_VERSION = "0.32.1";
+  const DEMO_VERSION = "0.32.3";
+  const PREVIOUS_VERSION = "0.32.2";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -662,13 +662,13 @@
         plays.push(makePlay(String(plays.length + 1), at, item, viewer, seconds));
       }
     }
-    for (const [index, duration, progress] of [[0, 7200, 7140], [1, 2700, 630]]) {
+    for (const [index, duration, progress] of [[0, 7200, 7185], [1, 2700, 630]]) {
       if (!titles.length) break;
       const item = index ? titles.find(title => title.id.startsWith("12:")) || titles.at(-1) : titles[0];
       sessions.push({ ...makePlay("live-" + index, base - progress * 1000, item, users[index], duration), progress, state: "playing" });
     }
     plays.sort((a, b) => b.day.localeCompare(a.day) || b.hour - a.hour || b.minute - a.minute);
-    return { plays, sessions, today, updatedAt: new Date(base - 60000).toISOString() };
+    return { plays, sessions, today, sampledAt: performance.now(), updatedAt: new Date(base - 60000).toISOString() };
   }
 
   function reportResponse(path, method, body) {
@@ -692,23 +692,28 @@
       return json({ items });
     }
     const refresh = path === "/api/v1/reports/refresh" && method === "POST";
-    if (!refresh && !(path === "/api/v1/reports" && method === "GET")) {
+    const activity = path === "/api/v1/reports/activity" && method === "POST";
+    if (!refresh && !activity && !(path === "/api/v1/reports" && method === "GET")) {
       return json({ error: { code: "unsupported", message: "Unknown report request." } }, 404);
     }
     const versionOf = snapshot => "demo-" + snapshot.today + "-" + snapshot.plays.length;
-    if (refresh && body.auto && (!reportSnapshot || body.version !== versionOf(reportSnapshot))) return conflict();
+    if ((activity || refresh && body.auto) && (!reportSnapshot || body.version !== versionOf(reportSnapshot))) return conflict();
     if (reportSnapshot === undefined || (refresh && !reportSnapshot)) reportSnapshot = buildReportSnapshot();
     if (!reportSnapshot) return json(empty);
     const snapshot = reportSnapshot;
-    if (refresh) {
+    if (refresh || activity) {
+      // Button clicks don't fast-forward the sample player. Only a full
+      // refresh imports completed sessions into the recorded history.
+      const elapsed = Math.floor((performance.now() - snapshot.sampledAt) / 1000);
+      const projected = snapshot.sessions.map(session => ({ ...session, progress: session.progress + elapsed }));
+      const sessions = projected.filter(session => session.progress < session.duration);
+      if (activity) return json({ scope: revision, version: versionOf(snapshot), liveAvailable: true, sessions });
       snapshot.updatedAt = now();
-      snapshot.sessions = snapshot.sessions.filter(session => {
-        session.progress += 30;
-        if (session.progress < session.duration) return true;
-        const { progress, state, ...play } = session;
-        snapshot.plays.unshift(play);
-        return false;
-      });
+      snapshot.sampledAt += elapsed * 1000;
+      snapshot.sessions = sessions;
+      for (const {progress, state, ...play} of projected) {
+        if (progress >= play.duration) snapshot.plays.unshift({ ...play, percentComplete: 100 });
+      }
     }
     const version = versionOf(snapshot);
     const unchanged = refresh && body.version === version;

@@ -22,6 +22,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	const secret = "synthetic-report-key"
 	var calls, full, recent atomic.Int32
 	var mode atomic.Int32
+	var playback atomic.Int32
 	taut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		q := r.URL.Query()
@@ -97,9 +98,11 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 				http.Error(w, "unavailable", http.StatusBadGateway)
 				return
 			}
+			state := []string{"playing", "paused", "buffering", "unrecognized", "stopped"}[playback.Load()]
 			data = map[string]any{"sessions": []any{
-				map[string]any{"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923", "user_id": "9", "state": "playing", "started": now.Unix(), "duration": "3600000", "view_offset": "75000"},
+				map[string]any{"section_id": "1", "media_type": "movie", "title": "Live movie", "session_id": "hidden-session", "rating_key": "923", "user_id": "9", "state": state, "started": now.Unix(), "duration": "3600000", "view_offset": "75000"},
 				map[string]any{"section_id": "2", "media_type": "episode", "title": "Excluded live", "user_id": "77"},
+				map[string]any{"section_id": "1", "media_type": "movie", "user_is_archived": 1, "title": "Excluded viewer"},
 			}}
 		default:
 			t.Errorf("unexpected command %s", q.Get("cmd"))
@@ -134,7 +137,10 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	if r := requestForTest(server, http.MethodGet, url, nil, nil); r.Code != 401 {
 		t.Fatal("anonymous report read")
 	}
-	for _, path := range []string{"/refresh", "/clear"} {
+	if r := requestForTest(server, http.MethodPost, url+"/activity", strings.NewReader("{}"), nil); r.Code != 401 {
+		t.Fatal("anonymous activity read")
+	}
+	for _, path := range []string{"/refresh", "/clear", "/activity"} {
 		if r := mutationRequestForTest(server, http.MethodPost, url+path, []byte("{}"), cookie, ""); r.Code != 403 {
 			t.Fatal("missing CSRF protection")
 		}
@@ -182,7 +188,64 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 		}
 	}
 	auto := reportRequest{Auto: true, Scope: first.Scope, Version: first.Version}
-	now = now.Add(30 * time.Second)
+	activity := reportRequest{Scope: first.Scope, Version: first.Version}
+	start := calls.Load()
+	for _, stale := range []reportRequest{{}, {Scope: "old", Version: first.Version}, {Scope: first.Scope, Version: "old"}} {
+		if !strings.Contains(post("/activity", stale, 409), "reports-changed") {
+			t.Fatal("activity ignored a stale generation")
+		}
+	}
+	post("/activity", map[string]string{"section_id": "2"}, 400)
+	if calls.Load() != start {
+		t.Fatal("invalid activity request contacted Tautulli")
+	}
+	initialFile, err := os.Stat(server.reports.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyTime := now
+	for index, state := range []string{"playing", "paused", "buffering", "unknown", "stopped"} {
+		now = now.Add(5 * time.Second)
+		playback.Store(int32(index))
+		raw := post("/activity", activity, 200)
+		var poll struct {
+			Scope, Version string
+			Sessions       []reportRow
+			LiveAvailable  bool
+		}
+		if json.Unmarshal([]byte(raw), &poll) != nil || poll.Scope != first.Scope || poll.Version != first.Version ||
+			!poll.LiveAvailable || poll.Sessions == nil || calls.Load() != start+int32(index)+1 {
+			t.Fatalf("expected exactly one activity request with the original scope: %s", raw)
+		}
+		for _, bad := range []string{secret, "hidden-", "Excluded", `"plays"`, `"updatedAt"`} {
+			if strings.Contains(raw, bad) {
+				t.Fatalf("unexpected activity field %s", bad)
+			}
+		}
+		snap := server.reports.load(first.Scope)
+		if snap == nil || !snap.UpdatedAt.Equal(historyTime) || !snap.liveExpiry().Equal(now.Add(90*time.Second)) ||
+			snap.Version != first.Version || len(snap.Sessions) != len(poll.Sessions) {
+			t.Fatal("activity changed saved history or failed to update transient sessions")
+		}
+		if state == "stopped" {
+			if len(poll.Sessions) != 0 || reportAvatarAllowed(snap, "9") {
+				t.Fatal("stopped session retained a live avatar grant or appeared as active")
+			}
+		} else if len(poll.Sessions) != 1 || poll.Sessions[0].ID != live.ID || poll.Sessions[0].State != state ||
+			poll.Sessions[0].Duration != 3600 || poll.Sessions[0].Progress != 75 || !reportAvatarAllowed(snap, "9") {
+			t.Fatalf("wrong session identity, state or position: %s", raw)
+		}
+	}
+	playback.Store(0)
+	mode.Store(5)
+	if raw := post("/activity", activity, 200); !strings.Contains(raw, `"liveAvailable":false`) || !strings.Contains(raw, `"sessions":[]`) {
+		t.Fatal("unavailable live activity reported as zero sessions")
+	}
+	mode.Store(0)
+	if info, err := os.Stat(server.reports.path); err != nil || !os.SameFile(initialFile, info) || !initialFile.ModTime().Equal(info.ModTime()) {
+		t.Fatal("activity poll rewrote the private snapshot")
+	}
+	now = historyTime.Add(30 * time.Second)
 	raw = post("/refresh", auto, 200)
 	if !strings.Contains(raw, `"unchanged":true`) || strings.Contains(raw, `"plays"`) || recent.Load() != 2 || full.Load() != 2 {
 		t.Fatalf("expected small unchanged delta: %s", raw)
@@ -232,6 +295,7 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 		t.Fatal("saved snapshot remained after clear")
 	}
 	post("/refresh", auto, 409)
+	post("/activity", activity, 409)
 	post("/refresh", reportRequest{}, 200)
 	changed := validConfigSaveRequest(t, ReadConfigEditor(root))
 	changed.Values["IncludedLibraryIds"] = json.RawMessage(`["2"]`)
@@ -247,6 +311,99 @@ func TestReportsScopedSnapshotLifecycle(t *testing.T) {
 	}
 	if err := server.publishReport(&reportSnapshot{ConfigRevision: first.Scope}, now); !errors.Is(err, ErrConfigConflict) {
 		t.Fatal("pending refresh published a superseded revision")
+	}
+}
+
+func TestReportActivityWindow(t *testing.T) {
+	now := time.Date(2026, 12, 23, 23, 59, 0, 0, time.UTC)
+	prior := &reportSnapshot{lastFull: now}
+	if !prior.librariesCurrent(now.Add(5*time.Second)) || prior.librariesCurrent(now.Add(time.Minute)) ||
+		prior.librariesCurrent(now.Add(-time.Second)) {
+		t.Fatal("scope was reused across a calendar boundary or backwards clock adjustment")
+	}
+	prior.lastFull = now.Add(-30 * time.Minute)
+	if prior.librariesCurrent(now) {
+		t.Fatal("session checks extended the library verification window")
+	}
+}
+
+func TestReportActivityInFlight(t *testing.T) {
+	for _, change := range []string{"clear", "refresh", "logout", "config"} {
+		t.Run(change, func(t *testing.T) {
+			started, release := make(chan struct{}, 1), make(chan struct{})
+			var calls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) != 1 || r.URL.Query().Get("cmd") != "get_activity" {
+					t.Error("unexpected concurrent request or history lookup")
+					http.Error(w, "unexpected request", 500)
+					return
+				}
+				started <- struct{}{}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-release:
+				}
+				writeJSON(w, 200, map[string]any{"response": map[string]any{"result": "success", "data": map[string]any{
+					"sessions": []any{map[string]any{"section_id": "1", "media_type": "movie", "title": "Stale session", "state": "playing"}},
+				}}})
+			}))
+			defer upstream.Close()
+			s, root, cookie, csrf, _ := setupPickAPI(t)
+			setIntegrationConfigValues(t, root, map[string]any{"TautulliUrl": upstream.URL})
+			snap := *seedArtReport(t, s)
+			body, _ := json.Marshal(reportRequest{Scope: snap.ConfigRevision, Version: snap.Version})
+			poll := func() *httptest.ResponseRecorder {
+				return mutationRequestForTest(s, "POST", "/api/v1/reports/activity", body, cookie, csrf)
+			}
+			// A restored snapshot cannot authorize upstream calls until the
+			// regular refresh verifies the current library selection again.
+			if r := poll(); r.Code != 409 || !strings.Contains(r.Body.String(), "reports-busy") || calls.Load() != 0 {
+				t.Fatal("unverified libraries authorized a session check")
+			}
+			snap.lastFull = s.options.Now()
+			if err := s.reports.save(&snap); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan *httptest.ResponseRecorder, 1)
+			go func() { result <- poll() }()
+			select {
+			case <-started:
+			case rec := <-result:
+				t.Fatalf("premature response: %s", rec.Body)
+			case <-time.After(4 * time.Second):
+				t.Fatal("activity poll never started")
+			}
+			if rec := poll(); rec.Code != 409 || !strings.Contains(rec.Body.String(), "reports-busy") {
+				t.Fatal("concurrent checks were not bounded")
+			}
+			want := 409
+			switch change {
+			case "clear":
+				if rec := mutationRequestForTest(s, "POST", "/api/v1/reports/clear", []byte("{}"), cookie, csrf); rec.Code != 200 {
+					t.Fatal("activity blocked clear")
+				}
+			case "refresh":
+				next := snap
+				next.UpdatedAt = next.UpdatedAt.Add(time.Second)
+				if err := s.reports.save(&next); err != nil {
+					t.Fatal(err)
+				}
+			case "logout":
+				s.auth.logout(cookie.Value)
+				want = 401
+			case "config":
+				setIntegrationConfigValues(t, root, map[string]any{"IncludedLibraryIds": []string{"2"}})
+			}
+			close(release)
+			rec := <-result
+			if rec.Code != want || strings.Contains(rec.Body.String(), "Stale session") {
+				t.Fatalf("stale activity result: %d %s", rec.Code, rec.Body)
+			}
+			if current := s.reports.load(snap.ConfigRevision); current != nil && len(current.Sessions) != 0 {
+				t.Fatal("stale session entered the current snapshot")
+			}
+		})
 	}
 }
 
