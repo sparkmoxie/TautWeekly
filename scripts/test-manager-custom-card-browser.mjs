@@ -133,6 +133,10 @@ async function testReports(browser) {
     assert.equal(await report("#heatmap .box").count(), 168);
     await report("#nowToggle").click();
     assert.equal(await report("#sessionList .listening").count(), 2);
+    assert.deepEqual(await report(".sessionStats span").allTextContents(), [
+      "Direct Play", "Original 1080p HEVC", "Bandwidth 10.7 Mbps",
+      "Transcode (throttled)", "4 Mbps 720p H.264", "Bandwidth 4.3 Mbps",
+    ]);
     assert.equal(await count(), initial, "live sessions contributed to play history");
     assert.equal(await artAttempts(), 1);
     const ranks = report("#ranking .rank[data-user]");
@@ -255,9 +259,9 @@ async function testLiveActivity(page, panel) {
   const reads = () => page.evaluate(() => window.reportRequests.filter(r => r.path.endsWith("/activity")).length);
   const listed = report("#sessionList time");
   const plays = await report("#count").textContent();
-  const update = async (state, progress) => {
+  const update = async (state, progress, details = {}) => {
     const before = await reads();
-    await page.evaluate(sample => {window.sessionSample=sample;}, {state, progress});
+    await page.evaluate(sample => {window.sessionSample=sample;}, {state, progress, ...details});
     await page.clock.fastForward(5100);
     assert.equal(await reads(), before + 1);
   };
@@ -273,12 +277,15 @@ async function testLiveActivity(page, panel) {
     };
   });
   await report("#nowToggle").click();
-  await update("paused", 2704);
+  await update("paused", 2704, {stream:"Direct Stream", qualityProfile:"Original", videoResolution:"1080",
+    videoCodec:"hevc", bandwidth:850});
+  assert.deepEqual(await report(".sessionStats span").allTextContents(), ["Direct Stream", "Original 1080p HEVC", "Bandwidth 850 kbps"]);
   assert.equal(await listed.textContent(), "45:04 / 53:20");
   assert.match(await report(".listening .device").textContent(), /Paused/);
   await page.clock.fastForward(1200);
   assert.equal(await listed.textContent(), "45:04 / 53:20");
-  await update("buffering", 2734);
+  await update("buffering", 2734, {stream:"Unknown", qualityProfile:null, videoResolution:null, videoCodec:null, bandwidth:0});
+  assert.equal(await report(".sessionStats").count(), 0, "missing stream details left stale data or empty space");
   assert.match(await report(".listening .device").textContent(), /Buffering/);
   await page.clock.fastForward(1200);
   assert.equal(await listed.textContent(), "45:34 / 53:20");

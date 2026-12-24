@@ -2,8 +2,8 @@
 
 (() => {
   const now = () => new Date().toISOString();
-  const DEMO_VERSION = "0.32.5";
-  const PREVIOUS_VERSION = "0.32.4";
+  const DEMO_VERSION = "0.32.6";
+  const PREVIOUS_VERSION = "0.32.5";
   const customCardDemo = window.TautWeeklyCustomCardDemo;
   const showCustomCardDemo = customCardDemo.enabled(window.location.search);
   const PROFILES = {
@@ -665,7 +665,10 @@
     for (const [index, duration, progress] of [[0, 7200, 7185], [1, 2700, 630]]) {
       if (!titles.length) break;
       const item = index ? titles.find(title => title.id.startsWith("12:")) || titles.at(-1) : titles[0];
-      sessions.push({ ...makePlay("live-" + index, base - progress * 1000, item, users[index], duration), progress, state: "playing" });
+      const details = index
+        ? { stream: "Transcode", qualityProfile: "4 Mbps 720p", videoResolution: "720p", videoCodec: "h264", bandwidth: 4300, throttled: true }
+        : { stream: "Direct Play", qualityProfile: "Original", videoResolution: "1080p", videoCodec: "hevc", bandwidth: 10700 };
+      sessions.push({ ...makePlay("live-" + index, base - progress * 1000, item, users[index], duration), ...details, progress, state: "playing" });
     }
     plays.sort((a, b) => b.day.localeCompare(a.day) || b.hour - a.hour || b.minute - a.minute);
     return { plays, sessions, today, sampledAt: performance.now(), updatedAt: new Date(base - 60000).toISOString() };
@@ -711,7 +714,7 @@
       snapshot.updatedAt = now();
       snapshot.sampledAt += elapsed * 1000;
       snapshot.sessions = sessions;
-      for (const {progress, state, ...play} of projected) {
+      for (const {progress, state, bandwidth, qualityProfile, videoResolution, videoCodec, throttled, ...play} of projected) {
         if (progress >= play.duration) snapshot.plays.unshift({ ...play, percentComplete: 100 });
       }
     }

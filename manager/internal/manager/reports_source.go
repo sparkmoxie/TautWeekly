@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -257,6 +258,45 @@ func reportText(value any, limit int, fallback string) string {
 	return strings.ToValidUTF8(text, "")
 }
 
+// Stream labels have a small vocabulary. Never forward arbitrary provider
+// text (such as a file name or device identifier) as a technical detail.
+const reportResolutionPattern = `(?:[1-9][0-9]{2,3}[ip]?|[248]k|sd)`
+
+var (
+	reportResolution = regexp.MustCompile(`(?i)^` + reportResolutionPattern + `$`)
+	reportQuality    = regexp.MustCompile(`(?i)^(?:original|[0-9]{1,4}(?:\.[0-9]{1,3})? [mk]bps(?: ` + reportResolutionPattern + `)?)$`)
+	reportCodec      = regexp.MustCompile(`(?i)^(?:h\.?26[1-6]|avc1?|hevc|av1|vp[689]|mpeg[124](?:video)?|vc-?1|wmv[123]|mjpeg|theora|prores|xvid|divx)$`)
+)
+
+func reportStreamLabel(pattern *regexp.Regexp, values ...any) string {
+	for _, value := range values {
+		label := strings.TrimSpace(fmt.Sprint(value))
+		if pattern.MatchString(label) {
+			return label
+		}
+	}
+	return ""
+}
+
+func (row *reportRow) setStreamDetails(item map[string]any) {
+	// Media bitrate and the required session bandwidth are different metrics.
+	if kbps, err := strconv.ParseUint(sanitizeNumericEvidence(item["bandwidth"]), 10, 32); err == nil {
+		row.Bandwidth = uint32(kbps)
+	}
+	row.QualityProfile = reportStreamLabel(reportQuality, item["quality_profile"])
+	if row.Stream == "Transcode" {
+		row.Throttled, _ = libraryFlag(item["transcode_throttled"])
+	}
+	if row.Type == "track" {
+		return
+	}
+	row.VideoCodec = reportStreamLabel(reportCodec, item["stream_video_codec"])
+	row.VideoResolution = reportStreamLabel(reportResolution, item["stream_video_full_resolution"], item["stream_video_resolution"])
+	if row.VideoResolution == "" && row.Stream == "Direct Play" {
+		row.VideoResolution = reportStreamLabel(reportResolution, item["video_full_resolution"], item["video_resolution"])
+	}
+}
+
 func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active bool) (reportRow, bool) {
 	for _, key := range []string{"user_is_archived", "library_is_archived", "deleted_section", "deleted_user"} {
 		if v, present := item[key]; present {
@@ -337,6 +377,7 @@ func (src reportSource) row(item map[string]any, lib DiscoveredLibrary, active b
 		}
 	}
 	if active {
+		row.setStreamDetails(item)
 		row.Duration = int(max(0, reportNumber(item["duration"])) / 1000)
 		row.Progress = int(max(0, reportNumber(item["view_offset"])) / 1000)
 		switch item["state"] {
