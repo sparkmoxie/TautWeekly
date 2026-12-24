@@ -341,8 +341,25 @@ async function testSeriesInsights(page,panel) {
   assert.equal(await report('#splits [data-stream="3"]').count(), 0, "zero-play Unknown should be hidden");
   assert.equal(await report(".leaderPanel").count(), 3, "mixed library layout");
   assert.equal(await report(".showCard").count(), 0);
-  assert.ok(await report(".trend").count() > 0, "expected a change in a 30-day ranking");
+  const checkRanks = async () => {
+    assert.equal(await report("#leaders .trend").count(), 0);
+    for (const list of await report(".leaderPanel").all()) {
+      const ranks = await list.locator(".ranknum").allTextContents();
+      assert.ok(ranks.length > 0);
+      assert.deepEqual(ranks, ranks.map((_, i) => String(i+1)));
+      const labels = await list.locator(".mediaLink, .titleAmount").evaluateAll(nodes =>
+        nodes.flatMap(el => [el.getAttribute("data-r-tip"), el.getAttribute("aria-label")]));
+      assert.equal(labels.length, ranks.length * 4);
+      for (const label of labels) {
+        assert.match(label, /View play history$/);
+        assert.doesNotMatch(label, /previously #|new to the ranking|prior \d+ days/i);
+      }
+    }
+  };
+  await checkRanks();
+  assert.match(await report("#metrics").textContent(), /prior 30 days/, "keep summary comparisons");
   await report("#lib").selectOption("Series");
+  await checkRanks();
   assert.equal(await report(".showCard").count(), 4);
   const columns = () => report("#leader2 .leaderRows").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
   assert.equal(await columns(), 2, "four series use two columns");
@@ -380,7 +397,7 @@ async function testSeriesInsights(page,panel) {
   assert.equal(await report("#playInfo .playProgress").getAttribute("aria-label"), watched);
   await report("#closePlay").click();
   await report('#range [data-value="60"]').click();
-  assert.equal(await report(".trend").count(), 0, "60-day view has no prior comparison window");
+  await checkRanks();
   await page.setViewportSize({width:390,height:880});
   assert.equal(await columns(), 1);
   assert.ok(await series.evaluate(el=>el.scrollWidth <= el.clientWidth + 1));

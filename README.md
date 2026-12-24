@@ -57,7 +57,7 @@ the graph to see who watched what, compare viewers by plays or watch time,
 and open a title for available posters, ratings and critic reviews.
 
 **New in v0.32.3** — Compare TV shows side by side, highlight the episodes
-a viewer watched and see how movie and TV rankings changed. Expand
+a viewer watched and see which episodes had multiple viewers. Expand
 **Now playing** to follow playback between Tautulli updates.
 
 [Try Server Reports](https://sparkmoxie.github.io/TautWeekly/gui-preview/#reports) ·

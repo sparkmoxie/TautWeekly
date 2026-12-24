@@ -241,11 +241,6 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - Scroll through **Top users** to see everyone in the filtered rankings.
 - **Most watched** includes repeat plays. **Most popular** counts each
   identified viewer once per movie. Episodes roll up to their series.
-- Arrows beside ranked movies and shows compare the current 7, 14 or 30
-  days with the preceding period of the same length under the same
-  filters. An up arrow with a 2 means the title climbed two places.
-  **New** marks a title that was absent from the previous ranking.
-  The 60-day view uses the whole snapshot, so it has no previous period.
 - Hover over, focus or tap a viewer badge to see plays and watch time
   for that movie or show.
 - Open a title for available artwork, Rotten Tomatoes scores and reviews

@@ -48,7 +48,7 @@ Current capabilities:
 - authenticated, sandboxed preview listing and viewing;
 - shared [Server Reports](../docs/CONFIGURATION.md#server-reports) with
   a private rolling 60-day Tautulli snapshot, individual viewer activity,
-  viewer comparisons, episode highlights, rank changes, playback progress
+  viewer comparisons, episode highlights, playback progress
   and separate current sessions.
 - typed, preview-only Windows generation using the packaged renderer, a
   per-run numeric Tautulli user ID, and a private temporary configuration
