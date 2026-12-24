@@ -6,6 +6,12 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.4] - 2026-12-23
+
+### Fixed
+
+- Fixed a backward jump in the **Now playing** timer and progress bar when Tautulli repeated a playback position or sent a delayed update.
+
 ## [0.32.3] - 2026-12-23
 
 ### Added

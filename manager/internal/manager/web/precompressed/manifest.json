@@ -160,17 +160,17 @@
       }
     },
     "reports.js": {
-      "sha256": "9abf560e30b513fc09d6eea2fee999941bcac4b5fb98c5cb3cd7e3e80b5f7282",
-      "bytes": 108021,
+      "sha256": "ba342559a84cb9f9a1bf78df85c4e43f8d9cddfce57d2ed42ebfa7fd12fe2722",
+      "bytes": 108787,
       "gzip": {
         "file": "precompressed/reports.js.gz",
-        "bytes": 32939,
-        "sha256": "0035b3773aaaebf0cb281f40057094b91ac4184486416f14a6901228ac277c63"
+        "bytes": 33182,
+        "sha256": "121e8ec731c5ed8dd7b66ee71ace569b6ed75a7ee668444a03eeea596770c422"
       },
       "br": {
         "file": "precompressed/reports.js.br",
-        "bytes": 29073,
-        "sha256": "eb789dd30057cb7c2d844aee1f6e110ff0090055dc8e6812bb8e4e50a0359f8f"
+        "bytes": 29246,
+        "sha256": "c0368623d094fcbce0a29f90dc39ab76d4812049012c0fb4bde1b85555054db4"
       }
     },
     "rich-card.js": {
