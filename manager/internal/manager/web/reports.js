@@ -473,25 +473,6 @@ window.TautWeeklyReports = (() => {
       return Number.isFinite(score) ? `<span class="rating episodeRating" aria-label="IMDb episode rating ${score} out of 10"><img src="${badges.imdb}" alt="">${score.toFixed(1)}</span>` : "";
     }
 
-    // Only compare like-for-like periods that fit in the 60-day snapshot.
-    function previousRanks() {
-      if (state.period * 2 > 60) return [];
-      const end = 60 - state.period;
-      const older = data.filter(r => r.d >= end - state.period && r.d < end && filtered(r));
-      return groupActivity(older).map(rows => new Map(rows.map((row,i) => [row.item.id,i])));
-    }
-
-    function movement(ranks,id,index) {
-      if (!ranks || !ranks.size || ranks.get(id) === index) return null;
-      const before = ranks.get(id);
-      const diff = before - index;
-      const kind = before == null ? 'fresh' : diff > 0 ? 'up' : 'down';
-      const text = before == null ? 'NEW' : (diff > 0 ? '↑' : '↓') + Math.abs(diff);
-      const note = before == null ? `New to the ranking vs previous ${state.period} days` :
-        `Now #${index+1}, previously #${before+1} · prior ${state.period} days`;
-      return {note, badge:`<span class="trend ${kind}" data-r-tip="${note}" aria-hidden="true">${text}</span>`};
-    }
-
     // Keep each episode's audience separate from its show's audience. Repeat
     // plays count toward completion and time but never produce extra badges.
     function episodeRow(plays,label) {
@@ -593,21 +574,19 @@ window.TautWeeklyReports = (() => {
       return `<div id="seasons-${index}" class="seasonTree" ${open?'':'hidden'}>${details}</div>`;
     }
 
-    function topRow(row,k,index,grid,ranks) {
+    function topRow(row,k,index,grid) {
       const {item,people,n,sec}=row, pop=k===1, tv=k===2;
       const amount=pop?people.size:state.metric==='time'?duration(sec):n;
       const explanation=pop?`${amount} distinct users`:state.metric==='time'?`${amount} watched`:`${n} ${n===1?'play':'plays'}`;
-      const rank=movement(ranks,item.id,index);
-      const note=rank?' · '+rank.note:'';
-      const tip=`${esc(item.title)} · ${esc(explanation)}${note}&#10;View play history`;
+      const tip=`${esc(item.title)} · ${esc(explanation)}&#10;View play history`;
       const id=esc(item.id);
       const showTree=tv&&row.rows.some(r=>r.episodeTitle || r.episode!=null);
       const open=expansion.get(item.id)??(grid||index===0);
       const audience=audienceButtons(row,k,showTree);
       const content=`<div class="leader" data-media="${id}" data-list="${k}" data-visual="--delay:${30*index}ms">
-        <button class="mediaLink" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}${note}. View play history">
+        <button class="mediaLink" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history">
           <span class="ranknum">${index+1}</span>${poster(item)}
-          <span class="filmText"><span class="titleTrend"><span class="filmName">${esc(item.title)}</span>${rank?.badge||""}</span>${scoreBadges(item)}</span>
+          <span class="filmText"><span class="filmName">${esc(item.title)}</span>${scoreBadges(item)}</span>
         </button>
         <span class="leaderCount">${audience}<button class="titleAmount" data-r-tip="${tip}" aria-label="${esc(item.title)}, ${esc(explanation)}. View play history"><b>${amount}</b></button></span>
         ${showTree?`<button class="showFold" aria-controls="seasons-${index}" aria-expanded="${open}" data-fold="${id}" aria-label="${esc(item.title)} seasons">${icon('down')}</button>`:""}
@@ -810,7 +789,7 @@ window.TautWeeklyReports = (() => {
        return;
      }
      $('viewerPanel').replaceChildren();
-     const groups=groupActivity(current),prior=previousRanks();
+     const groups=groupActivity(current);
      const visible=[0,1,2].filter(k=>groups[k].length || k===1&&groups[0].length);
      const node=$('leaderSection');node.hidden=!visible.length;node.dataset.count=visible.length;
      if(!visible.length){$('leaders').replaceChildren();$('titlesMenu').replaceChildren();return}
@@ -826,7 +805,7 @@ window.TautWeeklyReports = (() => {
          '<div class="foldTools"><button data-fold-all="open">Expand all</button><button data-fold-all="close">Collapse all</button></div>':'';
        return `<section id="leader${k}" data-pane="${k}" class="panel leaderPanel${grid?' adaptive':''}" aria-labelledby="leadHeading${k}">
        <div class="row spread leadHead"><h2 id="leadHeading${k}">${title}</h2>${controls}<span class="unit">${caption}</span></div>
-       <div class="leaderRows" data-cols="${cols}">${rows.map((row,i)=>topRow(row,k,i,grid,prior[k])).join('')||`<div class="empty">${none}</div>`}</div></section>`;
+       <div class="leaderRows" data-cols="${cols}">${rows.map((row,i)=>topRow(row,k,i,grid)).join('')||`<div class="empty">${none}</div>`}</div></section>`;
      }).join('');
      for (const column of template.content.querySelectorAll(".leaderPanel")) {
        retainCovers($(column.id),column);

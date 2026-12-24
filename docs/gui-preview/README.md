@@ -35,8 +35,7 @@ select a weekday and hour in Viewing patterns. Change **Plays** to
 Choose a TV library to compare shows side by side on a wide screen.
 Select a show's viewer badge to highlight that person's episodes. Look
 for badges on episodes with multiple viewers. Inspect an episode total
-for watch time and completions. Use a 7, 14 or 30-day range to see
-changes in movie and TV rankings.
+for watch time and completions.
 
 Select one viewer in the user filter for viewing totals, player stats
 and recent titles. Choose a stream type on the chart to open matching

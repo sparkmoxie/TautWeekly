@@ -464,7 +464,7 @@ i{display:inline-block;width:8px;height:8px;flex:none;border-radius:50%;backgrou
 
 /* TV-only reports use one card per show. In mixed reports the existing
    three panels share the available space. */
-.titleTrend,.foldTools,.chooseViewer{display:flex;align-items:center}
+.foldTools,.chooseViewer{display:flex;align-items:center}
 #leaderSection #leaders #leader2.adaptive{padding:0;border:0;background:none;box-shadow:none}
 #leaderSection #leader2.adaptive>.leadHead{padding:4px 3px 0;margin-bottom:12px}
 #leaderSection[data-count="1"] #leader2.adaptive .leaderRows{display:grid;gap:var(--gap);grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));max-height:none;overflow:visible;align-items:stretch}
@@ -495,9 +495,6 @@ i{display:inline-block;width:8px;height:8px;flex:none;border-radius:50%;backgrou
 .foldTools{gap:3px;margin-left:auto;margin-right:9px}
 .foldTools button{padding:4px 7px;color:#e1bb69;font-weight:580;font-size:11.5px;border-radius:7px}
 #leader2 .leadHead{flex-wrap:wrap}
-.titleTrend{gap:7px;min-width:0}
-.trend{display:inline-flex;flex:none;align-items:center;border-radius:5px;background:rgba(88,217,172,.10);padding:2px 5px;font-size:11px;font-weight:680;line-height:1.25;color:#72dcb7}
-.trend.down{background:#ff917e15;color:#ffa18e}.trend.fresh{background:#f8bd3914;color:#ffcf63;font-size:9px;letter-spacing:.03em}
 @container(max-width:1290px){#leader2.adaptive .leaderRows[data-cols="3"]{--cols:2}}
 @container(max-width:845px){#leader2.adaptive .leaderRows[data-cols]{--cols:1}}
 @container(max-width:480px){
