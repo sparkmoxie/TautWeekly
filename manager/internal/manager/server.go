@@ -336,6 +336,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/operations/{id}/cancel", s.protected(s.handleCancelOperation, true))
 	mux.HandleFunc("GET /api/v1/history", s.protected(s.handleOperationHistory, false))
 	mux.HandleFunc("GET /api/v1/reports", s.protected(s.handleReports, false))
+	mux.HandleFunc("POST /api/v1/reports/activity", s.protected(s.handleReportActivity, true))
 	mux.HandleFunc("POST /api/v1/reports/refresh", s.protected(s.handleReportRefresh, true))
 	mux.HandleFunc("POST /api/v1/reports/clear", s.protected(s.handleReportClear, true))
 	mux.HandleFunc("POST /api/v1/reports/media", s.protected(s.handleReportMedia, true))

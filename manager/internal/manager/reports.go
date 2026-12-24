@@ -55,22 +55,31 @@ type reportSnapshot struct {
 	Libraries      map[string]DiscoveredLibrary `json:"libraries"`
 	Rows           []reportRow                  `json:"plays"`
 	Sessions       []reportRow                  `json:"-"`
+	liveAt         time.Time
 	lastFull       time.Time
 	recentDigest   [sha256.Size]byte
 }
 
 type reportStore struct {
 	// Serialize network refresh and clear without holding the read lock over I/O.
-	refresh sync.Mutex
-	mu      sync.Mutex
-	current *reportSnapshot // immutable after publication
-	path    string
-	now     func() time.Time
-	expiry  *time.Timer
+	refresh  sync.Mutex
+	activity sync.Mutex // A slow session poll must not block clear or refresh.
+	mu       sync.Mutex
+	current  *reportSnapshot // immutable after publication
+	path     string
+	now      func() time.Time
+	expiry   *time.Timer
 }
 
 func reportFirstDay(now time.Time) string {
 	return now.AddDate(0, 0, 1-reportDays).Format(time.DateOnly)
+}
+
+func (snap *reportSnapshot) liveExpiry() time.Time {
+	if snap.liveAt.After(snap.UpdatedAt) {
+		return snap.liveAt.Add(90 * time.Second)
+	}
+	return snap.UpdatedAt.Add(90 * time.Second)
 }
 
 func (snapshot *reportSnapshot) version() string {
@@ -124,7 +133,7 @@ func (store *reportStore) scheduleLocked() {
 	}
 	now := store.now()
 	next := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
-	if liveExpiry := store.current.UpdatedAt.Add(90 * time.Second); len(store.current.Sessions) > 0 && liveExpiry.Before(next) {
+	if liveExpiry := store.current.liveExpiry(); len(store.current.Sessions) > 0 && liveExpiry.Before(next) {
 		next = liveExpiry
 	}
 	store.expiry = time.AfterFunc(next.Sub(now), func() {
@@ -200,7 +209,7 @@ func (store *reportStore) pruneLocked() {
 		if store.saveLocked(&trimmed) != nil {
 			_ = store.clearLocked()
 		}
-	} else if len(snap.Sessions) > 0 && now.Sub(snap.UpdatedAt) >= 90*time.Second {
+	} else if len(snap.Sessions) > 0 && !now.Before(snap.liveExpiry()) {
 		trimmed := *snap
 		trimmed.Sessions = nil
 		store.current = &trimmed
@@ -240,6 +249,14 @@ type reportRequest struct {
 	Scope   string `json:"scope"`
 }
 
+func addReportSessions(result map[string]any, sessions []reportRow) {
+	result["liveAvailable"] = sessions != nil
+	if sessions == nil {
+		sessions = []reportRow{}
+	}
+	result["sessions"] = sessions
+}
+
 func (s *Server) writeReport(w http.ResponseWriter, scope string, snap *reportSnapshot, version string, live bool) {
 	result := map[string]any{
 		"scope": scope, "version": "", "updatedAt": "", "today": s.options.Now().Format(time.DateOnly),
@@ -254,12 +271,7 @@ func (s *Server) writeReport(w http.ResponseWriter, scope string, snap *reportSn
 			result["plays"] = snap.Rows
 		}
 		if live {
-			result["liveAvailable"] = snap.Sessions != nil
-			if snap.Sessions == nil {
-				result["sessions"] = []reportRow{}
-			} else {
-				result["sessions"] = snap.Sessions
-			}
+			addReportSessions(result, snap.Sessions)
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -272,6 +284,79 @@ func (s *Server) handleReports(w http.ResponseWriter, r *http.Request) {
 
 func writeReportConflict(w http.ResponseWriter) {
 	writeAPIError(w, http.StatusConflict, "reports-changed", "Reports or the saved configuration changed. Reload reports.")
+}
+
+// Poll only the active sessions. A regular refresh owns history, library
+// discovery and disk writes. Never make it wait on this network request.
+func (s *Server) handleReportActivity(w http.ResponseWriter, r *http.Request) {
+	var request reportRequest
+	if decodeJSON(r, &request) != nil || len(request.Version) > 64 || len(request.Scope) > 64 {
+		writeAPIError(w, http.StatusBadRequest, "invalid-request", "Invalid activity request.")
+		return
+	}
+	store := &s.reports
+	if !store.activity.TryLock() {
+		writeAPIError(w, http.StatusConflict, "reports-busy", "A playback check is already running.")
+		return
+	}
+	defer store.activity.Unlock()
+	values, scope := s.reportConfig()
+	store.mu.Lock()
+	snap := store.current
+	store.mu.Unlock()
+	if scope == "" || request.Scope != scope || snap == nil || snap.ConfigRevision != scope || request.Version != snap.Version {
+		writeReportConflict(w)
+		return
+	}
+	now := s.options.Now()
+	if !snap.librariesCurrent(now) {
+		writeAPIError(w, http.StatusConflict, "reports-busy", "Wait for the next report refresh to verify libraries.")
+		return
+	}
+	source, err := newReportSource(values, now)
+	if err != nil {
+		writeAPIError(w, http.StatusUnprocessableEntity, "reports-not-ready", "Check the saved Tautulli settings before refreshing reports.")
+		return
+	}
+	defer source.client.CloseIdleConnections()
+	source.libraries = snap.Libraries
+	sessions := source.sessions(r.Context())
+	if r.Context().Err() != nil {
+		return
+	}
+	cookie, _ := r.Cookie(sessionCookieName) // Already required by protected.
+	if _, ok := s.auth.authenticate(cookie.Value); !ok {
+		writeAPIError(w, http.StatusUnauthorized, "session-expired", "Session is missing or expired.")
+		return
+	}
+	if !s.pickRevisionCurrent(scope) {
+		writeReportConflict(w)
+		return
+	}
+	// Sessions authorize transient avatar and poster lookups. Replace them
+	// only on the exact generation we read, even after a clear and reimport
+	// with identical history. Preserve the history timestamp and version.
+	store.mu.Lock()
+	current := store.current
+	valid := current == snap && snap.librariesCurrent(store.now())
+	if valid {
+		updated := *snap
+		updated.Sessions, updated.liveAt = sessions, now
+		store.current = &updated
+		store.scheduleLocked()
+	}
+	store.mu.Unlock()
+	if !valid {
+		if current == nil || current.ConfigRevision != scope || current.Version != snap.Version {
+			writeReportConflict(w)
+		} else {
+			writeAPIError(w, http.StatusConflict, "reports-busy", "A report refresh superseded the playback check.")
+		}
+		return
+	}
+	result := map[string]any{"scope": scope, "version": snap.Version}
+	addReportSessions(result, sessions)
+	writeJSON(w, http.StatusOK, result)
 }
 
 // Discard a superseded generation at save time, even if no one reopens

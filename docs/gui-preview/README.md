@@ -32,14 +32,19 @@ activity. Choose a day in the graph to inspect the individual plays, or
 select a weekday and hour in Viewing patterns. Change **Plays** to
 **Watch time** to see how the rankings change.
 
-Expand a show in **Most watched TV shows**, then open a season to see
-episodes. Inspect viewer badges for play counts and watch time, and try
-the progress circles beside **Duration** in **Play history**.
+Choose a TV library to compare shows side by side on a wide screen.
+Select a show's viewer badge to highlight that person's episodes. Look
+for badges on episodes with multiple viewers. Inspect an episode total
+for watch time and completions. Use a 7, 14 or 30-day range to see
+changes in movie and TV rankings.
 
-Select one viewer for viewing totals, player stats and recent titles. Select a
-stream type on the chart to open matching plays. Reports checks for new activity
-every 30 seconds while visible. **Refresh** advances simulated sessions now. The demo reuses local artwork and sample scores. Reviews are
-fictional. **Clear snapshot** affects this page only.
+Select one viewer in the user filter for viewing totals, player stats
+and recent titles. Choose a stream type on the chart to open matching
+plays. Open a play to check the progress circle beside **Watch time**.
+
+Expand **Now playing** to follow simulated sessions. The demo reuses
+local artwork and sample scores. Reviews are fictional. **Clear snapshot**
+affects this page only.
 
 ## Newsletter examples
 

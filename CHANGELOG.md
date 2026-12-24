@@ -6,6 +6,18 @@ the structure of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.32.3] - 2026-12-23
+
+### Added
+
+- Compare TV shows side by side in **Server Reports**. Highlight one viewer's episodes and see which episodes had multiple viewers in the selected period.
+- Inspect an episode's total to see plays, viewers, watch time and completions. Check movie and TV ranking changes against the previous period.
+- Follow playback progress between Tautulli updates and see the percentage watched beside **Watch time** in **Play details**.
+
+### Changed
+
+- **Stream type** hides **Unknown** when no plays need that category.
+
 ## [0.32.2] - 2026-12-23
 
 ### Added

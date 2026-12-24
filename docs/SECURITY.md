@@ -211,8 +211,11 @@ and treat any backups of that directory as sensitive.
 Manager keeps a rolling 60-day snapshot in `server-reports.json` under its
 private data directory. Current sessions stay in memory. Manager checks
 the saved Tautulli connection when you open Reports and every 30 seconds
-while the view is visible. It can request artwork and ratings from the
-configured Plex server or Tautulli. The browser talks to Manager.
+while the view is visible. Expanding **Now playing** adds a check for
+current sessions about every five seconds while Reports is visible.
+These checks apply the same saved library selection. Manager can request
+artwork and ratings from the configured Plex server or Tautulli. The
+browser talks to Manager.
 Report rows stay out of delivery messages and diagnostics.
 
 Use **Clear snapshot** in Reports to remove the local copy. The next refresh

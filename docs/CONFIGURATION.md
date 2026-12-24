@@ -223,10 +223,10 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - Select a day on the graph or a weekday and hour in **Viewing patterns** to
   see the matching plays. Search and sort **Play history** to find a title
   or compare players and platforms.
-- In **Play history**, hover over, focus or tap the progress circle beside
-  **Duration** to see the percentage watched when Tautulli provides it.
-  Duration measures time spent watching that play. A viewer who resumes
-  near the end can finish a title in a short session.
+- Hover over, focus or tap the circle beside **Duration** in **Play history**
+  or **Watch time** in **Play details** to see the percentage watched when
+  Tautulli provides it. Watch time measures the time spent on that play.
+  A viewer who resumes near the end can finish a title in a short session.
 - Select a totals card to rank titles in **Play history** by total plays,
   combined watch time, distinct viewers or Direct Play percentage. This uses
   the matching plays across all pages. Episodes count toward their series.
@@ -236,16 +236,18 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
   by date or **Duration** to sort individual plays by length.
 - Hover over a **Stream type** slice or focus it with the keyboard to see
   its share. Click, tap or use the keyboard to select the slice and see the
-  matching plays in **Play history**.
+  matching plays in **Play history**. **Unknown** appears in the legend
+  only if a matching play has a missing or unrecognized stream type.
 - Scroll through **Top users** to see everyone in the filtered rankings.
 - **Most watched** includes repeat plays. **Most popular** counts each
   identified viewer once per movie. Episodes roll up to their series.
-- In **Most watched TV shows**, expand a series for season totals, then
-  expand a season for episode numbers, titles and plays. This works in
-  **All libraries** and when you select a TV library. An episode shows
-  its own IMDb score when available. The series score stays on the show.
-- Hover over, focus or tap the viewer badges beside a movie or show to
-  see each identified viewer's play count and watch time for that title.
+- Arrows beside ranked movies and shows compare the current 7, 14 or 30
+  days with the preceding period of the same length under the same
+  filters. An up arrow with a 2 means the title climbed two places.
+  **New** marks a title that was absent from the previous ranking.
+  The 60-day view uses the whole snapshot, so it has no previous period.
+- Hover over, focus or tap a viewer badge to see plays and watch time
+  for that movie or show.
 - Open a title for available artwork, Rotten Tomatoes scores and reviews
   for movies, or IMDb scores for shows. Manager can fill gaps from Tautulli
   when it verifies the title. A score with an unknown provider appears
@@ -254,9 +256,43 @@ Verify and Settings. Within Reports, use **Activity**, **Patterns** and
 - When Tautulli links a resumed play to its earlier segments, Reports counts
   one play and adds up the segments' watch time. Unidentified plays contribute
   to the totals and stay out of the named viewer count.
-- **Now playing** shows current sessions. They enter the totals only when
-  Tautulli records them in history. Reports can include partial plays, so
-  totals may differ from the newsletter's [weekly highlights](#weekly-activity-qualification).
+
+### Compare TV shows and episodes
+
+In **Most watched TV shows**, expand a series for season totals, then
+expand a season for episode numbers, titles and plays. Each episode shows
+its own IMDb score when available. The series score stays on the show.
+
+**All libraries** keeps the TV ranking alongside the movie rankings.
+Choose a TV library to compare shows in one, two or three columns,
+depending on the number of shows and available space. **Expand all**
+and **Collapse all** open or close shows and seasons together.
+
+- Select a viewer badge on a show to highlight that person's episodes.
+  Select it again to clear the highlight.
+- Episode badges appear only when two or more identified viewers watched
+  the episode under the current filters. Two plays by the same viewer
+  count as one viewer.
+- Hover over, focus or tap an episode's total for the number of plays,
+  viewers, watch time and completions. A play counts as finished at
+  90% or more watched. The completion figure excludes plays without
+  progress data. Select the episode title to see the matching plays.
+
+### Follow current sessions
+
+Expand **Now playing** to see the playback position and running time.
+While a session is playing, the timer advances once a second between
+updates. Manager checks current sessions about every five seconds while
+the panel is open and Reports is visible. These checks use the saved
+library selection and leave the history snapshot alone.
+
+The timer holds when Tautulli reports a pause or buffering. If someone
+skips ahead or rewinds, the next update corrects the position. A session
+disappears when Tautulli stops reporting it. Brief delays are normal.
+
+Current sessions enter the totals only when Tautulli records them in
+history. Reports can include partial plays, so totals may differ from the
+newsletter's [weekly highlights](#weekly-activity-qualification).
 
 ### Explore one viewer
 
@@ -275,11 +311,11 @@ viewer last played it. Select multiple users to return to comparisons.
 
 ### Refresh and clear the snapshot
 
-Manager checks Tautulli when you open **Reports** and every 30 seconds
-while Reports is visible. Automatic checks pause when you leave Reports or
-hide the browser tab. After a failed check Manager waits longer between
-retries. Use **Refresh** to check immediately. Filtering and sorting use
-the local snapshot.
+Manager checks Tautulli for history when you open **Reports** and every
+30 seconds while Reports is visible. Automatic checks pause when you
+leave Reports or hide the browser tab. After a failed check Manager waits
+longer between retries. Use **Refresh** to check immediately. Filtering
+and sorting use the local snapshot.
 
 Manager keeps today and the previous 59 calendar days in the Manager
 server's time zone. The snapshot covers active libraries in the saved

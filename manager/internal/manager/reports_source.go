@@ -26,19 +26,32 @@ type reportSource struct {
 	libraries map[string]DiscoveredLibrary
 }
 
-func fetchReport(ctx context.Context, values map[string]any, scope string, now time.Time, prior *reportSnapshot, auto bool) (*reportSnapshot, error) {
+func newReportSource(values map[string]any, now time.Time) (reportSource, error) {
 	base, err := parseLANBaseURL(configMapString(values, "TautulliUrl"))
+	if err != nil {
+		return reportSource{}, err
+	}
+	if !configValueConfigured(values["ApiKey"]) {
+		return reportSource{}, errIntegrationResponse
+	}
+	return reportSource{client: newLANOnlyHTTPClient(), base: base, key: configMapString(values, "ApiKey"), now: now}, nil
+}
+
+// Only reuse library identity, archival and selection checks from a recent
+// full scan on this local day. A restored snapshot has no such proof.
+func (snap *reportSnapshot) librariesCurrent(now time.Time) bool {
+	return snap != nil && !snap.lastFull.IsZero() && !now.Before(snap.lastFull) && now.Sub(snap.lastFull) < 30*time.Minute &&
+		snap.lastFull.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly)
+}
+
+func fetchReport(ctx context.Context, values map[string]any, scope string, now time.Time, prior *reportSnapshot, auto bool) (*reportSnapshot, error) {
+	source, err := newReportSource(values, now)
 	if err != nil {
 		return nil, err
 	}
-	client := newLANOnlyHTTPClient()
-	defer client.CloseIdleConnections()
-	source := reportSource{client: client, base: base, key: configMapString(values, "ApiKey"), now: now}
+	defer source.client.CloseIdleConnections()
 	snap := &reportSnapshot{ConfigRevision: scope, UpdatedAt: now.UTC()}
-	// A full scan also rechecks library identity, archival and selection. Auto
-	// can reuse this proof only for a short time within the same local day.
-	recent := auto && prior != nil && !prior.lastFull.IsZero() && now.Sub(prior.lastFull) < 30*time.Minute &&
-		prior.lastFull.In(now.Location()).Format(time.DateOnly) == now.Format(time.DateOnly)
+	recent := auto && prior.librariesCurrent(now)
 	if recent {
 		snap.lastFull, source.libraries = prior.lastFull, prior.Libraries
 	} else {
@@ -46,7 +59,7 @@ func fetchReport(ctx context.Context, values map[string]any, scope string, now t
 		if !valid {
 			return nil, errIntegrationResponse
 		}
-		libs, err := discoverScopedLibraries(ctx, client, base, source.key, "", len(included) == 0)
+		libs, err := discoverScopedLibraries(ctx, source.client, source.base, source.key, "", len(included) == 0)
 		if err != nil {
 			return nil, err
 		}
@@ -73,9 +86,7 @@ func fetchReport(ctx context.Context, values map[string]any, scope string, now t
 		return nil, err
 	}
 	// Current streams are optional and never enter the historical totals.
-	liveCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-	snap.Sessions = source.sessions(liveCtx)
+	snap.Sessions = source.sessions(ctx)
 	if recent {
 		// Subsequent live polls only need new sessions when the recent window
 		// has not changed. This also avoids refetching an unchanged resume
@@ -203,6 +214,8 @@ func (src reportSource) history(ctx context.Context, first string) (map[string]r
 }
 
 func (src reportSource) sessions(ctx context.Context) []reportRow {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	var response struct {
 		Sessions []map[string]any `json:"sessions"`
 	}
@@ -212,7 +225,7 @@ func (src reportSource) sessions(ctx context.Context) []reportRow {
 	sessions := make([]reportRow, 0, len(response.Sessions))
 	for _, item := range response.Sessions {
 		lib, allowed := src.libraries[discoveryID(item["section_id"])]
-		if !allowed {
+		if !allowed || lib.Availability != "active" || item["state"] == "stopped" {
 			continue
 		}
 		row, ok := src.row(item, lib, true)
