@@ -265,10 +265,10 @@ async function testLiveActivity(page, panel) {
     const read = window.fetch;
     window.fetch = async (url, options) => {
       const response = await read(url, options);
-      if (url !== "/api/v1/reports/activity" || !window.sessionSample) return response;
+      if (!["/api/v1/reports/activity", "/api/v1/reports/refresh"].includes(url) || !window.sessionSample) return response;
       const payload = await response.json();
-      const { state, progress } = window.sessionSample;
-      payload.sessions = state === "stopped" ? [] : [{...payload.sessions.at(-1), state, progress, duration:3200}];
+      const sample = window.sessionSample;
+      payload.sessions = sample.state === "stopped" ? [] : [{...payload.sessions.at(-1), duration:3200, ...sample}];
       return Response.json(payload);
     };
   });
@@ -295,6 +295,43 @@ async function testLiveActivity(page, panel) {
   const closed = await reads();
   await page.clock.fastForward(6000);
   assert.equal(await reads(), closed, "collapsed Now playing continued polling");
+
+  // Some players report the same position across several polls. Interleave a
+  // full automatic refresh with activity reads and keep the same session.
+  const sample = (progress, extra = {}) => page.evaluate(row => { window.sessionSample = row; },
+    {state:"playing", progress, duration:2615, ...extra});
+  await sample(2000);
+  await report("#refreshSnapshot").click();
+  await report("#refreshSnapshot[aria-busy=false]").waitFor();
+  await report("#nowToggle").click();
+  assert.equal(await listed.textContent(), "33:20 / 43:35");
+  const start = await page.evaluate(() => performance.now());
+  const autoCount = () => page.evaluate(() => window.reportRequests.filter(r => r.auto).length);
+  const before = await autoCount();
+  for (const offset of [2000, 2000, 2013, 2013, 2021, 2021]) {
+    await sample(offset);
+    await page.clock.fastForward(5200);
+    await report("#refreshSnapshot[aria-busy=false]").waitFor();
+    const elapsed = await page.evaluate(t => (performance.now()-t)/1000, start);
+    const current = Number(await listed.getAttribute("data-seconds"));
+    assert.ok(Math.abs(current - 2000 - elapsed) <= 1,
+      `late position ${offset} reset the clock to ${current} after ${elapsed}s`);
+    const bar = await report(".playBar span").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
+    assert.ok(Math.abs(bar - current/2615) < .00001, "timer and progress bar diverged");
+  }
+  assert.equal(await autoCount(), before + 1);
+  await sample(1980);
+  await page.clock.fastForward(5100);
+  assert.equal(await listed.textContent(), "33:00 / 43:35", "a real rewind was masked");
+  await sample(2420);
+  await page.clock.fastForward(5100);
+  assert.equal(await listed.textContent(), "40:20 / 43:35", "a forward seek was masked");
+  await sample(0, {episodeId:"next", title:"Next episode"});
+  await page.clock.fastForward(5100);
+  assert.equal(await listed.textContent(), "00:00 / 43:35", "a new episode inherited a clock");
+  await page.clock.fastForward(31000);
+  await page.clock.fastForward(5100);
+  assert.equal(await listed.textContent(), "00:30 / 43:35", "stale position extrapolated past the limit");
 }
 
 async function testSeriesInsights(page,panel) {

@@ -1489,12 +1489,29 @@ window.TautWeeklyReports = (() => {
     // A live read contains no history. Full refresh, clear and teardown take
     // priority even if an earlier request is still finishing on the server.
     const activityPeriod=5000;
-    let activityTimer, clockTimer, activityRequest, sampledAt=0, nextActivity=0;
+    let activityTimer, clockTimer, activityRequest, nextActivity=0;
     const tracking=()=>canSync()&&version&&liveAvailable&&!$("sessions").hidden;
+    // Bound projection from the last reported position, not the last poll.
+    // Repeating a stalled player's offset must not extend the limit.
+    function playbackMs(p,now){
+      const reported=p.progress*1000;
+      return p.playState==="playing"?Math.min(now-p.clockOrigin,reported+period):reported;
+    }
     function observeSessions(rows){
-      sampledAt=performance.now();
-      nextActivity=sampledAt+activityPeriod;
+      const now=performance.now();
+      const previous=new Map(sessions.map(p=>[p.eventId,p]));
+      nextActivity=now+activityPeriod;
       sessions=buildRows(rows,true);
+      for(const p of sessions){
+        if(p.playState!=="playing")continue;
+        const old=previous.get(p.eventId);
+        // Compare raw offsets to recognize rewinds. A duplicate or a late
+        // forward sample should preserve the running clock, including fractions.
+        const continuous=old?.playState==="playing"&&old.mediaId===p.mediaId&&
+          old.episodeId===p.episodeId&&old.title===p.title&&p.progress>=old.progress;
+        const position=continuous?Math.max(p.progress*1000,playbackMs(old,now)):p.progress*1000;
+        p.clockOrigin=now-position;
+      }
     }
     function stopActivity(){
       clearTimeout(activityTimer);
@@ -1505,26 +1522,25 @@ window.TautWeeklyReports = (() => {
     function tickClocks(){
       clearTimeout(clockTimer);
       if(!tracking())return;
-      // Project only while playing. Each authoritative sample, including a
-      // backward seek, replaces the estimate. Do not run on indefinitely.
-      const ms=Math.max(0,performance.now()-sampledAt);
-      const elapsed=Math.floor(Math.min(ms,period)/1000);
+      const now=performance.now();
       const cells=$("sessionList").children;
-      let advancing=false;
+      let delay=Infinity;
       sessions.filter(filtered).forEach((p,i)=>{
         const node=cells[i];
         if(!node||node.dataset.key!==p.eventId)return;
-        const playing=p.playState==="playing";
-        const position=p.progress+(playing?elapsed:0);
+        const ms=playbackMs(p,now);
+        const position=Math.floor(ms/1000);
         const n=p.sec?Math.min(position,p.sec):position;
-        if(playing&&(!p.sec||n<p.sec))advancing=true;
+        if(p.playState==="playing"&&(!p.sec||n<p.sec)&&ms<p.progress*1000+period){
+          delay=Math.min(delay,1000-ms%1000);
+        }
         const time=node.querySelector("time");
         if(time.dataset.seconds===String(n))return;
         time.dataset.seconds=n;
         time.textContent=clock(n)+(p.sec?" / "+clock(p.sec):"");
         node.querySelector(".playBar span").style.transform=`scaleX(${p.sec?n/p.sec:0})`;
       });
-      if(advancing&&ms<period)clockTimer=setTimeout(tickClocks,Math.ceil(1000-ms%1000));
+      if(Number.isFinite(delay))clockTimer=setTimeout(tickClocks,Math.ceil(delay));
     }
     function scheduleActivity(){
       if(!tracking()) {stopActivity();return;}
